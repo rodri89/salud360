@@ -100,6 +100,7 @@ fun ConsultaScreen(
     val ui by vm.ui.collectAsState()
     val valores by vm.valores.collectAsState()
     val guardadoEn by vm.guardadoEn.collectAsState()
+    val falloLocal by vm.falloLocal.collectAsState()
     val lecturaWeb by vm.lecturaWeb.collectAsState()
     val registry = koinInject<EspecialidadRegistry>()
     val consulta = ui.consulta
@@ -166,12 +167,13 @@ fun ConsultaScreen(
                     Text(ui.paciente!!.nombreCompleto, style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Text("${def.nombre} · ${tipo.nombre} · ${consulta.edadMostrar}".trimEnd(' ', '·'), color = Color.White.copy(alpha = 0.9f))
                 }
-                if (soloLectura) {
+                // Una HC cuyas secciones se editan también en lectura (odontología) muestra el indicador de guardado (RF-8c).
+                if (soloLectura && !def.seccionesEditablesEnLectura) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
                     Spacer(Modifier.width(6.dp))
                     StatusChip(etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb), Color.White)
                 } else {
-                    StatusChip(guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
+                    StatusChip(if (falloLocal) "Error al guardar" else guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
                 }
             }
             Spacer(Modifier.height(8.dp))

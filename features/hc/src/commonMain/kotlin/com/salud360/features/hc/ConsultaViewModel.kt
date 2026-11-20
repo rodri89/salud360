@@ -342,6 +342,25 @@ class ConsultaViewModel(
     private val _guardadoEn = MutableStateFlow<Long?>(null)
     val guardadoEn: StateFlow<Long?> = _guardadoEn
 
+    /**
+     * Una sección guardó por su cuenta, solo en el dispositivo (odontología, spec 101, RF-8): enciende el «Guardado» de la cabecera
+     * **sin** marcar la consulta para enviar ni sincronizar (RNF-2).
+     */
+    fun avisarGuardadoLocal() {
+        _guardadoEn.value = com.salud360.core.data.ahoraMillis()
+        _falloLocal.value = false
+    }
+
+    private val _falloLocal = MutableStateFlow(false)
+
+    /** Falló el último guardado propio de una sección (odontología, spec 101, RF-8c): la cabecera dice «Error al guardar». */
+    val falloLocal: StateFlow<Boolean> = _falloLocal
+
+    /** Solo lo llama odontología; el próximo [avisarGuardadoLocal] lo apaga. En las demás HC queda siempre apagado. */
+    fun avisarFalloLocal() {
+        _falloLocal.value = true
+    }
+
     init {
         viewModelScope.launch { hc.observarValores(consultaId).collect { remoto -> _valores.value = mezclar(remoto) } }
     }

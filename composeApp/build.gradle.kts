@@ -152,6 +152,7 @@ kotlin {
             api(project(":especialidades:endocrinologia"))
             api(project(":especialidades:hematologia"))
             api(project(":especialidades:desarrollo-infantil"))
+            api(project(":especialidades:odontologia"))
         }
         wasmJsMain.dependencies {
             implementation(libs.kotlinx.browser)

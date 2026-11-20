@@ -5,7 +5,9 @@ package com.salud360.core.data.files
  * - Android: directorio privado de la app (`filesDir/adjuntos`)
  * - iOS: `Documents/adjuntos`
  * - JVM: carpeta `adjuntos` junto a la base
- * - Web: memoria de la pestaña (los archivos se suben al servidor apenas hay conexión)
+ * - Web: IndexedDB del navegador (sobrevive a la recarga de la pestaña)
+ *
+ * [guardar] lanza una excepción si el dispositivo o el navegador no pueden guardar (sin espacio, cuota llena).
  */
 expect class ArchivoStore {
     /** Guarda los bytes y devuelve la ruta/clave local. */

@@ -11,6 +11,7 @@ import com.salud360.especialidades.desarrolloinfantil.desarrolloInfantilContribu
 import com.salud360.especialidades.endocrinologia.endocrinologiaContribution
 import com.salud360.especialidades.gineco.ginecoContribution
 import com.salud360.especialidades.hematologia.hematologiaContribution
+import com.salud360.especialidades.odontologia.odontologiaContribution
 import com.salud360.especialidades.pediatria.pediatriaContribution
 import com.salud360.features.admin.adminFeatureModule
 import com.salud360.features.auth.authFeatureModule
@@ -27,6 +28,7 @@ import org.koin.dsl.module
 val especialidades: List<EspecialidadContribution> = listOf(
     hcGeneralContribution, pediatriaContribution, ginecoContribution,
     cardiologiaContribution, endocrinologiaContribution, hematologiaContribution, desarrolloInfantilContribution,
+    odontologiaContribution,
 )
 
 /**

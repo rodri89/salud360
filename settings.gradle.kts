@@ -54,6 +54,7 @@ include(":especialidades:cardiologia")
 include(":especialidades:endocrinologia")
 include(":especialidades:hematologia")
 include(":especialidades:desarrollo-infantil")
+include(":especialidades:odontologia")
 
 // Aplicación (Android, iOS, Web) y servidor de sincronización
 include(":composeApp")

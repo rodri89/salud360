@@ -20,6 +20,7 @@ import com.salud360.core.data.repos.HcBackends
 import com.salud360.core.data.repos.HcClinicaBackend
 import com.salud360.core.data.repos.HcPediatriaBackend
 import com.salud360.core.data.repos.HcRepository
+import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.PerfilesHcRepository
@@ -153,6 +154,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single { PacientesRepository(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
+    single { OdontologiaRepository(get(), get()) }
     single { AgendaTurnosOnline(get(), get()) }
     single { TurnosRepository(get(), get()) }
     single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad) }

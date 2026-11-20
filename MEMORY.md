@@ -4,6 +4,16 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 `specs/*/tasks.md` y en `git log`. Nunca datos sensibles (tokens, contraseñas, datos de pacientes, fechas de
 registros de personas): el repo es público.
 
+- Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+  Spec 101 implementada en código (2026-11-19), falta la prueba manual del usuario (lista única en su tasks.md, T17).
+  Cambios transversales de esa rama, a tener en cuenta en cualquier HC:
+  - Módulo nuevo `especialidades/odontologia` (registrado en `settings.gradle.kts`, `composeApp` y `AppDi.kt`); tests con
+    `./gradlew :especialidades:odontologia:jvmTest`. Guarda solo en el dispositivo (`OdontologiaRepository`, `dirty = 0`).
+  - Web: `ArchivoStore` pasó de memoria de la pestaña a **IndexedDB** (`salud360-adjuntos`) para **todas** las HC: los
+    adjuntos sobreviven a la recarga; `guardar` puede lanzar con la cuota llena (como el disco en Android/JVM).
+  - `ConsultaViewModel`/`ConsultaScreen`: `avisarGuardadoLocal()` y `avisarFalloLocal()` (chip «Error al guardar» en la
+    cabecera); solo los usa odontología, las demás HC se ven igual.
+
 ## Traspaso 2026-11-18 (unión con `origin/main`: agenda, admin y licencia del servidor)
 - **`origin/main` se integró en `hc-general`** (merge de 43 commits). Llegan la agenda por médico y las features de
   administración: historias clínicas habilitadas, tipos de turno, agenda con tipos, pacientes del médico, renovación de
