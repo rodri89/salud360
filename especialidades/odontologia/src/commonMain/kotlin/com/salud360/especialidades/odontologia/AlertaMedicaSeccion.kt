@@ -27,23 +27,29 @@ import org.koin.compose.koinInject
  * de la consulta, así el guardado sigue aunque se cierre la tarjeta. La alerta solo se ve acá (RF-14).
  */
 @Composable
-fun AlertaMedicaSeccion(s: SeccionDef, ctx: SeccionContext) {
+fun AlertaMedicaSeccion(s: SeccionDef, ctx: SeccionContext) = AlertaMedicaSeccion(s, rememberEntorno(ctx))
+
+/** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
+@Composable
+internal fun AlertaMedicaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
     val estado = remember(ctx.pacienteId, ctx.consultaId) {
         EstadoAlerta(
-            scope = ctx.vm.viewModelScope,
+            scope = ctx.scope,
             ahora = ::ahoraMillis,
             guardar = { repo.guardarAlerta(ctx.pacienteId, ctx.consultaId, it) },
             leer = { repo.alerta(ctx.pacienteId) },
-            alGuardar = ctx.vm::avisarGuardadoLocal,
-            alFallar = ctx.vm::avisarFalloLocal,
+            alGuardar = ctx.alGuardar,
+            alFallar = ctx.alFallar,
             avisos = avisos,
+            soloLectura = ctx.soloLectura,
         )
     }
+    val ausencias = rememberAusencias(ctx, repo)
     // Al abrir la sección: el ícono del título se ve aunque la tarjeta esté cerrada.
-    LaunchedEffect(estado) { estado.recargar() }
+    LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
 
     Column {
         SectionCard(
@@ -56,10 +62,15 @@ fun AlertaMedicaSeccion(s: SeccionDef, ctx: SeccionContext) {
             },
         ) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
-            LaunchedEffect(estado) { estado.recargar() }
-            SiNoField(T.ALERTA, estado.alerta.alerta, estado::elegir)
+            LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
+            MarcaDeLaWeb(ausencias.marcaDeAlerta)
+            // Spec 102 (RF-50): con la lectura de la web, se ve pero no se elige ni se escribe.
+            SiNoField(T.ALERTA, estado.alerta.alerta, estado::elegir, enabled = !estado.soloLectura)
             if (estado.conAlerta) {
-                TextAreaField(T.DESCRIPCION_ALERTA, estado.alerta.descripcion, estado::escribirDescripcion, placeholder = T.AYUDA_DESCRIPCION_ALERTA)
+                TextAreaField(
+                    T.DESCRIPCION_ALERTA, estado.alerta.descripcion, estado::escribirDescripcion,
+                    placeholder = T.AYUDA_DESCRIPCION_ALERTA.takeIf { !estado.soloLectura }, readOnly = estado.soloLectura,
+                )
             }
         }
         AvisoBreveVista(avisos.actual)

@@ -1,5 +1,8 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.odontologia.marcasDeConsultaDeOdontologia
+import com.salud360.core.ui.components.EmptyState
+import com.salud360.core.data.hcgeneral.TEXTO_CONSULTA_OCULTA
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +44,8 @@ import com.salud360.core.data.hcgeneral.avisoDeEnvioDeLaSeccion
 import com.salud360.core.data.hcgeneral.confirmacionDeAnular
 import com.salud360.core.data.hcgeneral.ETIQUETA_WEB
 import com.salud360.core.data.hcgeneral.esDeLaWeb
+import com.salud360.core.data.hcgeneral.CabeceraDeConsulta
+import com.salud360.core.data.hcgeneral.cabeceraDeConsulta
 import com.salud360.core.data.hcgeneral.etiquetaDeEstadoEnLectura
 import com.salud360.core.data.hcgeneral.marcaDeSeccion
 import com.salud360.core.data.hcgeneral.mensajeDeLaLecturaDeConsulta
@@ -107,6 +112,14 @@ fun ConsultaScreen(
     val def = ui.definicion
     val tipo = ui.tipo
     if (consulta == null || def == null || tipo == null || ui.paciente == null) { LoadingIndicator(); return }
+    // Spec 102 (RF-53): una consulta que su HC oculta (las de la 101 con la lectura de odontología) no se abre ni se continúa.
+    if (vm.oculta(consulta)) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            EmptyState(TEXTO_CONSULTA_OCULTA)
+            BackButton(onClick = onVolver)
+        }
+        return
+    }
 
     var pestania by remember { mutableIntStateOf(0) }
     var mostrarCierre by remember { mutableStateOf(false) }
@@ -135,7 +148,8 @@ fun ConsultaScreen(
         haySeccionesParaElegir = seccionesParaElegir.isNotEmpty(),
     )
 
-    val ctx = remember(consulta.id, soloLectura, ui.edadMeses, ui.paciente?.sexo) {
+    val soloLecturaConLaWeb = ui.soloLecturaConLaWeb
+    val ctx = remember(consulta.id, soloLectura, soloLecturaConLaWeb, ui.edadMeses, ui.paciente?.sexo) {
         object : SeccionContext {
             override val consultaId = consulta.id
             override val pacienteId = consulta.pacienteId
@@ -144,6 +158,7 @@ fun ConsultaScreen(
             override val edadMeses = ui.edadMeses
             override val sexo = ui.paciente?.sexo?.name
             override val vm = vm
+            override val soloLecturaDeLaWeb = soloLecturaConLaWeb
             override fun valor(seccion: String, campo: String) = vm.valor(seccion, campo)
             override fun setValor(seccion: String, campo: String, valor: String) = vm.setValor(seccion, campo, valor)
         }
@@ -167,11 +182,15 @@ fun ConsultaScreen(
                     Text(ui.paciente!!.nombreCompleto, style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Text("${def.nombre} · ${tipo.nombre} · ${consulta.edadMostrar}".trimEnd(' ', '·'), color = Color.White.copy(alpha = 0.9f))
                 }
-                // Una HC cuyas secciones se editan también en lectura (odontología) muestra el indicador de guardado (RF-8c).
-                if (soloLectura && !def.seccionesEditablesEnLectura) {
+                // Una HC cuyas secciones se editan también en lectura (odontología) muestra el indicador de guardado (RF-8c); si pasó
+                // entera a solo lectura con la web (spec 102, RF-50b), el candado con «Solo lectura» en cualquier consulta.
+                if (cabeceraDeConsulta(soloLectura, def.seccionesEditablesEnLectura, soloLecturaConLaWeb) == CabeceraDeConsulta.CANDADO) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
                     Spacer(Modifier.width(6.dp))
-                    StatusChip(etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb), Color.White)
+                    StatusChip(
+                        etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb, siempreSoloLectura = soloLecturaConLaWeb),
+                        Color.White,
+                    )
                 } else {
                     StatusChip(if (falloLocal) "Error al guardar" else guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
                 }
@@ -179,6 +198,8 @@ fun ConsultaScreen(
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DateField("Fecha de consulta", consulta.fecha, { it?.let(vm::cambiarFecha) }, Modifier.width(220.dp), readOnly = soloLectura, sobreMarca = true)
+                // Spec 102 (RF-41b): una consulta de la web de odontología dice «De la web» y, si sigue allá, «En curso».
+                if (soloLecturaConLaWeb && ui.soloLecturaWeb) marcasDeConsultaDeOdontologia(consulta).forEach { StatusChip(it, Color.White, pequeno = true) }
                 if (pendientesPrevios.isNotEmpty()) {
                     Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Salud360Colors.Warning)
                     Text("Con pendientes", color = Color.White)
@@ -186,9 +207,15 @@ fun ConsultaScreen(
             }
         }
 
+        // Spec 102 (RF-50b): el aviso de que la HC se consulta y la carga se hace en la web.
+        def.avisoSoloLecturaConLaWeb?.takeIf { soloLecturaConLaWeb }?.let { aviso ->
+            Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
         // Una consulta de la web: sus avisos (RF-43 a RF-45, RF-63) y, si la lectura falló, el motivo con «Reintentar» (RF-56, RF-58).
         // Lo que ya estaba en el dispositivo se ve igual debajo, mientras se lee y después de un fallo.
-        AvisosDeLaConsulta(ui.avisos)
+        // Con la HC entera en solo lectura (odontología) sus marcas van en la cabecera (RF-41b): los avisos de la HC general no corresponden.
+        if (!soloLecturaConLaWeb) AvisosDeLaConsulta(ui.avisos)
         if (ui.soloLecturaWeb) {
             val mensaje = lecturaWeb.error?.let { mensajeDeLaLecturaDeConsulta(def.nombre, it) }
             if (mensaje != null) FalloDeLaLecturaDeLaConsulta(mensaje, lecturaWeb.leyendo, vm::reintentarLectura)

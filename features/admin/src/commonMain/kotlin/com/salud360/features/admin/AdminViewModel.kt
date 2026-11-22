@@ -1,5 +1,6 @@
 package com.salud360.features.admin
 
+import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.repos.AdminRepository
@@ -110,6 +111,19 @@ class AdminViewModel(
     private fun avisar(texto: String) { mensaje.value = Aviso(texto) }
     private fun avisarError(texto: String) { mensaje.value = Aviso(texto, esError = true) }
 
+    /**
+     * Spec 102 (T19, RF-35 a RF-37): la sección «Odontología» de la pestaña Licencias, en memoria (se lee de la web al abrir el
+     * panel y se guarda allá). Sin URL de odontología queda oculta y el panel es el de siempre.
+     */
+    val licenciasOdontologia = PanelLicenciasOdontologia(
+        scope = viewModelScope,
+        hayApi = admin.conLicenciasDeOdontologia,
+        leer = admin::licenciasDeOdontologia,
+        guardarEnLaWeb = admin::guardarLicenciaDeOdontologia,
+        avisar = { texto, esError -> if (esError) avisarError(texto) else avisar(texto) },
+        hoy = ::hoy,
+    )
+
     private val _guardandoAgenda = MutableStateFlow<Set<Id>>(emptySet())
 
     /**
@@ -172,6 +186,8 @@ class AdminViewModel(
         viewModelScope.launch {
             runCatching { turnos.sincronizarAdministracion() }
                 .onFailure { avisarError("No se pudo traer la administración de turnos: ${it.message ?: "sin conexión"}") }
+            // Las de odontología, con los médicos ya traídos (la lista sale de los que tienen odontología habilitada).
+            licenciasOdontologia.cargar()
         }
         // Las licencias son de la historia clínica, no de turnos: las trae su propia API y solo las
         // informa al administrador. Un médico no ve ninguna y la pestaña se comporta como antes.

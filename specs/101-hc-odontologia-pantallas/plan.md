@@ -133,7 +133,7 @@ Todo con `especialidad = "odontologia"`, `paciente_id` del paciente y `dirty = 0
 ## 5. Sin conexión
 
 Todo es local: no hay reconciliación en esta entrega. Lo cargado queda en la base del dispositivo (y, con Q1, las
-imágenes web en IndexedDB) y no sale (sección 6). Qué se hace con esto cuando llegue la API es tema de la 102/103.
+imágenes web en IndexedDB) y no sale (sección 6). Qué se hace con esto cuando llegue la API es tema de la 102 y de la spec de escritura.
 
 ## 6. RNF-2: que nada salga del dispositivo
 
@@ -147,9 +147,9 @@ Análisis del código actual:
 - `archivosPendientesDeSubir` no tiene llamadores; `ConsultaViewModel.agregarArchivo` llama a `sync.sincronizar()` y
   `marcarSucia()`: odontología **no** lo usa (sube por `OdontologiaRepository`).
 - Riesgo residual: la **cabecera de la consulta** de odontología la escribe `HcRepository` con `dirty = 1` (como en
-  todas las HC). Hoy no sale (tabla excluida y sin backend), pero el día que la 103 registre un backend, `HcApiSync`
+  todas las HC). Hoy no sale (tabla excluida y sin backend), pero el día que la spec de escritura registre un backend, `HcApiSync`
   crearía esas consultas en la web. No es dato de las cinco secciones; por decisión del usuario (Q4) lo resuelve la
-  spec 103 y queda anotado en «Fuera de alcance» de la spec.
+  spec de escritura (antes «la 103»; la 103 pasó a ser Deudores) y queda anotado en «Fuera de alcance» de la spec.
 
 Cómo se prueba: test `OdontologiaSinEnvioTest` (jvmTest, `core/data`) y la prueba manual M10 (tráfico de red en
 `devWeb` durante la carga y 2 minutos después).
@@ -159,7 +159,7 @@ Cómo se prueba: test `OdontologiaSinEnvioTest` (jvmTest, `core/data`) y la prue
 | # | Decisión | Descartada y por qué |
 |---|---|---|
 | D1 | Alerta y odontograma como **una fila de `registro_clinico` por paciente** | `paciente_extra` (lo natural para «del paciente»): pasa por `SyncEngine` y saldría en `sync/push` (RNF-2). `seccion_valor`: es por consulta |
-| D2 | Escribir todo con **`dirty = 0`** | `dirty = 1` confiando en que no hay backend: el día que la 103 lo agregue saldría todo de golpe (lo que RNF-2 prohíbe y AGENTS.md advierte) |
+| D2 | Escribir todo con **`dirty = 0`** | `dirty = 1` confiando en que no hay backend: el día que la spec de escritura lo agregue saldría todo de golpe (lo que RNF-2 prohíbe y AGENTS.md advierte) |
 | D3 | Reglas en `core/data/odontologia` con tests en `core/data` | En el módulo de la especialidad: la constitución pide la lógica en `core/*` y ahí ya están los tests configurados |
 | D4 | `OdontologiaRepository` propio | Reusar `HcRepository`/`ConsultaViewModel` (`guardarRegistro`, `agregarArchivo`): escriben `dirty = 1`, llaman a `marcarSucia`/`sincronizar` y son archivos compartidos con lógica de la HC general |
 | D5 | Radiografía = registro (título, descripción, alta) + archivo enlazado por `registro_id` | Columnas nuevas en `archivo`: migración (RNF-3) |
@@ -209,7 +209,7 @@ RF-58, RF-60, RF-65, RF-69, RF-69b, RF-70 a RF-72, RNF-1, RNF-2 (tráfico) y RNF
   adjuntos de todas las HC en la web).
 - Q2. El modal de la primera consulta («qué secciones querés ver») **se deja como está** para odontología.
 - Q3. **Sí** a `NSCameraUsageDescription` en el `Info.plist` de iOS para la cámara (RF-29).
-- Q4. Las cabeceras de consulta de odontología que quedan `dirty` **se resuelven en la spec 103** (anotado en «Fuera de
+- Q4. Las cabeceras de consulta de odontología que quedan `dirty` **se resuelven en la spec de escritura** (antes decía «la 103», que pasó a ser Deudores; anotado en «Fuera de
   alcance» de la spec y en la sección 6).
 
 ## 11. Cambio del 2026-11-20: editar filas del plan y del trabajo realizado

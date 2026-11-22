@@ -7,9 +7,15 @@ import com.salud360.core.data.lista
 import com.salud360.core.data.mappers.toModel
 import com.salud360.core.data.mappers.toRow
 import com.salud360.core.data.network.ApiClient
+import com.salud360.core.data.network.TobbException
+import com.salud360.core.data.odontologia.LicenciaOdontologiaDelPanel
+import com.salud360.core.data.odontologia.licenciaDelPanel
+import com.salud360.core.data.odontologia.panelDeLicenciasOdontologia
+import com.salud360.core.data.odontologia.pedidoDeLicencia
 import com.salud360.core.data.uno
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
+import com.salud360.core.model.TobbIds
 import com.salud360.core.model.auth.Licencia
 import com.salud360.core.model.auth.Medico
 import com.salud360.core.model.auth.Rol
@@ -17,6 +23,7 @@ import com.salud360.core.model.auth.Secretaria
 import com.salud360.core.model.auth.Usuario
 import com.salud360.core.model.newId
 import com.salud360.core.model.turnos.EspecialidadTurnos
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -92,6 +99,51 @@ class AdminRepository(
         val guardada = destinos.map { it.guardarLicencia(l) }.any { it }
         if (guardada) q.upsertLicencia(l.toRow(ahoraMillis(), dirty = false))
         return guardada
+    }
+
+    // ---------- Licencias de odontología (spec 102, RF-35 a RF-37, D5) ----------
+    // Aparte de las de siempre: se leen y se guardan contra el servidor de odontología y quedan en memoria de quien las pide
+    // (el panel). Nunca tocan la tabla `licencia`, que tiene una fila por médico y es la copia de pediatría.
+
+    private val odontologia get() = backends[OdontologiaRepository.ESPECIALIDAD] as? OdontologiaBackend
+
+    /** T19: hay backend de odontología (URL en el entorno): el panel muestra su sección de licencias. Sin URL, como antes. */
+    val conLicenciasDeOdontologia: Boolean get() = odontologia != null
+
+    /**
+     * RF-35, RF-37: una entrada por cada médico con odontología habilitada (con su licencia, sin fila o sin vínculo con el
+     * motivo), leída de la web ahora. Sin backend de odontología (sin URL en el entorno), vacía. Si no se pudo leer, el error.
+     */
+    suspend fun licenciasDeOdontologia(): Result<List<LicenciaOdontologiaDelPanel>> {
+        val backend = odontologia ?: return Result.success(emptyList())
+        val medicos = q.medicos().lista { it.toModel() }
+            .filter { OdontologiaRepository.ESPECIALIDAD in it.especialidadesHc }
+            .map { it.id }
+        return try {
+            Result.success(panelDeLicenciasOdontologia(medicos, backend.licenciasDelPanel()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * RF-36: guarda [l] en la web de odontología y devuelve lo que quedó allá (para mostrarlo). Si no llega o la web no la
+     * acepta, el error, y no queda nada guardado en el dispositivo.
+     */
+    suspend fun guardarLicenciaDeOdontologia(l: Licencia): Result<LicenciaOdontologiaDelPanel.ConLicencia> {
+        val backend = odontologia
+            ?: return Result.failure(TobbException(0, "sin_api", "La historia clínica de odontología no tiene API en este entorno"))
+        val numero = TobbIds.numero(l.medicoId)
+            ?: return Result.failure(TobbException(0, "medico_no_vinculado", "El médico no es de turnosonlinebb"))
+        return try {
+            Result.success(licenciaDelPanel(backend.guardarLicenciaDelPanel(numero, pedidoDeLicencia(l))))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     // El alta de usuarios no está acá: va a turnosonlinebb, que es el dueño de la identidad, por

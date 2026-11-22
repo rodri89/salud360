@@ -104,7 +104,7 @@ class AuthRepository(
     val sesion: StateFlow<Sesion?> = _sesion.asStateFlow()
 
     /** Lo último que contestó el servidor de la HC sobre la licencia, para no repetir el pedido dentro de un minuto. */
-    private class MemoriaLicencia(val token: String, val estado: EstadoLicenciaRemoto, val en: Long)
+    private class MemoriaLicencia(val token: String, val estados: Map<String, EstadoLicenciaRemoto>, val en: Long)
 
     private var memoriaLicencia: MemoriaLicencia? = null
 
@@ -261,18 +261,30 @@ class AuthRepository(
         val backends = medico.especialidades.distinct().mapNotNull { backendsHc[it] }
         if (backends.isEmpty()) return sesion to licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinDato, sesion)
 
+        // Spec 102 (RF-31): las HC sin copia local (odontología) no escriben la copia ni deciden con ella.
+        val (sinCopia, conCopia) = backends.partition { it.licenciaSinCopiaLocal }
         val memoria = memoriaLicencia
-        val estado = if (memoria != null && memoria.token == sesion.token && ahora() - memoria.en in 0 until REUSO_LICENCIA_MS) {
-            memoria.estado
+        val estados = if (
+            memoria != null && memoria.token == sesion.token && ahora() - memoria.en in 0 until REUSO_LICENCIA_MS &&
+            (sinCopia.isEmpty() || memoria.estados.keys == backends.map { it.especialidad }.toSet())
+        ) {
+            memoria.estados
         } else {
-            val consultado = combinarEstadosDeLicencia(backends.map { consultarLicencia(it, tope) })
-            val previa = db.authQueries.licenciaPorMedico(medico.medicoId).uno { it.toModel() }
-            copiaDeLicencia(consultado, previa, medico.medicoId)?.let { db.authQueries.upsertLicencia(it.toRow(ahoraMillis(), dirty = false)) }
-            memoriaLicencia = MemoriaLicencia(sesion.token, consultado, ahora())
-            consultado
+            val consultados = backends.associate { it.especialidad to consultarLicencia(it, tope) }
+            if (conCopia.isNotEmpty()) {
+                val consultado = combinarEstadosDeLicencia(conCopia.mapNotNull { consultados[it.especialidad] })
+                val previa = db.authQueries.licenciaPorMedico(medico.medicoId).uno { it.toModel() }
+                copiaDeLicencia(consultado, previa, medico.medicoId)?.let { db.authQueries.upsertLicencia(it.toRow(ahoraMillis(), dirty = false)) }
+            }
+            memoriaLicencia = MemoriaLicencia(sesion.token, consultados, ahora())
+            consultados
         }
         val rearmada = resolverPerfil(db, sesion.usuario)?.copy(token = sesion.token) ?: sesion
-        return rearmada to licenciaBloqueadaSegun(estado, rearmada)
+        val conCopiaFrena = conCopia.isEmpty() ||
+            licenciaBloqueadaSegun(combinarEstadosDeLicencia(conCopia.mapNotNull { estados[it.especialidad] }), rearmada)
+        if (sinCopia.isEmpty()) return rearmada to conCopiaFrena
+        // D25 (004 enmendada): con una HC sin copia, la app se frena solo si todas las HC con licencia frenan.
+        return rearmada to (conCopiaFrena && sinCopia.all { estados[it.especialidad] == EstadoLicenciaRemoto.Vencida })
     }
 
     /** Un pedido al backend con tope; todo lo que no sea una respuesta (tope, error) es «sin dato». La cancelación sigue. */

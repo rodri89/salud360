@@ -13,6 +13,9 @@ enum class AlLlegarConNuevaConsulta {
 
     /** Hay varios tipos: se muestra la elección del tipo de consulta. */
     ELEGIR_TIPO,
+
+    /** Spec 102 (RF-54): la HC aporta una vista sin consulta (odontología con la lectura de la web): se abre y no se crea nada. */
+    ABRIR_VISTA,
 }
 
 /**
@@ -20,9 +23,24 @@ enum class AlLlegarConNuevaConsulta {
  * ya hay una abierta: el médico decide si continúa o la anula. [hayAbierta] y [tiposDeConsulta] solo valen cuando
  * [consultasCargadas] es `true`.
  */
-fun alLlegarConNuevaConsulta(consultasCargadas: Boolean, hayAbierta: Boolean, tiposDeConsulta: Int): AlLlegarConNuevaConsulta = when {
+fun alLlegarConNuevaConsulta(
+    consultasCargadas: Boolean,
+    hayAbierta: Boolean,
+    tiposDeConsulta: Int,
+    /** Spec 102: «Nueva consulta» abre la vista sin consulta ([nuevaConsultaAbreVista]); no hace falta esperar a la base. */
+    conVistaSinConsulta: Boolean = false,
+): AlLlegarConNuevaConsulta = when {
+    conVistaSinConsulta -> AlLlegarConNuevaConsulta.ABRIR_VISTA
     !consultasCargadas -> AlLlegarConNuevaConsulta.ESPERAR
     hayAbierta || tiposDeConsulta <= 0 -> AlLlegarConNuevaConsulta.NADA
     tiposDeConsulta == 1 -> AlLlegarConNuevaConsulta.CREAR_DEL_UNICO_TIPO
     else -> AlLlegarConNuevaConsulta.ELEGIR_TIPO
 }
+
+/**
+ * Spec 102 (RF-54): «Nueva consulta» abre la vista de solo lectura en lugar de crear una consulta solo si la HC la aporta
+ * ([tieneVista]), se lee de la web ([leeDeLaWeb], hay URL) y pasó entera a solo lectura con la web ([soloLecturaConLaWeb], su
+ * definición declara `avisoSoloLecturaConLaWeb`). Sin URL de odontología, la 101 crea la consulta como siempre.
+ */
+fun nuevaConsultaAbreVista(tieneVista: Boolean, leeDeLaWeb: Boolean, soloLecturaConLaWeb: Boolean): Boolean =
+    tieneVista && leeDeLaWeb && soloLecturaConLaWeb

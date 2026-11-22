@@ -8,18 +8,22 @@ import com.salud360.core.data.network.hc.ClinicaAdjuntosApiRemota
 import com.salud360.core.data.network.hc.EnfermedadesApiRemota
 import com.salud360.core.data.network.hc.HcApiClient
 import com.salud360.core.data.network.hc.HcApiClients
+import com.salud360.core.data.network.hc.OdontologiaApiRemota
 import com.salud360.core.data.network.hc.PacientesHcApiRemota
 import com.salud360.core.data.network.hc.PacientesHcApis
+import com.salud360.core.data.network.hc.PacientesOdontologiaApi
 import com.salud360.core.data.repos.AdminRepository
 import com.salud360.core.data.repos.AgendaTurnosOnline
 import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.repos.ConfigHcApiRemota
 import com.salud360.core.data.repos.ConfigHcRepository
 import com.salud360.core.data.repos.EnfermedadesRepository
+import com.salud360.core.data.repos.EstrategiaCartera
 import com.salud360.core.data.repos.HcBackends
 import com.salud360.core.data.repos.HcClinicaBackend
 import com.salud360.core.data.repos.HcPediatriaBackend
 import com.salud360.core.data.repos.HcRepository
+import com.salud360.core.data.repos.OdontologiaBackend
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.PacientesRepository
@@ -96,6 +100,8 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
                 when (codigo) {
                     "pediatria" -> codigo to HcPediatriaBackend(get(), cliente)
                     CodigosHc.GENERAL -> codigo to HcClinicaBackend(get(), cliente, get<PacientesHcRepository>(), turnos = get())
+                    // Spec 102: odontología, de solo lectura (sin URL en el entorno, no se registra y queda como en la 101).
+                    OdontologiaRepository.ESPECIALIDAD -> codigo to OdontologiaBackend(get(), cliente, get<PacientesHcRepository>())
                     else -> null
                 }
             }.toMap(),
@@ -109,10 +115,14 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             listOfNotNull(
                 clientes["pediatria"]?.let { "pediatria" to PacientesHcApiRemota(it, "pediatria_paciente_id") },
                 clientes[CodigosHc.GENERAL]?.let { CodigosHc.GENERAL to PacientesHcApiRemota(it, "hc_paciente_id") },
+                clientes[OdontologiaRepository.ESPECIALIDAD]?.let { OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(OdontologiaApiRemota(it)) },
             ).toMap(),
         )
     }
-    single { PacientesHcRepository(get(), get(), nombresHc) }
+    // Odontología vincula y empareja solo por DNI (spec 102); las demás, como siempre.
+    single {
+        PacientesHcRepository(get(), get(), nombresHc, estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI))
+    }
     single { HcApiSync(get(), get<HcBackends>().porEspecialidad, get()) }
     // El observador de conexión (spec 005, T31, RF-57): lo aporta cada plataforma con `ObservadorDeConexionDelSistema` (como `ArchivoStore`)
     // y `App` lo conecta con la cola de envío cuando hay sesión.
@@ -154,8 +164,16 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single { PacientesRepository(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
-    single { OdontologiaRepository(get(), get()) }
     single { AgendaTurnosOnline(get(), get()) }
+    // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
+    single {
+        val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
+        OdontologiaRepository(
+            get(), get(),
+            lecturaDeLaWeb = backend?.soloLectura == true,
+            bajarDeLaWeb = backend?.let { b -> { archivo -> b.bajarArchivo("", archivo) } },
+        )
+    }
     single { TurnosRepository(get(), get()) }
     single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad) }
     // HC general (hclinica): configuración por perfiles, fuera de `HcBackends` (que solo lleva sus consultas, de la spec 002).

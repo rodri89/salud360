@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.hcgeneral.MotivoHc
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.flujoLista
@@ -118,6 +119,10 @@ class HcRepository(
     suspend fun traerConsultasRemotas(pacienteId: Id, medicoId: Id, especialidad: String): List<Consulta>? =
         backends[especialidad]?.traerConsultas(pacienteId, medicoId)
 
+    /** RF-60 (spec 102): el motivo de una lectura que falló, el de su backend (odontología tiene los suyos) o el de siempre. */
+    fun motivoDeLaLectura(especialidad: String, nombreHc: String, e: Throwable): MotivoHc =
+        backends[especialidad]?.motivoDeLaLectura(nombreHc, e) ?: com.salud360.core.data.hcgeneral.motivoDeLaLectura(nombreHc, e)
+
     /** true si esa especialidad sabe traer a pedido lo de la web ([Refrescable]): solo ahí la pantalla ofrece «Actualizar». */
     fun puedeActualizar(especialidad: String): Boolean = backends[especialidad] is Refrescable
 
@@ -201,11 +206,15 @@ class HcRepository(
 
     // ---- consultas ----
 
+    /** Sin las que el backend de su HC oculta ([HcBackend.consultaVisible]; hoy, las de la 101 con la lectura de odontología). */
     fun observarConsultas(pacienteId: Id, especialidad: String): Flow<List<Consulta>> =
-        q.consultasDePaciente(pacienteId, especialidad).flujoLista { it.toModel() }
+        q.consultasDePaciente(pacienteId, especialidad).flujoLista { it.toModel() }.map { it.filter(::consultaVisible) }
 
     fun observarConsultasTodas(pacienteId: Id): Flow<List<Consulta>> =
-        q.consultasDePacienteTodas(pacienteId).flujoLista { it.toModel() }
+        q.consultasDePacienteTodas(pacienteId).flujoLista { it.toModel() }.map { it.filter(::consultaVisible) }
+
+    /** Spec 102 (RF-53): la consulta se lista y se puede abrir; `false` para las de la 101 con la lectura de odontología. */
+    fun consultaVisible(c: Consulta): Boolean = backends[c.especialidad]?.consultaVisible(c) ?: true
 
     fun observarConsulta(id: Id): Flow<Consulta?> = q.consultaPorId(id).flujoUno { it.toModel() }
     suspend fun consulta(id: Id): Consulta? = q.consultaPorId(id).uno { it.toModel() }

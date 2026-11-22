@@ -1,5 +1,5 @@
 # Memoria — Odontología (odontologia)
-Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-19
+Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
 
 ## Estado
 - Spec 101 (pantallas, guardado local) aprobada el 2026-11-19; plan y tareas (T1–T17, etapas E1–E6) aprobados el mismo día.
@@ -69,12 +69,128 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-19
   `EstadoTrabajos` con `edicion` y `guardarEdicion` y sus cuatro resultados); el diálogo abierto cuenta como acción en
   curso en `Acciones` (la relectura no lo pisa). Módulo 126 en verde; `composeApp` compila para web, Android e iOS.
   E5b completa.
+- Spec 101 implementada y validada por el reviewer en el commit `f5d6a98`; solo falta T17 (prueba manual del usuario).
+- Spec 102 (lectura desde la web): spec aprobada el 2026-11-20 (68 RF); plan y tareas (T1–T22, E1–E6) aprobados el mismo
+  día, con Q1–Q4 resueltas en plan.md.
+- 102 T1 hecha (2026-11-20): turnos local, rama `salud360-odontologia` (desde `main`), commit local `4fdfa71` sin push:
+  `odontologia` al final de `HistoriaClinicaService::CATALOGO`, caso nuevo en `Salud360HistoriasClinicasReglasTest` y
+  códigos en `md/API_SALUD360.md`. Suite Unit: 273 tests en verde (rojo antes: 1 falla). Verificado en la base `tobb`
+  dentro de una transacción con rollBack (sin cambios). Falta probarlo por HTTP/pantalla del admin.
+- 102 T2 hecha (2026-11-20): copia A, rama `salud360-api` (desde `main`), commit local `690d2ca` sin push: config,
+  `TobbAuthService` (sesión en `Cache`, sin tablas), reglas puras `PerfilTobbReglas` y `VinculoMedicoReglas`, middleware
+  `salud360`/`salud360:admin`, CORS y `GET api/salud360/auth/perfil` mínimo. Unit 36 en verde; todos los códigos por curl
+  contra la copia local con tokens de prueba del turnos local (borrados). Base `hc_odontologia` sin cambios.
+- 102 T3 hecha (2026-11-20): commit local `5cffc75` en `salud360-api`: `LicenciaReglas` (regla de la web), licencia en
+  cada ruta del médico (`403 licencia_vencida` con `vence` o `null`), `licencia` en `auth/perfil` y `POST auth/salir`.
+  Unit 57 en verde; curl de todos los casos; base `hc_odontologia` igual antes y después.
+- 102 T4 hecha (2026-11-20): commit local `8104c11` en `salud360-api`: `GET pacientes` (cartera paginada, 300 por
+  defecto, máx. 500) y `?dni=` (fichas activas de la cartera con ese DNI; inválido → 422 `dni_invalido`), con
+  `DniReglas` y `CarteraReglas`. Unit 109 en verde; curl de todos los casos; base sin cambios.
+- 102 T5 hecha (2026-11-20): commit local `ee4257e` en `salud360-api`: `GET pacientes/{id}/historia` (cinco secciones +
+  consultas tipo 5 del médico, cerradas y en curso, con fecha de Argentina), con `ConsultasReglas` e `HistoriaReglas`.
+  Unit 165 en verde; curl de todos los casos; base sin cambios.
+- 102 T6 hecha (2026-11-20): commit local `d247c5a` en `salud360-api`: `GET radiografias/{id}/archivo` y licencias del
+  administrador (`GET licencias`, `PUT licencias/{n}`: edita la primera fila o crea una, nunca una segunda). Unit 218 en
+  verde; curl de todos los casos; base y disco sin cambios.
+- 102 T7 hecha (2026-11-20): commit local `be27167` en `salud360-api`: límite 300/min por médico (`salud360.limite`,
+  429 `demasiados_pedidos`), `api/salud360` fuera del 60/min por IP (`ThrottleApiSalvoSalud360` en el grupo `api`),
+  `md/API_SALUD360_ODONTOLOGIA.md` (contrato completo de la API: leerlo para T8). Unit 234 en verde; lectura sin
+  escrituras verificada; base y disco sin cambios. **E2 (servidor de odontología) completa:** commits `690d2ca` a
+  `be27167`, sin push.
+- 102 T8 hecha (2026-11-21, sin commit): línea dev `salud360.entorno.dev.hc.odontologia` en `gradle.properties` (release
+  no), `OdontologiaDtos.kt` y `OdontologiaApi.kt` (`OdontologiaApi` solo GET; `LicenciasOdontologiaApi` aparte).
+  `OdontologiaApiTest` 34; `core:data` 2828 en verde; composeApp compila para wasmJs (dev).
+- 102 T9 hecha (2026-11-21, sin commit): `LecturaOdontologia.kt` (ids `odw-`, visibilidad, estado y fechas de consultas,
+  `utcAArgentina`), `MontosOdontologia.kt` (centavos exactos, «1500,00»/«-250,50») y `OdontogramaWeb.kt` (formato actual y
+  viejos). 46 tests nuevos; `core:data` 2874 en verde; compila para wasmJs.
+- 102 T10 hecha (2026-11-21, sin commit): `VinculoOdontologia.kt` y estrategia `POR_DNI` en `PacientesHcRepository`
+  (`vinculoPorDni`, cartera emparejada por DNI, descarte de vínculos con la cartera completa), todo `dirty = 0`. 40 tests
+  nuevos; `core:data` 2914 en verde; compila para wasmJs. Falta registrarlo en `DataModule` (T11).
+- 102 T11 hecha (2026-11-21, sin commit): `OdontologiaBackend` (solo lectura, `Refrescable`) registrado en `DataModule`
+  con su cartera por DNI. Historia en tablas genéricas con ids `odw-`, `remoto_id`, campo `ficha` y `dirty = 0`; marcas
+  `odo_ausente_<id>` propias. `OdontologiaBackendTest` 21; `core:data` 2935 en verde; composeApp compila para wasmJs (dev).
+- 102 T12 hecha (2026-11-21, sin commit): licencia de odontología en el ingreso (`licenciaSinCopiaLocal`, regla D25 por
+  HC en `AuthRepository.decidirLicencia`, sin copia local) y `OdontologiaSinEnvioTest` con el backend leyendo. `core:data`
+  2953 en verde. E3 (datos) completa salvo el panel (T13).
+- 102 T13 hecha (2026-11-21, sin commit): licencias de odontología del panel en `AdminRepository`
+  (`licenciasDeOdontologia`, `guardarLicenciaDeOdontologia`, en memoria, sin tabla `licencia`) y `LicenciasOdontologia.kt`.
+  `core:data` 2961 en verde. **E3 (datos de la app) completa.**
+- Spec 103 (Deudores, deudor = saldo positivo) y spec de escritura: después de la 102.
+
+- 102 T14 hecha (2026-11-21, sin commit): `OdontologiaRepository(lecturaDeLaWeb)` lee solo lo de la web de la ficha
+  vinculada; las consultas de la 101 se ocultan con `HcBackend.consultaVisible` (filtro en `HcRepository`). Sin URL, la 101
+  igual. `core:data` 2968, módulo 126, clínica 38 en verde; compilan web, Android e iOS.
+
+- 102 T15 hecha (2026-11-21, sin commit): con la lectura de la web las cinco secciones quedan en solo lectura (estados
+  con `soloLectura`, repositorio que rechaza escrituras), con marcas «Ya no figura en la web», y la cabecera con candado,
+  «Solo lectura» y el aviso (`avisoSoloLecturaConLaWeb`). Sin URL, la 101 igual (C1). `core:data` 2974, módulo 135,
+  clínica 38 en verde; compilan web, Android e iOS.
+
+- 102 T16 hecha (2026-11-21, sin commit): montos de la web con dos decimales y signo; radiografías de la web bajadas al
+  mostrarse y guardadas (`archivoDeRadiografia`), ZIP/RAR con ícono que se abren con el visor (`rememberAbrirArchivo`, sin
+  dependencias) y avisos de RF-47, RF-47b y RF-47c. `core:data` 2979, módulo 146, clínica 38 en verde; compilan web,
+  Android e iOS. A mano en T21: abrir ZIP/RAR en Android e iPhone y la descarga en la web.
+
+- 102 T17 hecha (2026-11-21, sin commit): «Nueva consulta» con la lectura abre `VistaSoloLecturaOdontologia` (no crea
+  consulta); las consultas ocultas de la 101 no se abren (`HcRepository.consultaVisible`). Las secciones reciben un
+  `EntornoDeSeccion` en vez del `SeccionContext`. Compartidos tocados: `EspecialidadRegistry`/`HcModule`
+  (`vistaSinConsulta`), `HistoriaClinicaScreen`, `ConsultaScreen`, `ConsultaViewModel` (ambos VM), `NuevaConsultaDirecta.kt`,
+  `HcRepository`, `SoloLecturaDeLaWeb.kt`. `core:data` 2983, módulo 149, clínica 38 en verde; compilan web, Android e iOS.
+
+- 102 T18 hecha (2026-11-21, sin commit): lista propia de consultas de la web (`listaDeConsultasDeOdontologia`, sin vínculo
+  vacía), motivos de RF-60 (`motivoDeOdontologia`, vía `HcBackend.motivoDeLaLectura` y `motivoDeLaCartera`), marcas «De la
+  web»/«En curso» en la cabecera. La pantalla decide por `soloLecturaConLaWeb` (HC con `avisoSoloLecturaConLaWeb` y lectura
+  de la web). `core:data` 2995, módulo 149, clínica 38 en verde; compilan web, Android e iOS.
+
+- 102 T19 hecha en código (2026-11-21, sin commit): sección «Odontología» en Licencias con `PanelLicenciasOdontologia`
+  (core, en memoria, testeado); `AdminViewModel.licenciasOdontologia` se carga tras `sincronizarAdministracion`. Sin URL,
+  oculta. Falta probarla a mano en `devWeb` como administrador (lectura, varias filas, sin vínculo, guardar y error).
+  `core:data` 3005 en verde; compilan web, Android e iOS.
+
+- 102 T20 hecha (2026-11-21, sin commit): `HcOdontologiaE2ETest` (se saltea sin propiedades). Corrido una vez contra las
+  copias locales en verde; base `hc_odontologia` y disco iguales antes/después. `core:data` 3006 en verde.
+- Cómo correr `HcOdontologiaE2ETest` (solo copias locales, nunca producción):
+  1. Foto antes: `/tmp/odo_snap.sh` y `/tmp/odo_disco.sh` (ver «Comparar `hc_odontologia`» y «Radiografías en disco»).
+  2. En `hc_odontologia`, con `updated_at=updated_at`: user 3 `medico_id_tobb` 43; licencia 1 vigente (fechas futuras,
+     `activo` 1); paciente 1 con un DNI inventado válido (guardar el original en un archivo 600, sin mostrarlo); una
+     radiografía del paciente 1 con `ruta_imagen` `radiografias/<un archivo de odontologia/odontologia/public/radiografias>`.
+  3. Tokens en el turnos local con `TokenService::crear` (user 73 médico 43, user 2 admin) desde un script que haga
+     bootstrap del Kernel, escritos a archivos 600 en `/tmp`.
+  4. `./gradlew :core:data:jvmTest --rerun --no-configuration-cache --tests '*HcOdontologiaE2ETest*'` con
+     `-Psalud360.test.hc.odontologia=http://localhost:8888/HCPediatria/public_html/odontologia/public/index.php`,
+     `.token`, `.token.admin` y `.dni` (los tokens con `$(cat archivo)`, nunca escritos en la consola ni en el repo).
+  5. Restaurar: borrar la radiografía + `ALTER TABLE radiografias AUTO_INCREMENT=1`, DNI original, `medico_id_tobb` 0,
+     licencia `2026-07-30`/`2026-09-30`/importe 100/`activo` 1/`updated_at` `2025-10-13 17:46:37` (el guardado del test
+     la escribe en UTC); borrar los tokens por `nombre` (`salud360_tokens` 31) y los archivos de `/tmp`.
+  6. Foto después y `diff` con la de antes.
+  Quedan cambiados (no se comparan): el caché de Laravel de odontología (límite y tokens validados) y el `AUTO_INCREMENT`
+  de `salud360_tokens` en turnos.
+
+- 102 T21 preparada (2026-11-21): lista única para el usuario en `specs/102-hc-odontologia-lectura/tasks.md` (T21,
+  pendiente del usuario). Scripts fuera del repo en `/tmp/salud360-odontologia-prueba/` (`preparar.sh`/`.sql`,
+  `restaurar.sh`/`.sql`, `escenarios-extra.sql`, fotos, PNG y ZIP inventados; se pierden al reiniciar): escenario con la
+  médica 43 (users.id 3 de la web con `medico_id_tobb` 43), licencia vigente y ficha «Paciente Prueba» DNI 99000999 con
+  datos en las cinco secciones. El respaldo va a la base aparte `salud360_prueba_respaldo`; la restauración borra las filas
+  con id >= AUTO_INCREMENT respaldado y compara base y disco. **No se ejecutaron.**
+- 102 T22 parcial (falta T21): `plan.md` §8.1 (pasos de producción, no ejecutados, con riesgos) y §8.2 (cómo quedó).
+  `md/API_SALUD360_ODONTOLOGIA.md` está en el repo A (no se tocó). Propuestos (sin editar) `AGENTS.md` y
+  `docs/trabajo-por-historia-clinica.md`.
+
+- Batería final 102 (2026-11-21, cada tarea con su propio `--rerun`): `core:data` 3006, `core:ui` 17, `core:crecimiento` 6,
+  `especialidades:clinica` 38, `especialidades:odontologia` 149, 0 fallas; `-Pentorno=dev` compilan `composeApp` web,
+  Android e iOS simulador.
+- Trampa: `--rerun` es una opción de **la tarea que lo precede**, no de toda la corrida. `./gradlew :a:jvmTest :b:jvmTest
+  --rerun` solo vuelve a correr `:b` (`:a` puede salir del caché en segundos). Poner `--rerun` después de cada tarea.
 
 ## Siguiente paso
-- Reviewer: segunda vuelta de validación (C1, C2, la documentación y E5b).
-- Usuario: pasar la lista única de T17, incluidos los pasos de edición 6.7 a 6.9 y 7.7 a 7.10 (MAMP, médicos y paciente de prueba; `xcodegen` para iOS) y anotar ✅/❌.
-  Con todo ✅: marcar T17 y la spec 101 como implementada (specs/README.md) y seguir con la spec 102 (lectura).
-  Si algo falla: `/sdd-change` o una tarea de corrección sobre la 101.
+- Spec 102: el usuario pasa T21 con los scripts de `/tmp/salud360-odontologia-prueba/`; después cerrar T22 y, con
+  aprobación aparte, los pasos de producción de `plan.md` §8.1.
+- Ojo: desde T11, en **dev** (hay URL de odontología) la HC de odontología ya tiene un backend de solo lectura: la app la
+  trata como «se lee de la web» antes de que lleguen las pantallas (T13+). La prueba manual T17 de la 101 hay que hacerla
+  comentando a mano, solo para esa prueba, la línea `salud360.entorno.dev.hc.odontologia` de `gradle.properties` (un `-P`
+  vacío no la pisa: `valorEntorno` ignora los vacíos; `-Pentorno=release` apunta a producción, no sirve).
+- Usuario: pasar la lista única de T17 de la 101 (incluidos 6.7 a 6.9 y 7.7 a 7.10) y anotar ✅/❌; con todo ✅, marcar
+  T17 y la 101 como implementada en specs/README.md. Si algo falla: `/sdd-change` o una tarea de corrección sobre la 101.
 
 ## Pruebas a mano pendientes (del usuario)
 - Todas reunidas en la lista única de T17 (tasks.md, secciones 1 a 11): M1–M12 más lo que quedó a mano de T8 (adjuntos
@@ -97,6 +213,25 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-19
 - `features/hc/.../ConsultaViewModel.kt` (T9): método nuevo `avisarGuardadoLocal()` (solo enciende «Guardado»; no marca
   sucia ni sincroniza). T12b: estado `falloLocal` + método `avisarFalloLocal()`; `avisarGuardadoLocal()` lo apaga. Solo los
   llama odontología.
+- Spec 102 T10: `network/hc/PacientesHcApi.kt` gana `buscarPorDni` con implementación por defecto (lanza); y
+  `repos/PacientesHcRepository.kt` gana `EstrategiaCartera`, el parámetro `estrategias` (al final, por defecto vacío =
+  como siempre), `vinculoPorDni` y el camino por DNI. Pediatría y la HC general no cambian (sus tests, iguales y verdes).
+- Spec 102 T11: `DataModule.kt` (backend de odontología en `HcBackends`, su `PacientesHcApis` y las `estrategias` de
+  `PacientesHcRepository`), `HcBackendsSoloLecturaTest` (terna de odontología) y `OdontologiaRepository` (`CAMPO_*`
+  internal). No se tocó `MarcasDeLaWeb`.
+- Spec 102 T12: `repos/HcBackend.kt` gana `licenciaSinCopiaLocal` (por defecto `false`); `repos/AuthRepository.kt`
+  (`decidirLicencia`): si ningún backend del médico lo declara, el camino es el de antes; con odontología, regla D25 por HC
+  y la copia local solo con pediatría. La memoria de 60 s pasó a guardar un estado por HC. Tests de licencia de pediatría
+  (spec 004) y de la HC general, iguales y verdes.
+- Spec 102 T13: `repos/AdminRepository.kt` gana `licenciasDeOdontologia()` y `guardarLicenciaDeOdontologia()` (aditivos;
+  `guardarLicencia`, `sincronizarLicencias` y `destinosDeLicencia` sin cambios).
+- Spec 102 T14: `repos/HcBackend.kt` gana `consultaVisible(consulta)` (por defecto `true`); `repos/HcRepository.kt`
+  filtra con eso `observarConsultas` y `observarConsultasTodas` (sin backend o con las otras HC, igual que antes);
+  `DataModule` pasa `lecturaDeLaWeb` a `OdontologiaRepository`. `features/hc` no se tocó.
+- Spec 102 T15: `EspecialidadDefinition.avisoSoloLecturaConLaWeb` (al final, nulo por defecto); `hcgeneral/SoloLecturaDeLaWeb.kt`
+  (`etiquetaDeEstadoEnLectura` con `siempreSoloLectura = false` por defecto, `CabeceraDeConsulta` y `cabeceraDeConsulta`);
+  `features/hc`: `SeccionContext.soloLecturaDeLaWeb` (por defecto `false`), `ConsultaUi.leeDeLaWeb`/`soloLecturaConLaWeb`,
+  `ConsultaScreen` (cabecera por `cabeceraDeConsulta` y el aviso). Pediatría y la HC general: misma cabecera (test).
 - `core/model/.../EspecialidadDefinition.kt` (C1, 2026-11-20): campo nuevo `seccionesEditablesEnLectura: Boolean = false`, al
   final (ninguna definición pasa más de cinco argumentos por posición). Solo odontología lo pone en `true`.
 - `features/hc/.../ConsultaScreen.kt` (C1): el candado de la cabecera sale solo si la consulta está en lectura **y** la
@@ -111,7 +246,7 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-19
   avisa nada (queda solo en la consola). Odontología no usa ese camino. Arreglarlo es un cambio aparte.
 
 ## Pendientes
-- Specs 102 (lectura), 103 (escritura; incluye resolver las cabeceras de consulta dirty, Q4) y Deudores (cuando llegue el código de producción).
+- Spec 102 (lectura, T2–T22), 103 (Deudores) y la spec de escritura (incluye resolver las cabeceras de consulta dirty, Q4 de la 101).
 
 ## Decisiones (y por qué)
 - Todo en registro_clinico/archivo con dirty=0, sin paciente_extra (SyncEngine lo empuja) y sin migración (RNF-2, RNF-3).
@@ -123,10 +258,92 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-19
 - 2026-11-19 (usuario): «Tamaño actual» igual que la web (round de PHP sin ceros); RF-8c con «Error al guardar» en la
   cabecera (D12, cambio compartido mínimo); RF-62c: con texto y fecha vacíos, primero el aviso del texto.
 
+- Spec 102: lectura en solo lectura; lo de la 101 oculto sin borrar; «Nueva consulta» = vista sin consulta; backend de
+  odontología soloLectura en HcBackends; ids odw-…, dirty = 0; sin migración local; servidor sin migraciones (caché de
+  sesiones en Cache de Laravel); licencias de odontología en el panel solo en memoria.
+
 ## Entorno de esta PC
 - Mac: ./gradlew devWeb → http://localhost:8080 (MAMP :8888). Sin credenciales acá.
+- Servidor de odontología: /Applications/MAMP/htdocs/HCPediatria/public_html/odontologia/odontologia (repo
+  rodri89/hc_odontologia, rama salud360-api, sin push; MÁS VIEJA que producción = /Applications/MAMP/htdocs/Odontologia/Odontologia;
+  decisión del usuario: trabajar sobre ella tal como está), base hc_odontologia (MAMP 8889). URL local verificada:
+  `http://{host}:8888/HCPediatria/public_html/odontologia/public/index.php` (API en `/api/salud360/...`). Tests:
+  `/Applications/MAMP/bin/php/php7.4.33/bin/php vendor/phpunit/phpunit/phpunit --testsuite Unit` (no hay PHP 7.2 en MAMP).
+  `.env` de A: DB_* a hc_odontologia y `SALUD360_TOBB_URL` al turnos local; original en `/tmp/odontologia-A.env.original`
+  (se pierde al reiniciar la Mac). Sin hook de cuenta `gh` en A (autor rodri89 por config del repo). El `main` local de A
+  y `origin/main` divergen (1 y 1). La copia B también apunta a `hc_odontologia`.
+- Tokens de prueba para curl: en el turnos local, `TokenService::crear(<user_id>, 'Salud360 T2 prueba', 1)` desde un script
+  que hace bootstrap del Kernel; borrarlos al final por `nombre`. Médico de turnos 43 (user 73) tiene `odontologia`
+  habilitada; médico 1 (user 4) solo pediatría; secretaria user 7; admin user 2. En hc_odontologia el médico de prueba es
+  el user 3 (`medico_id_tobb` 0; ponerle 43 para vincular y volverlo a 0).
+- Turnos local: /Applications/MAMP/htdocs/TurnosOnlineBB/TurnosImage, rama salud360-odontologia (base `tobb`). Tests:
+  `PATH=/Applications/MAMP/bin/php/php7.4.33/bin:$PATH vendor/bin/phpunit --testsuite Unit` (`vendor/bin/phpunit` es un
+  script de shell: no pasarlo a `php`). No hay `artisan tinker`: para probar el servicio, un script que haga bootstrap del
+  Kernel de consola. Commit: el hook `.githooks` exige `gh` activo en `rodri89` (`gh auth switch --user rodri89` y
+  después volver a `rbanegas-ctrl`). En `main` de turnos hay 4 archivos modificados ajenos (controladores y vistas): no tocarlos.
 
 ## Trampas encontradas
+- Si el admin guarda las HC de un médico desde la app, turnos borraba `odontologia` mientras no estuviera en CATALOGO
+  (arreglado en la rama local de turnos por T1 de la 102; hasta que llegue a producción, sigue pasando allá).
+- La copia A traía `bootstrap/cache/config.php` de producción (ignorado por git): daba 500 e ignoraba el `.env`. Se movió a
+  `/tmp/odontologia-A.bootstrap-cache-config.php.bak`. No correr `config:cache` en A.
+- `CHECKSUM TABLE odontogramas` cambia entre corridas sin escrituras (columnas `json`, MySQL 5.7). Para comparar usar
+  `MD5(GROUP_CONCAT(CONCAT_WS('|', id, paciente_id, consulta_id, CAST(cuadrados AS CHAR), CAST(circulos AS CHAR),
+  tiempo_estimado, plan_tratamiento, created_at, updated_at) ORDER BY id SEPARATOR '#'))`.
+- En A, el grupo `api` trae `throttle:60,1` por IP (corre antes de `salud360`): el límite por médico de RF-13 es de T7.
+- La licencia del médico de prueba (user 3) en `hc_odontologia` está vencida (2026-09-30, `activo` 1): cualquier pedido
+  del médico la marca inactiva y responde `licencia_vencida`. Para probar, cambiarla y restaurarla
+  (`2026-07-30`/`2026-09-30`/`activo` 1/`updated_at` `2025-10-13 17:46:37`), o renovarla con aprobación del usuario.
+- El usuario NO aprobó renovar esa licencia: en cada prueba por HTTP se modifica y se restaura exactamente (valores y
+  `updated_at`), comparando la base antes/después.
+- Los tres pacientes de prueba de `hc_odontologia` (ids 1–3, todos en la cartera del user 3) tienen DNI de una cifra, que
+  no es válido: para probar la búsqueda por DNI (o el vínculo en la app, T20) hay que ponerles uno inventado válido a mano
+  y restaurarlo (`UPDATE` sin tocar `updated_at`).
+- Datos de prueba de `hc_odontologia` (para T8+): paciente 1 con alerta, odontograma en formato actual, 1 plan, 2
+  trabajos y 13 consultas tipo 5 (más 5 de ortodoncia); paciente 2 con 1 plan y 4 trabajos; paciente 3 con odontograma
+  en formato viejo; ninguna radiografía ni consulta en curso (para probarlas, insertarlas/cambiarlas y restaurar, incluido
+  `ALTER TABLE radiografias AUTO_INCREMENT=1`).
+- Fechas de `historia`: `created_at`/`updated_at` de las filas viajan como los guarda la base (UTC, zona de Laravel);
+  solo las consultas traen además `fecha`/`creada` en Argentina. La hora de carga de una radiografía (RF-45) hay que
+  pasarla a Argentina en la app (T9/T14).
+- Radiografías en disco: la web las deja en la primera que exista de `<padre>/public`, `<padre>/public_html`,
+  `<base>/public`, `<base>/public_html` (+ `/radiografias/`). En la copia local: `odontologia/public/radiografias` (21
+  archivos, fuera del repo) y `odontologia/odontologia/public/radiografias` (2, versionados); ninguna fila de
+  `radiografias` en la base apunta a ellos. Para comparar el disco: MD5 de esas carpetas (`/tmp/odo_disco.sh`).
+- Admin de turnos local para tokens: user 2 (`rol` admin). Guardar licencias escribe `updated_at` en UTC (como el panel
+  web), no en hora de Argentina (eso solo al marcar vencida al ingresar).
+- El límite de la API cuenta también los 4xx autenticados y vive en el caché de Laravel (archivo): tras una prueba de
+  carga, esperar 60 s antes de seguir probando con el mismo médico. `POST auth/salir` no tiene límite.
+- Para el despliegue de producción de odontología (con aprobación): primero sincronizar el repo con B (producción) y
+  rebasar `salud360-api`; `config:cache`, `APP_DEBUG=false`, `SALUD360_TOBB_URL` de producción; sin `migrate`.
+- Límite por IP (T7b, 2026-11-21, commit `51c0f68` en A): `salud360.ip` (30/min por IP, `SALUD360_LIMITE_IP_POR_MINUTO`)
+  para pedidos sin token o con token sin sesión en caché; un token validado no cuenta. Resolvió el riesgo de tokens falsos
+  sin límite. En producción detrás de un proxy: `TrustProxies`. Para contar pedidos a turnos en una prueba local sirve un
+  proxy de prueba en `SALUD360_TOBB_URL` del `.env` de A (restaurarlo después); MAMP no tiene log de accesos.
+- Desde T8, en dev la app ya arma un `HcApiClient` de odontología (por la línea de `gradle.properties`): le copia el token
+  al ingresar y le pide `auth/salir` al cerrar sesión, aunque todavía no hay backend registrado. `codigosHc` de
+  `composeApp/build.gradle.kts` filtra por el prefijo del entorno elegido, así que una línea solo dev no rompe release.
+- Hora de Argentina en la app: `utcAArgentina` resta 3 h fijas (Argentina no tiene horario de verano desde 2009) para no
+  depender de la base de zonas de kotlinx-datetime en la web. Si Argentina vuelve a tener horario de verano, revisarlo.
+- Odontograma de la web: la web solo carga los `cuadrados` que son objetos; un cuadrado viejo booleano (paciente 3 de la
+  base local) queda en blanco, igual que en la web. El centro viejo como número o booleano es su color, sin cruz.
+- Vínculo por DNI: un paciente de la app con cambios sin enviar (`dirty = 1`) se vincula pero no se completa con la
+  ficha (si no, sus datos de odontología saldrían a turnos con lo demás). Un propio `hc-odontologia-p<id>` que ya existe
+  queda aunque después aparezca un paciente de turnos con el mismo DNI (los dos quedan vinculados a la misma ficha).
+- `combinarEstadosDeLicencia` (spec 004) sigue con «una vencida bloquea»: la regla D25 («solo si todas») está escrita en la
+  004 enmendada pero el código solo la aplica cuando hay una HC sin copia (odontología). Pediatría + otra HC «con copia»
+  sigue como antes (lo prueba `con_dos_hc_con_licencia_se_consultan_las_dos_y_una_vencida_bloquea`).
+- `HcRepository.avisosDeLicencia` llama a `avisoDeLicencia` de todos los backends: desde T12, odontología hace un
+  `GET auth/perfil` cada vez.
+- Abrir archivos de odontología: `rememberAbrirArchivo` (módulo de odontología, no `features/hc`): Android con el
+  `FileProvider` de `androidApp` (`cache/compartidos`), iOS con `UIDocumentInteractionController` retenido en un `remember`
+  y presentado sobre `arribaDe(LocalUIViewController)` (ahora `internal` en `SelectorDeImagen.ios.kt`). El `abrirArchivo` de
+  `features/hc` en iOS usa `openURL` con un archivo local, que no abre nada: por eso odontología tiene el suyo.
+- La web mira la ventana de aviso antes que `activo`: una licencia inactiva dentro de la ventana entra con aviso (la API
+  hace lo mismo, RF-30b «como la web»).
+- Comparar `hc_odontologia`: `CHECKSUM TABLE` de todas menos `odontogramas` + el MD5 de `odontogramas` + `AUTO_INCREMENT`
+  (script usado en T3: `/tmp/odo_snap.sh`, se pierde al reiniciar).
+- `SALUD360_TOBB_URL` por defecto es producción: en una copia local hay que ponerla en el `.env` o se valida contra prod.
 - ArchivoStore web guardaba en memoria de la pestaña (se perdía al recargar); resuelto en T8 con IndexedDB.
 - En core:data no está kotlinx-browser: la interop web va con `js()` (+ `@file:OptIn(ExperimentalWasmJsInterop::class)`).
 - `--virtual-time-budget` de Chrome headless no espera IndexedDB: para probar JS suelto, leer el resultado por CDP (node, sin paquetes).

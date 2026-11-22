@@ -1,5 +1,15 @@
 package com.salud360.especialidades.odontologia
 
+import kotlin.time.Instant
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.TimeZone
+import com.salud360.core.data.odontologia.fechaHoraParaMostrar
+import com.salud360.core.data.odontologia.montoParaMostrar
+import com.salud360.core.data.repos.ArchivoTraido
+import com.salud360.core.ui.theme.Salud360Colors
+import com.salud360.core.ui.components.StatusChip
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,6 +25,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.salud360.core.data.hcgeneral.YA_NO_FIGURA_EN_LA_WEB
+import com.salud360.core.data.odontologia.AusenciasOdontologia
 import com.salud360.core.data.odontologia.AvisoDeGuardado
 import com.salud360.core.data.odontologia.ESPERA_AVISO_GUARDADO_MS
 import com.salud360.core.data.odontologia.OdontogramaPaciente
@@ -121,6 +133,23 @@ class Autoguardado<T>(
     }
 }
 
+/**
+ * Spec 102 (RF-58): las marcas «Ya no figura en la web» de lo traído que dejó de venir, por paciente. Se leen al abrir y al
+ * desplegar cada tarjeta ([recargar]); sin la lectura de la web el repositorio no informa ninguna.
+ */
+class EstadoAusencias(private val scope: CoroutineScope, private val leer: suspend () -> AusenciasOdontologia) {
+    var actuales by mutableStateOf(AusenciasOdontologia())
+        private set
+
+    fun recargar() {
+        scope.launch { actuales = leer() }
+    }
+
+    val marcaDeAlerta: String? get() = YA_NO_FIGURA_EN_LA_WEB.takeIf { actuales.alerta }
+    val marcaDeOdontograma: String? get() = YA_NO_FIGURA_EN_LA_WEB.takeIf { actuales.odontograma }
+    fun marcaDeFila(id: Id): String? = YA_NO_FIGURA_EN_LA_WEB.takeIf { actuales.fila(id) }
+}
+
 /** Un aviso breve (el «snackbar» de la web). */
 data class AvisoBreve(val texto: String, val esError: Boolean)
 
@@ -165,6 +194,11 @@ class EstadoAlerta(
     /** RF-8c: «Error al guardar» en la cabecera (`ConsultaViewModel.avisarFalloLocal`). */
     alFallar: () -> Unit,
     private val avisos: AvisosBreves,
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y no se carga nada desde la app: ninguna acción cambia lo que se ve, guarda ni
+     * autoguarda. Por defecto `false` (la 101, editable).
+     */
+    val soloLectura: Boolean = false,
 ) {
     var alerta by mutableStateOf(AlertaMedica())
         private set
@@ -204,6 +238,7 @@ class EstadoAlerta(
     fun escribirDescripcion(texto: String) = cambiar(alerta.copy(descripcion = texto))
 
     private fun cambiar(nueva: AlertaMedica) {
+        if (soloLectura) return
         alerta = nueva
         autoguardado.cambiar(nueva)
     }
@@ -224,6 +259,11 @@ class EstadoOdontograma(
     /** RF-8c: «Error al guardar» en la cabecera (`ConsultaViewModel.avisarFalloLocal`); sin aviso breve. */
     alFallar: () -> Unit,
     avisos: AvisosBreves,
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y no se carga nada desde la app: ninguna acción cambia lo que se ve, guarda ni
+     * autoguarda. Por defecto `false` (la 101, editable).
+     */
+    val soloLectura: Boolean = false,
 ) {
     var odontograma by mutableStateOf(OdontogramaPaciente())
         private set
@@ -264,6 +304,7 @@ class EstadoOdontograma(
     fun escribirPlanTratamiento(texto: String) = cambiar(odontograma.copy(planTratamiento = texto))
 
     private fun cambiar(nuevo: OdontogramaPaciente) {
+        if (soloLectura) return
         if (nuevo == odontograma) return
         odontograma = nuevo
         autoguardado.cambiar(nuevo)
@@ -301,6 +342,11 @@ class EstadoPlan(
     private val datos: DatosPlan,
     private val hoy: () -> LocalDate,
     private val avisos: AvisosBreves,
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y no se carga nada desde la app: ninguna acción cambia lo que se ve, guarda ni
+     * autoguarda. Por defecto `false` (la 101, editable).
+     */
+    val soloLectura: Boolean = false,
 ) {
     var trabajos by mutableStateOf(emptyList<TrabajoPlan>())
         private set
@@ -316,11 +362,13 @@ class EstadoPlan(
     fun recargar() = acciones.recargar(datos::leer, sePuede = { bajaPorConfirmar == null }) { trabajos = ordenarPlan(it) }
 
     fun escribir(nuevo: String) {
+        if (soloLectura) return
         texto = nuevo
     }
 
     /** RF-51 y RF-52. */
     fun agregar() {
+        if (soloLectura) return
         if (!textoObligatorioCargado(texto)) {
             avisos.mostrar(TextosOdontologia.INGRESE_TRABAJO_A_REALIZAR, esError = true)
             return
@@ -336,6 +384,7 @@ class EstadoPlan(
 
     /** RF-54 y RF-54b: vacía o la misma, no se guarda nada. */
     fun cambiarFecha(id: Id, nueva: LocalDate?) {
+        if (soloLectura) return
         val actual = trabajos.firstOrNull { it.id == id } ?: return
         val fecha = fechaNuevaDeFila(nueva, actual.fecha) ?: return
         intentar(TextosOdontologia.ERROR_ACTUALIZAR_FECHA) {
@@ -347,6 +396,7 @@ class EstadoPlan(
 
     /** RF-55. */
     fun marcarCompletado(id: Id, completado: Boolean) {
+        if (soloLectura) return
         intentar(TextosOdontologia.ERROR_ACTUALIZAR_ESTADO) {
             check(datos.marcarCompletado(id, completado))
             trabajos = trabajos.map { if (it.id == id) it.copy(completado = completado) else it }
@@ -355,6 +405,7 @@ class EstadoPlan(
     }
 
     fun pedirBaja(trabajo: TrabajoPlan) {
+        if (soloLectura) return
         bajaPorConfirmar = trabajo
     }
 
@@ -364,6 +415,7 @@ class EstadoPlan(
 
     /** RF-57. */
     fun confirmarBaja() {
+        if (soloLectura) return
         val trabajo = bajaPorConfirmar ?: return
         bajaPorConfirmar = null
         intentar(TextosOdontologia.ERROR_ELIMINAR) {
@@ -383,11 +435,13 @@ class EstadoPlan(
 
     /** RF-56: abre el diálogo con el texto actual. Mientras está abierto, la relectura no se aplica (RF-78, C2). */
     fun abrirEdicion(trabajo: TrabajoPlan) {
+        if (soloLectura) return
         if (edicion == null) acciones.empezarEdicion()
         edicion = EdicionPlan(trabajo, trabajo.texto)
     }
 
     fun escribirEdicion(texto: String) {
+        if (soloLectura) return
         edicion = edicion?.copy(texto = texto)
     }
 
@@ -396,6 +450,7 @@ class EstadoPlan(
 
     /** RF-56b a RF-56d, RF-76, RF-77. */
     fun guardarEdicion() {
+        if (soloLectura) return
         val abierta = edicion ?: return
         if (guardandoEdicion) return
         avisosAlEditarPlan(abierta.texto).firstOrNull()?.let {
@@ -469,6 +524,11 @@ class EstadoTrabajos(
     private val datos: DatosTrabajos,
     hoy: () -> LocalDate,
     private val avisos: AvisosBreves,
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y no se carga nada desde la app: ninguna acción cambia lo que se ve, guarda ni
+     * autoguarda. Por defecto `false` (la 101, editable).
+     */
+    val soloLectura: Boolean = false,
 ) {
     private var trabajos by mutableStateOf(emptyList<TrabajoRealizado>())
 
@@ -502,15 +562,18 @@ class EstadoTrabajos(
     }
 
     fun cambiarFecha(nueva: LocalDate?) {
+        if (soloLectura) return
         fecha = nueva
     }
 
     fun escribir(nuevo: String) {
+        if (soloLectura) return
         texto = nuevo
     }
 
     /** RF-61 y RF-67: si el monto no se acepta, queda el anterior y «Saldo» no cambia. */
     fun escribirDebe(nuevo: String) {
+        if (soloLectura) return
         val aceptado = aceptarMonto(nuevo, debe)
         if (aceptado == debe) return
         debe = aceptado
@@ -518,6 +581,7 @@ class EstadoTrabajos(
     }
 
     fun escribirHaber(nuevo: String) {
+        if (soloLectura) return
         val aceptado = aceptarMonto(nuevo, haber)
         if (aceptado == haber) return
         haber = aceptado
@@ -526,6 +590,7 @@ class EstadoTrabajos(
 
     /** RF-62 a RF-63: valida en el orden de RF-62c; agrega también con debe y haber en 0; la fecha queda como estaba. */
     fun agregar() {
+        if (soloLectura) return
         val errores = avisosAlAgregarTrabajo(texto, fecha)
         if (errores.isNotEmpty()) {
             avisos.mostrarEnOrden(errores, esError = true)
@@ -547,6 +612,7 @@ class EstadoTrabajos(
     }
 
     fun pedirBaja(trabajo: TrabajoRealizado) {
+        if (soloLectura) return
         bajaPorConfirmar = trabajo
     }
 
@@ -556,6 +622,7 @@ class EstadoTrabajos(
 
     /** RF-68: los saldos de las filas siguientes se recalculan solos ([filas]). */
     fun confirmarBaja() {
+        if (soloLectura) return
         val trabajo = bajaPorConfirmar ?: return
         bajaPorConfirmar = null
         intentar(TextosOdontologia.ERROR_ELIMINAR) {
@@ -576,24 +643,29 @@ class EstadoTrabajos(
 
     /** RF-69c: abre el diálogo con los valores actuales. Mientras está abierto, la relectura no se aplica (RF-78, C2). */
     fun abrirEdicion(trabajo: TrabajoRealizado) {
+        if (soloLectura) return
         if (edicion == null) acciones.empezarEdicion()
         edicion = EdicionTrabajo(trabajo, trabajo.fecha, trabajo.texto, trabajo.debe.toString(), trabajo.haber.toString())
     }
 
     fun cambiarFechaEdicion(fecha: LocalDate?) {
+        if (soloLectura) return
         edicion = edicion?.copy(fecha = fecha)
     }
 
     fun escribirEdicion(texto: String) {
+        if (soloLectura) return
         edicion = edicion?.copy(texto = texto)
     }
 
     /** RF-69d: las reglas de montos del alta (RF-61). */
     fun escribirDebeEdicion(nuevo: String) {
+        if (soloLectura) return
         edicion = edicion?.let { it.copy(debe = aceptarMonto(nuevo, it.debe)) }
     }
 
     fun escribirHaberEdicion(nuevo: String) {
+        if (soloLectura) return
         edicion = edicion?.let { it.copy(haber = aceptarMonto(nuevo, it.haber)) }
     }
 
@@ -602,6 +674,7 @@ class EstadoTrabajos(
 
     /** RF-69d a RF-69f, RF-76, RF-77; «Saldo» según RF-66. */
     fun guardarEdicion() {
+        if (soloLectura) return
         val abierta = edicion ?: return
         if (guardandoEdicion) return
         val errores = avisosAlEditarTrabajo(abierta.texto, abierta.fecha)
@@ -670,6 +743,13 @@ interface DatosRadiografias {
     suspend fun eliminar(id: Id): Boolean
     /** Los bytes de la imagen guardada en el dispositivo, o `null` si no están. */
     suspend fun imagen(radiografia: Radiografia): ByteArray?
+
+    /**
+     * Spec 102 (RF-45 a RF-47b): el archivo para mostrarlo o abrirlo; el de una radiografía de la web se baja si no está. Por
+     * defecto, el del dispositivo ([imagen]): si no está, [ArchivoTraido.NoEsta], sin aviso (la 101).
+     */
+    suspend fun traer(radiografia: Radiografia): ArchivoTraido =
+        imagen(radiografia)?.let { ArchivoTraido.Listo(it, guardado = true) } ?: ArchivoTraido.NoEsta
 }
 
 /** [DatosRadiografias] del paciente en el dispositivo; las altas quedan en [consultaId] (RF-6). Nada pasa por el envío (RNF-2). */
@@ -684,7 +764,20 @@ class DatosRadiografiasDelRepositorio(
         repo.agregarRadiografia(pacienteId, consultaId, titulo, descripcion, nombre, bytes, fecha)
     override suspend fun eliminar(id: Id) = repo.eliminarRadiografia(id)
     override suspend fun imagen(radiografia: Radiografia) = radiografia.archivo.rutaLocal?.let { archivos.leer(it) }
+    override suspend fun traer(radiografia: Radiografia) = repo.archivoDeRadiografia(radiografia)
 }
+
+/** Spec 102 (RF-46, RF-47c): qué pasó al pedirle al sistema que abra un archivo. En la web, abrir es descargar: siempre [ABIERTO]. */
+enum class ResultadoDeAbrir { ABIERTO, SIN_APP }
+
+/** RF-75 y RF-45: dd/mm/aaaa hh:mm; la de la web, la de carga en hora de Argentina; la del dispositivo, la del alta en su hora. */
+fun fechaHoraDeRadiografia(radiografia: Radiografia): String =
+    fechaHoraParaMostrar(
+        radiografia.fechaHora ?: Instant.fromEpochMilliseconds(radiografia.alta).toLocalDateTime(TimeZone.currentSystemDefault()),
+    )
+
+/** RF-44b: los montos de la web con dos decimales, coma y signo («1500,50», «-250,50»); los del dispositivo, enteros (la 101). */
+fun textoDeMonto(valor: Long, deLaWeb: Boolean): String = if (deLaWeb) montoParaMostrar(valor) else "$valor"
 
 /** RF-26: el título de la imagen completa, o «Radiografía» si no tiene. */
 fun tituloParaVer(radiografia: Radiografia): String = radiografia.titulo.ifBlank { TextosOdontologia.RADIOGRAFIA }
@@ -699,6 +792,11 @@ class EstadoRadiografias(
     private val datos: DatosRadiografias,
     private val hoy: () -> LocalDate,
     private val avisos: AvisosBreves,
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y no se carga nada desde la app: ninguna acción cambia lo que se ve, guarda ni
+     * autoguarda. Por defecto `false` (la 101, editable).
+     */
+    val soloLectura: Boolean = false,
 ) {
     var radiografias by mutableStateOf(emptyList<Radiografia>())
         private set
@@ -724,20 +822,24 @@ class EstadoRadiografias(
 
     /** RF-20: no acepta más de 255 caracteres. */
     fun escribirTitulo(nuevo: String) {
+        if (soloLectura) return
         titulo = recortarTitulo(nuevo)
     }
 
     /** RF-20: no acepta más de 1000 caracteres. */
     fun escribirDescripcion(nuevo: String) {
+        if (soloLectura) return
         descripcion = recortarDescripcion(nuevo)
     }
 
     fun elegir(archivo: ArchivoElegido) {
+        if (soloLectura) return
         elegida = archivo
     }
 
     /** RF-21 a RF-23b. */
     fun subir() {
+        if (soloLectura) return
         if (subiendo) return
         val imagen = elegida
         validarRadiografia(imagen?.nombre, imagen?.bytes)?.let {
@@ -765,7 +867,61 @@ class EstadoRadiografias(
         }
     }
 
-    suspend fun imagen(radiografia: Radiografia): ByteArray? = datos.imagen(radiografia)
+    /** RF-47: las de la web que no se pudieron traer (en su lugar, «No se pudo traer el archivo» con «Reintentar»). */
+    var fallidas by mutableStateOf(emptySet<Id>())
+        private set
+
+    /** Sube con cada «Reintentar»: la pantalla lo usa para volver a pedir las miniaturas. */
+    var intentos by mutableStateOf(0)
+        private set
+
+    /** El ZIP/RAR que se está bajando para abrir (un toque a la vez). */
+    var abriendo by mutableStateOf<Id?>(null)
+        private set
+
+    fun noSePudoTraer(radiografia: Radiografia): Boolean = radiografia.id in fallidas
+
+    /**
+     * Los bytes para mostrar (RF-45): los del dispositivo o, si es de la web y no están, los que se bajan. Si no se pudo guardar
+     * (sin espacio, RF-47b) se ven igual y se avisa; si no llegaron, queda en [fallidas] (RF-47).
+     */
+    suspend fun imagen(radiografia: Radiografia): ByteArray? = when (val t = datos.traer(radiografia)) {
+        is ArchivoTraido.Listo -> {
+            if (!t.guardado) avisos.mostrar(TextosOdontologia.SIN_ESPACIO_PARA_EL_ARCHIVO, esError = true)
+            fallidas = fallidas - radiografia.id
+            t.bytes
+        }
+        ArchivoTraido.NoSePudo -> {
+            fallidas = fallidas + radiografia.id
+            null
+        }
+        ArchivoTraido.NoEsta -> null
+    }
+
+    /** RF-47: «Reintentar» vuelve a pedir el archivo; la radiografía nunca sale de la lista. */
+    fun reintentar(radiografia: Radiografia) {
+        fallidas = fallidas - radiografia.id
+        intentos++
+    }
+
+    /**
+     * RF-46, RF-47c: baja (si no está) un ZIP o RAR y lo abre con [abrirCon] (el visor del sistema; en la web, la descarga). Sin
+     * app para abrirlo, avisa; el archivo queda guardado igual.
+     */
+    fun abrir(radiografia: Radiografia, abrirCon: suspend (nombre: String, mime: String, bytes: ByteArray) -> ResultadoDeAbrir) {
+        if (abriendo != null) return
+        abriendo = radiografia.id
+        scope.launch {
+            try {
+                val bytes = imagen(radiografia) ?: return@launch
+                if (abrirCon(radiografia.archivo.nombre, radiografia.archivo.mime, bytes) == ResultadoDeAbrir.SIN_APP) {
+                    avisos.mostrar(TextosOdontologia.SIN_APP_PARA_ABRIR, esError = true)
+                }
+            } finally {
+                abriendo = null
+            }
+        }
+    }
 
     fun ver(radiografia: Radiografia) {
         viendo = radiografia
@@ -776,6 +932,7 @@ class EstadoRadiografias(
     }
 
     fun pedirBaja(radiografia: Radiografia) {
+        if (soloLectura) return
         bajaPorConfirmar = radiografia
     }
 
@@ -785,6 +942,7 @@ class EstadoRadiografias(
 
     /** RF-27: si falla, la radiografía queda en la galería. */
     fun confirmarBaja() {
+        if (soloLectura) return
         val radiografia = bajaPorConfirmar ?: return
         bajaPorConfirmar = null
         acciones.intentar(TextosOdontologia.ERROR_ELIMINAR_RADIOGRAFIA) {
@@ -862,5 +1020,20 @@ fun AvisoBreveVista(aviso: AvisoBreve?) {
         ) {
             Text(actual.texto, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
         }
+    }
+}
+
+/** Spec 102 (RF-58): la marca «Ya no figura en la web» junto a lo traído que dejó de venir; nada si [texto] es `null`. */
+@Composable
+fun MarcaDeLaWeb(texto: String?) {
+    if (texto != null) StatusChip(texto, Salud360Colors.Danger, pequeno = true)
+}
+
+/** Las marcas del paciente para una sección: con la lectura de la web se leen al desplegar la tarjeta; sin ella, ninguna. */
+@Composable
+fun rememberAusencias(ctx: EntornoDeSeccion, repo: OdontologiaRepository): EstadoAusencias {
+    val ambito = rememberCoroutineScope()
+    return remember(ctx.pacienteId, ctx.soloLectura) {
+        EstadoAusencias(ambito) { if (ctx.soloLectura) repo.ausencias(ctx.pacienteId) else AusenciasOdontologia() }
     }
 }

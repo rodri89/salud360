@@ -14,11 +14,11 @@ import com.salud360.features.hc.SeccionRenderer
 // todas a medida (`CUSTOM`). Lo cargado es del paciente y se guarda solo en el dispositivo con `OdontologiaRepository`; no hay
 // API propia en esta entrega (`apiBaseUrl` nulo). Cada sección empieza cerrada (RF-5) y dibuja su propia tarjeta.
 
-private const val ALERTA_MEDICA = "odo_alerta_medica"
-private const val RADIOGRAFIAS = "odo_radiografias"
-private const val ODONTOGRAMA = "odo_odontograma"
-private const val PLAN_TRATAMIENTO = "odo_plan_tratamiento"
-private const val TRABAJO_REALIZADO = "odo_trabajo_realizado"
+internal const val ALERTA_MEDICA = "odo_alerta_medica"
+internal const val RADIOGRAFIAS = "odo_radiografias"
+internal const val ODONTOGRAMA = "odo_odontograma"
+internal const val PLAN_TRATAMIENTO = "odo_plan_tratamiento"
+internal const val TRABAJO_REALIZADO = "odo_trabajo_realizado"
 
 private fun seccion(id: String, titulo: String) =
     SeccionDef(id, titulo, TipoSeccion.CUSTOM, renderKey = id, inicialmenteExpandida = false)
@@ -44,6 +44,9 @@ val odontologia = EspecialidadDefinition(
     // RF-6b: las cinco secciones son del paciente y se editan también desde una consulta anterior o cerrada; la cabecera
     // muestra entonces «Guardado» / «Error al guardar» en lugar del candado (corrección C1).
     seccionesEditablesEnLectura = true,
+    // Spec 102 (RF-50, RF-50b): con la lectura de la web (hay URL de odontología) todo pasa a solo lectura, con este aviso. Sin URL,
+    // la 101 como hasta ahora (lo de arriba).
+    avisoSoloLecturaConLaWeb = T.AVISO_SOLO_LECTURA,
 )
 
 private val renderers: Map<String, SeccionRenderer> = mapOf(
@@ -54,4 +57,8 @@ private val renderers: Map<String, SeccionRenderer> = mapOf(
     TRABAJO_REALIZADO to { s, ctx -> TrabajoRealizadoSeccion(s, ctx) },
 )
 
-val odontologiaContribution = EspecialidadContribution(odontologia, renderers)
+// Spec 102 (RF-54): con la lectura de la web, «Nueva consulta» abre la vista sin consulta (sin URL no se usa: la 101 como siempre).
+val odontologiaContribution = EspecialidadContribution(
+    odontologia, renderers,
+    vistaSinConsulta = { pacienteId, alVolver -> VistaSoloLecturaOdontologia(pacienteId, alVolver) },
+)

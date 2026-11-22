@@ -24,6 +24,7 @@ fun hcFeatureModule(contribuciones: List<EspecialidadContribution>) = module {
             // Los renderers propios del motor (curvas de crecimiento) van primero: cualquier especialidad puede usarlos.
             renderers = renderersBase + contribuciones.flatMap { it.renderers.entries }.associate { it.key to it.value },
             catalogos = contribuciones.mapNotNull { c -> c.catalogo?.let { c.definicion.codigo to it } }.toMap(),
+            vistasSinConsulta = contribuciones.mapNotNull { c -> c.vistaSinConsulta?.let { c.definicion.codigo to it } }.toMap(),
         )
     }
     single { DefinicionesHc(get(), get()) }

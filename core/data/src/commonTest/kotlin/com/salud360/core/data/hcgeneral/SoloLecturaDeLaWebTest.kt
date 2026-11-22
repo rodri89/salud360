@@ -293,4 +293,43 @@ class SoloLecturaDeLaWebTest {
         assertEquals(LecturaDeLaConsulta(leyendo = false, error = null), LecturaDeLaConsulta())
         assertTrue(LecturaDeLaConsulta(leyendo = true).leyendo)
     }
+
+    // ---------- Spec 102 (T15, RF-50b): la cabecera de una HC que pasa entera a solo lectura con la web ----------
+
+    @Test
+    fun siempre_solo_lectura_dice_solo_lectura_tambien_en_una_consulta_cerrada() {
+        for (estado in EstadoConsulta.entries) {
+            assertEquals("Solo lectura", etiquetaDeEstadoEnLectura(estado, soloLecturaPorTipo = false, soloLecturaWeb = true, siempreSoloLectura = true), "$estado")
+            assertEquals("Solo lectura", etiquetaDeEstadoEnLectura(estado, soloLecturaPorTipo = false, soloLecturaWeb = false, siempreSoloLectura = true), "$estado")
+        }
+        // Sin la marca, como siempre (la HC general: una de la web cerrada dice «Cerrada»).
+        assertEquals("Cerrada", etiquetaDeEstadoEnLectura(EstadoConsulta.CERRADA, soloLecturaPorTipo = false, soloLecturaWeb = true, siempreSoloLectura = false))
+    }
+
+    @Test
+    fun la_cabecera_de_pediatria_y_la_hc_general_no_cambia() {
+        // Sin secciones editables en lectura ni lectura total: el candado solo cuando la consulta se lee.
+        assertEquals(CabeceraDeConsulta.CANDADO, cabeceraDeConsulta(soloLectura = true, seccionesEditablesEnLectura = false, soloLecturaConLaWeb = false))
+        assertEquals(CabeceraDeConsulta.INDICADOR_DE_GUARDADO, cabeceraDeConsulta(soloLectura = false, seccionesEditablesEnLectura = false, soloLecturaConLaWeb = false))
+    }
+
+    @Test
+    fun sin_url_de_odontologia_la_cabecera_de_la_101_muestra_el_indicador_de_guardado_como_en_c1() {
+        // C1 (spec 101): sus secciones se editan también en una consulta cerrada: «Guardado» / «Error al guardar», nunca el candado.
+        assertEquals(CabeceraDeConsulta.INDICADOR_DE_GUARDADO, cabeceraDeConsulta(soloLectura = true, seccionesEditablesEnLectura = true, soloLecturaConLaWeb = false))
+        assertEquals(CabeceraDeConsulta.INDICADOR_DE_GUARDADO, cabeceraDeConsulta(soloLectura = false, seccionesEditablesEnLectura = true, soloLecturaConLaWeb = false))
+    }
+
+    @Test
+    fun con_la_lectura_de_odontologia_la_cabecera_es_siempre_el_candado() {
+        for (soloLectura in listOf(true, false)) {
+            for (editables in listOf(true, false)) {
+                assertEquals(
+                    CabeceraDeConsulta.CANDADO,
+                    cabeceraDeConsulta(soloLectura = soloLectura, seccionesEditablesEnLectura = editables, soloLecturaConLaWeb = true),
+                    "soloLectura=$soloLectura editables=$editables",
+                )
+            }
+        }
+    }
 }

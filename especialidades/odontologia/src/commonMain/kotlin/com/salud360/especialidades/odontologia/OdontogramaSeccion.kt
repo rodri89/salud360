@@ -80,31 +80,42 @@ private val BORDE = Color(0xFF616161)
  * Sin leyenda (RF-41).
  */
 @Composable
-fun OdontogramaSeccion(s: SeccionDef, ctx: SeccionContext) {
+fun OdontogramaSeccion(s: SeccionDef, ctx: SeccionContext) = OdontogramaSeccion(s, rememberEntorno(ctx))
+
+/** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
+@Composable
+internal fun OdontogramaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
     val estado = remember(ctx.pacienteId, ctx.consultaId) {
         EstadoOdontograma(
-            scope = ctx.vm.viewModelScope,
+            scope = ctx.scope,
             ahora = ::ahoraMillis,
             guardar = { repo.guardarOdontograma(ctx.pacienteId, ctx.consultaId, it) },
             leer = { repo.odontograma(ctx.pacienteId) },
-            alGuardar = ctx.vm::avisarGuardadoLocal,
-            alFallar = ctx.vm::avisarFalloLocal,
+            alGuardar = ctx.alGuardar,
+            alFallar = ctx.alFallar,
             avisos = avisos,
+            soloLectura = ctx.soloLectura,
         )
     }
+    val ausencias = rememberAusencias(ctx, repo)
     val odontograma = estado.odontograma
 
     Column {
         SectionCard(s.titulo, initiallyExpanded = false) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
-            LaunchedEffect(estado) { estado.recargar() }
-            TextField(T.TIEMPO_ESTIMADO, odontograma.tiempoEstimado, estado::escribirTiempoEstimado, placeholder = T.AYUDA_TIEMPO_ESTIMADO)
+            LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
+            MarcaDeLaWeb(ausencias.marcaDeOdontograma)
+            // Spec 102 (RF-50): con la lectura de la web los campos son de solo lectura y los gestos no hacen nada.
+            TextField(
+                T.TIEMPO_ESTIMADO, odontograma.tiempoEstimado, estado::escribirTiempoEstimado,
+                placeholder = T.AYUDA_TIEMPO_ESTIMADO.takeIf { !estado.soloLectura }, readOnly = estado.soloLectura,
+            )
             TextAreaField(
                 T.PLAN_TRATAMIENTO_CAMPO, odontograma.planTratamiento, estado::escribirPlanTratamiento,
-                minLines = 3, placeholder = T.AYUDA_PLAN_TRATAMIENTO,
+                minLines = 3, placeholder = T.AYUDA_PLAN_TRATAMIENTO.takeIf { !estado.soloLectura }, readOnly = estado.soloLectura,
             )
             Column(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -178,6 +189,7 @@ private fun Casillero(numero: Int, pieza: EstadoPieza, estado: EstadoOdontograma
         BasicTextField(
             value = pieza.casillero,
             onValueChange = { estado.escribirCasillero(numero, it) },
+            readOnly = estado.soloLectura,
             singleLine = true,
             textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

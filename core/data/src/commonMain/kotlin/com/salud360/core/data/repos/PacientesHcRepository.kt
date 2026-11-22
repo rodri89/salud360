@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.motivoDeLaCartera
 import co.touchlab.kermit.Logger
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.hcgeneral.MotivoHc
@@ -8,7 +9,6 @@ import com.salud360.core.data.hcgeneral.documentoParaHc
 import com.salud360.core.data.hcgeneral.historiasConCartera
 import com.salud360.core.data.hcgeneral.idLocalDeFicha
 import com.salud360.core.data.hcgeneral.mensajeDocumentoInvalido
-import com.salud360.core.data.hcgeneral.motivoHc
 import com.salud360.core.data.hcgeneral.pedidoResolver
 import com.salud360.core.data.hcgeneral.resultadoDe
 import com.salud360.core.data.lista
@@ -16,7 +16,17 @@ import com.salud360.core.data.mappers.toModel
 import com.salud360.core.data.mappers.toRow
 import com.salud360.core.data.network.TobbException
 import com.salud360.core.data.network.hc.HcPacienteFicha
+import com.salud360.core.data.network.hc.PacientesHcApi
 import com.salud360.core.data.network.hc.PacientesHcApis
+import com.salud360.core.data.odontologia.EmparejamientoCartera
+import com.salud360.core.data.odontologia.MotivoSinVinculo
+import com.salud360.core.data.odontologia.TextosVinculoOdontologia
+import com.salud360.core.data.odontologia.VinculoPorDni
+import com.salud360.core.data.odontologia.completarConFicha
+import com.salud360.core.data.odontologia.decidirVinculoPorDni
+import com.salud360.core.data.odontologia.emparejarFicha
+import com.salud360.core.data.odontologia.indicePorDni
+import com.salud360.core.data.odontologia.vinculoSigueValiendo
 import com.salud360.core.data.uno
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
@@ -28,6 +38,13 @@ import com.salud360.core.model.pacientes.Sexo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
+
+/**
+ * Cómo se arma la cartera de una HC y cómo se vincula un paciente con su ficha. [DE_SIEMPRE]: pediatría y la HC general
+ * (spec 002: id de turnos o propio, nunca por documento; el vínculo lo resuelve `pacientes/resolver`). [POR_DNI]: odontología
+ * (spec 102: la web no guarda el paciente de turnos, así que se empareja y se vincula solo por DNI, RF-22 a RF-29c).
+ */
+enum class EstrategiaCartera { DE_SIEMPRE, POR_DNI }
 
 /** Cuántos pacientes llegaron de las carteras y por qué no llegaron las que fallaron (una por HC). */
 data class ResultadoCarteras(val traidos: Int, val motivos: List<MotivoHc>)
@@ -41,12 +58,14 @@ data class ResultadoCarteras(val traidos: Int, val motivos: List<MotivoHc>)
  *
  * @param nombresHc código de HC → nombre visible, para nombrarla en los motivos (D3).
  * @param esperar la pausa antes de reintentar un `503 ocupado`; los tests la pasan sin dormir.
+ * @param estrategias la [EstrategiaCartera] de cada HC; las que no figuran, [EstrategiaCartera.DE_SIEMPRE].
  */
 class PacientesHcRepository(
     private val db: Salud360Db,
     private val apis: PacientesHcApis,
     private val nombresHc: Map<String, String>,
     private val esperar: suspend (Long) -> Unit = { delay(it) },
+    private val estrategias: Map<String, EstrategiaCartera> = emptyMap(),
 ) {
     private val log = Logger.withTag("PacientesHc")
     private val pq get() = db.pacientesQueries
@@ -62,6 +81,7 @@ class PacientesHcRepository(
      */
     suspend fun traerCartera(medicoId: Id, especialidad: String): Int {
         val api = apis.porEspecialidad[especialidad] ?: return 0
+        if (porDni(especialidad)) return traerCarteraPorDni(api, medicoId, especialidad)
         var desde = 0
         var total = 0
         while (true) {
@@ -98,7 +118,7 @@ class PacientesHcRepository(
                 log.w(e) { "no llegó la cartera de $medicoId en $especialidad" }
                 val error = e as? TobbException
                     ?: TobbException(0, "respuesta", "No se pudo leer la cartera: ${e.message ?: "error"}")
-                motivos += motivoHc(nombresHc[especialidad] ?: especialidad, error)
+                motivos += motivoDeLaCartera(especialidad, nombresHc[especialidad] ?: especialidad, error)
             }
         }
         return ResultadoCarteras(traidos, motivos)
@@ -121,6 +141,7 @@ class PacientesHcRepository(
         alResolver: (suspend (HcPacienteFicha) -> Unit)? = null,
     ): ResultadoVinculo {
         fichaConocida(pacienteId, especialidad)?.let { return ResultadoVinculo.Vinculado(it) }
+        if (porDni(especialidad)) return comoResultadoVinculo(vinculoPorDni(pacienteId, especialidad))
         return resolver(pacienteId, especialidad, elegida = null, alResolver = alResolver)
     }
 
@@ -190,6 +211,136 @@ class PacientesHcRepository(
         return ResultadoVinculo.Vinculado(fichaId)
     }
 
+    private fun porDni(especialidad: String): Boolean = estrategias[especialidad] == EstrategiaCartera.POR_DNI
+
+    // ---------- Estrategia por DNI (odontología, spec 102) ----------
+
+    /**
+     * RF-21 a RF-25: el vínculo guardado, o la búsqueda en la cartera por el DNI del paciente (`pacientes?dni=`). Una sola
+     * ficha lo vincula (en `paciente_extra`, sin `dirty`: nunca se manda a la web ni a turnos); ninguna, varias o un DNI que
+     * no sirve, no (y con el DNI inválido no se pide nada). Si el vínculo se había descartado (RF-29c) y la búsqueda no
+     * encuentra la ficha, el motivo es «ya no está vinculado».
+     */
+    suspend fun vinculoPorDni(pacienteId: Id, especialidad: String): VinculoPorDni {
+        fichaConocida(pacienteId, especialidad)?.let { return VinculoPorDni.Vinculado(it) }
+        val api = apis.porEspecialidad[especialidad]
+            ?: return VinculoPorDni.NoSePudo(TobbException(0, "sin_api", "La historia clínica de $especialidad no tiene API"))
+        val paciente = pq.pacientePorId(pacienteId).uno { it.toModel() }
+            ?: return VinculoPorDni.NoSePudo(TobbException(0, PACIENTE_NO_ESTA, "El paciente no está en el dispositivo"))
+        val dni = documentoParaHc(paciente.dni) ?: return decidirVinculoPorDni(paciente.dni, emptyList())
+        val fichas = try {
+            api.buscarPorDni(dni)
+        } catch (e: TobbException) {
+            log.w(e) { "no se pudo buscar por DNI a $pacienteId en $especialidad" }
+            return VinculoPorDni.NoSePudo(e)
+        }
+        val decision = decidirVinculoPorDni(paciente.dni, fichas)
+        if (decision is VinculoPorDni.Vinculado) {
+            guardarVinculo(pacienteId, especialidad, decision.fichaId, ahoraMillis())
+            log.i { "$pacienteId vinculado por DNI con la ficha ${decision.fichaId} de $especialidad" }
+            return decision
+        }
+        val descartado = extra(pacienteId, especialidad, EXTRA_VINCULO_DESCARTADO) != null
+        if (descartado && decision is VinculoPorDni.SinVincular && decision.motivo == MotivoSinVinculo.SIN_FICHA) {
+            return VinculoPorDni.SinVincular(MotivoSinVinculo.YA_NO_VINCULADO, TextosVinculoOdontologia.YA_NO_VINCULADO)
+        }
+        return decision
+    }
+
+    /** [vinculoPorDni] con la forma de siempre, para quien llama a [vinculo] sin saber la estrategia. */
+    private fun comoResultadoVinculo(v: VinculoPorDni): ResultadoVinculo = when (v) {
+        is VinculoPorDni.Vinculado -> ResultadoVinculo.Vinculado(v.fichaId)
+        is VinculoPorDni.NoSePudo -> ResultadoVinculo.NoSePudo(v.error)
+        is VinculoPorDni.SinVincular -> when (v.motivo) {
+            MotivoSinVinculo.DOCUMENTO_INVALIDO -> ResultadoVinculo.DocumentoInvalido(v.mensaje)
+            MotivoSinVinculo.SIN_FICHA -> ResultadoVinculo.NoSePudo(TobbException(0, "sin_ficha", v.mensaje))
+            MotivoSinVinculo.VARIAS_FICHAS -> ResultadoVinculo.NoSePudo(TobbException(0, "varias_fichas", v.mensaje))
+            MotivoSinVinculo.YA_NO_VINCULADO -> ResultadoVinculo.NoSePudo(TobbException(0, "ya_no_vinculado", v.mensaje))
+        }
+    }
+
+    /**
+     * RF-27 a RF-29c: la cartera de a páginas, emparejada por DNI con los pacientes de la app. Todo con `dirty = 0`
+     * (RF-29b). Recién con la cartera **completa** (todas las páginas sin error) se revisan los vínculos de los pacientes del
+     * médico y se descartan los que ya no valen.
+     */
+    private suspend fun traerCarteraPorDni(api: PacientesHcApi, medicoId: Id, especialidad: String): Int {
+        val indice = indicePorDni(pq.pacientes().lista { it.id to it.dni }, especialidad)
+        val cartera = mutableMapOf<Long, HcPacienteFicha>()
+        var desde = 0
+        while (true) {
+            val pagina = api.pagina(desde, PAGINA_PACIENTES)
+            if (pagina.fichas.isEmpty()) break
+            val ahora = ahoraMillis()
+            db.transaction {
+                for (ficha in pagina.fichas) guardarPorDni(ficha, emparejarFicha(ficha, indice, especialidad), especialidad, medicoId, ahora)
+            }
+            pagina.fichas.forEach { cartera[it.id] = it }
+            if (!pagina.hayMas) break
+            desde += pagina.fichas.size
+        }
+        descartarVinculosQueNoValen(medicoId, especialidad, cartera)
+        log.i { "llegaron ${cartera.size} pacientes de la cartera de $medicoId en $especialidad (por DNI)" }
+        return cartera.size
+    }
+
+    private suspend fun guardarPorDni(
+        ficha: HcPacienteFicha,
+        emparejamiento: EmparejamientoCartera,
+        especialidad: String,
+        medicoId: Id,
+        ahora: Long,
+    ) {
+        val id = emparejamiento.pacienteId
+        val fila = pq.pacientePorId(id).uno { it }
+        val existente = fila?.toModel()
+        val nuevo = when {
+            existente == null -> completarConFicha(Paciente(id = id, dni = ficha.dni.trim(), nombre = "", apellido = ""), ficha)
+            // Uno con cambios sin enviar no se completa: se mandaría a turnos junto con ellos (RF-29b).
+            fila.dirty != 0L -> existente
+            else -> completarConFicha(existente, ficha)
+        }
+        if (nuevo != existente) pq.upsertPaciente(nuevo.toRow(ahora, dirty = false))
+        if (pq.vinculo(medicoId, id).uno { it } == null) {
+            pq.upsertMedicoPaciente(MedicoPaciente(medicoId, id).toRow(ahora, dirty = false))
+        }
+        // Solo si el DNI coincide (un propio cuya ficha cambió de DNI no se vuelve a vincular solo) y sin pisar otro vínculo.
+        val conocida = fichaConocida(id, especialidad)
+        if ((conocida == null || conocida == ficha.id) && vinculoSigueValiendo(ficha.id, nuevo.dni, mapOf(ficha.id to ficha))) {
+            guardarVinculo(id, especialidad, ficha.id, ahora)
+        }
+    }
+
+    /** RF-29c: con la cartera completa, descarta los vínculos de los pacientes del médico cuya ficha no vino o vino con otro DNI. */
+    private suspend fun descartarVinculosQueNoValen(medicoId: Id, especialidad: String, cartera: Map<Long, HcPacienteFicha>) {
+        val ahora = ahoraMillis()
+        val pacientes = pq.pacientesDeMedico(medicoId).lista { it.toModel() }
+        db.transaction {
+            for (p in pacientes) {
+                val fichaId = fichaConocida(p.id, especialidad) ?: continue
+                if (vinculoSigueValiendo(fichaId, p.dni, cartera)) continue
+                pq.upsertPacienteExtra(
+                    PacienteExtra(p.id, especialidad, EXTRA_HC_PACIENTE_ID, fichaId.toString()).toRow(ahora, deleted = true, dirty = false),
+                )
+                pq.upsertPacienteExtra(
+                    PacienteExtra(p.id, especialidad, EXTRA_VINCULO_DESCARTADO, fichaId.toString()).toRow(ahora, dirty = false),
+                )
+                log.i { "se descartó el vínculo de ${p.id} con la ficha $fichaId de $especialidad" }
+            }
+        }
+    }
+
+    /** El vínculo, sin `dirty`; si se había descartado uno, la marca se borra. */
+    private suspend fun guardarVinculo(pacienteId: Id, especialidad: String, fichaId: Long, ahora: Long) {
+        pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, EXTRA_HC_PACIENTE_ID, fichaId.toString()).toRow(ahora, dirty = false))
+        extra(pacienteId, especialidad, EXTRA_VINCULO_DESCARTADO)?.let {
+            pq.upsertPacienteExtra(it.toRow(ahora, deleted = true, dirty = false))
+        }
+    }
+
+    private suspend fun extra(pacienteId: Id, especialidad: String, clave: String): PacienteExtra? =
+        pq.extrasDePaciente(pacienteId, especialidad).lista { it.toModel() }.firstOrNull { it.clave == clave }
+
     private suspend fun idTobbDeExtras(pacienteId: Id): Long? =
         pq.extrasDePaciente(pacienteId, "turnos").lista { it.toModel() }
             .firstOrNull { it.clave == "tobb_id" }?.valor?.toLongOrNull()
@@ -231,6 +382,9 @@ class PacientesHcRepository(
     companion object {
         /** Clave de `paciente_extra` donde se guarda el id del paciente en la historia clínica. */
         const val EXTRA_HC_PACIENTE_ID = "hc_paciente_id"
+
+        /** Clave de `paciente_extra` con la ficha cuyo vínculo se descartó por la cartera (RF-29c, estrategia por DNI). */
+        const val EXTRA_VINCULO_DESCARTADO = "hc_vinculo_descartado"
 
         /** Cuántos pacientes por pedido al traer la cartera (las APIs aceptan hasta 1000). */
         const val PAGINA_PACIENTES = 300

@@ -27,6 +27,8 @@ import kotlin.test.fail
  * - Pediatría: envía su motor de siempre (`HcApiSync`) y administra su licencia: `false`, `false`, `true`.
  * - La HC general (`clinica`): lee y escribe (`soloLectura = false`, T23), envía por su cuenta (`HcClinicaEnvio`, spec 005) y su licencia
  *   la administra la web de hclinica hasta E5 (RF-66): `envioPropio = true` y `administraLicencia = false`.
+ * - Odontología (spec 102, T11): solo lee (D1), no envía y su licencia el panel la maneja aparte, en memoria (D5): `true`,
+ *   `false`, `false`.
  */
 class HcBackendsSoloLecturaTest {
 
@@ -40,7 +42,9 @@ class HcBackendsSoloLecturaTest {
                     val config = AppConfig(
                         entorno = "dev",
                         turnosUrl = "http://localhost:1",
-                        hcUrls = mapOf("pediatria" to "http://localhost:1", CodigosHc.GENERAL to "http://localhost:1"),
+                        hcUrls = mapOf(
+                            "pediatria" to "http://localhost:1", CodigosHc.GENERAL to "http://localhost:1", "odontologia" to "http://localhost:1",
+                        ),
                     )
                     val koin = koinApplication { modules(dataModule(Salud360Db(driver), config, emptyMap())) }.koin
                     koin.get<HcBackends>().porEspecialidad
@@ -60,14 +64,19 @@ class HcBackendsSoloLecturaTest {
         val backends = registrados()
         assertTrue("pediatria" in backends, "pediatría tendría que estar registrada: ${backends.keys}")
         assertTrue(CodigosHc.GENERAL in backends, "la HC general tendría que estar registrada (E6.5): ${backends.keys}")
+        assertTrue("odontologia" in backends, "odontología tendría que estar registrada (spec 102, T11): ${backends.keys}")
         for ((codigo, backend) in backends) {
             val esperada = when (codigo) {
                 "pediatria" -> Terna(soloLectura = false, envioPropio = false, administraLicencia = true)
                 // Spec 005: lee y escribe (T23), envía por su cuenta y no administra licencias desde la app (RF-5, RF-66).
                 CodigosHc.GENERAL -> Terna(soloLectura = false, envioPropio = true, administraLicencia = false)
+                // Spec 102: de solo lectura, sin envío propio y sin licencias desde el panel (D1, D5).
+                "odontologia" -> Terna(soloLectura = true, envioPropio = false, administraLicencia = false)
                 else -> fail("el backend de '$codigo' no tiene decidido qué declara: agregarlo acá con su soloLectura, su envioPropio y su administraLicencia")
             }
             assertEquals(esperada, Terna(backend.soloLectura, backend.envioPropio, backend.administraLicencia), "lo que declara '$codigo'")
+            // Spec 102 (RF-31): solo odontología decide la licencia sin copia local.
+            assertEquals(codigo == "odontologia", backend.licenciaSinCopiaLocal, "licenciaSinCopiaLocal de '$codigo'")
         }
     }
 

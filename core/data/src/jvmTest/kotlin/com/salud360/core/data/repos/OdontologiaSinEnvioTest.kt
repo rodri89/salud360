@@ -2,10 +2,25 @@ package com.salud360.core.data.repos
 
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.lista
+import com.salud360.core.data.mappers.toRow
+import com.salud360.core.data.network.hc.AlertaWebDto
+import com.salud360.core.data.network.hc.ConsultaOdontologiaWebDto
+import com.salud360.core.data.network.hc.HcPacienteFicha
+import com.salud360.core.data.network.hc.HistoriaOdontologiaDto
+import com.salud360.core.data.network.hc.OdontogramaWebDto
+import com.salud360.core.data.network.hc.OdontologiaApi
+import com.salud360.core.data.network.hc.PacientesHcApis
+import com.salud360.core.data.network.hc.PacientesOdontologiaApi
+import com.salud360.core.data.network.hc.PaginaCartera
+import com.salud360.core.data.network.hc.PerfilOdontologiaDto
+import com.salud360.core.data.network.hc.PlanWebDto
+import com.salud360.core.data.network.hc.RadiografiaWebDto
+import com.salud360.core.data.network.hc.TrabajoWebDto
 import com.salud360.core.data.odontologia.Cara
 import com.salud360.core.data.odontologia.OdontogramaPaciente
 import com.salud360.core.data.sync.HcApiSync
 import com.salud360.core.data.sync.SyncAdapters
+import com.salud360.core.data.uno
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
@@ -13,6 +28,7 @@ import com.salud360.core.model.auth.Licencia
 import com.salud360.core.model.hc.Archivo
 import com.salud360.core.model.hc.Consulta
 import com.salud360.core.model.hc.RegistroClinico
+import com.salud360.core.model.pacientes.Paciente
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +48,9 @@ import kotlin.test.assertTrue
  * - el motor viejo (`SyncEngine`, por `SyncAdapters.todos`) no tiene nada para mandar;
  * - no hay filas `dirty` de odontología en `paciente_extra`, `registro_clinico` ni `archivo`;
  * - `HcApiSync.empujarTodo()` no llama a ningún backend (uno falso de pediatría falla y anota si lo llaman).
+ *
+ * Spec 102 (T12): con el backend de odontología (de solo lectura) leyendo de la web, sigue sin salir nada —ni lo traído ni el
+ * vínculo ni los datos completados del paciente— y lo cargado en el dispositivo con la 101 queda idéntico.
  *
  * La cabecera de la consulta sí queda `dirty` (como en todas las HC): es el riesgo conocido que resuelve la spec 103 (Q4).
  * Base SQLite real y datos inventados.
@@ -165,5 +184,128 @@ class OdontologiaSinEnvioTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Spec 102 (T12, RF-29b, RF-51, RF-64): con el backend de odontología registrado, leer de la web no deja nada para mandar
+    // ------------------------------------------------------------------
+
+    /** La API de odontología falsa: cartera de una ficha con el DNI del paciente y su historia; anota cada pedido. */
+    private class OdontologiaFalsa : OdontologiaApi {
+        val pedidos = mutableListOf<String>()
+        override suspend fun perfil(): PerfilOdontologiaDto { pedidos += "perfil"; return PerfilOdontologiaDto() }
+        override suspend fun pagina(desde: Int, limite: Int): PaginaCartera {
+            pedidos += "pagina"
+            return PaginaCartera(listOf(HcPacienteFicha(id = 7, nombre = "Ana", apellido = "Prueba", dni = DNI, sexo = "F", telefono = "111")), false)
+        }
+        override suspend fun buscarPorDni(dni: String): List<HcPacienteFicha> { pedidos += "dni"; return emptyList() }
+        override suspend fun historia(pacienteWebId: Long): HistoriaOdontologiaDto {
+            pedidos += "historia"
+            return HistoriaOdontologiaDto(
+                pacienteId = pacienteWebId,
+                alerta = AlertaWebDto(id = 1, alerta = "si", alertaDescripcion = "inventada"),
+                odontograma = OdontogramaWebDto(id = 1, tiempoEstimado = "2 meses"),
+                planTratamiento = listOf(PlanWebDto(id = 5, trabajoRealizar = "Limpieza", fecha = "2026-06-05")),
+                trabajoRealizado = listOf(TrabajoWebDto(id = 26, fecha = "2025-10-14", trabajoRealizado = "Consulta", debe = "1500.50", haber = "0.00")),
+                radiografias = listOf(RadiografiaWebDto(id = 9001, titulo = "Placa", nombreOriginal = "placa.png", esImagen = true)),
+                consultas = listOf(ConsultaOdontologiaWebDto(id = 42, estado = "en_curso", activo = 2, fecha = "2026-11-20")),
+            )
+        }
+        override suspend fun archivo(radiografiaWebId: Long): ByteArray { pedidos += "archivo"; return byteArrayOf(1) }
+    }
+
+    /** Lo de la 101 del paciente tal como está en la base (filas enteras, con `updated_at`), sin lo traído de la web. */
+    private suspend fun loDelDispositivo(db: Salud360Db): List<Any> {
+        val hq = db.historiaClinicaQueries
+        return hq.registrosDePacienteTodos(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it }.filter { !it.id.startsWith("odw-") } +
+            hq.archivosDePacienteTodos(paciente).lista { it }.filter { !it.id.startsWith("odw-") } +
+            hq.consultasDePaciente(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it }.filter { !it.id.startsWith("odw-") }
+    }
+
+    private suspend fun leerDeLaWeb(db: Salud360Db, api: OdontologiaFalsa): OdontologiaBackend {
+        db.pacientesQueries.upsertPaciente(Paciente(id = paciente, dni = DNI, nombre = "Ana", apellido = "Prueba").toRow(1, dirty = false))
+        val pacientes = PacientesHcRepository(
+            db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(api))), emptyMap(),
+            estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI),
+        )
+        val backend = OdontologiaBackend(db, api, pacientes)
+        // La cartera vincula al paciente de la app por DNI y completa sus vacíos; después se lee su historia.
+        assertEquals(1, backend.traerPacientes(medicoA))
+        backend.traerConsultas(paciente, medicoA)
+        return backend
+    }
+
+    @Test
+    fun leer_de_la_web_con_el_backend_registrado_no_deja_nada_para_mandar() = conBase { db, archivos ->
+        cargarDeTodo(db, archivos)
+        val api = OdontologiaFalsa()
+        leerDeLaWeb(db, api)
+        assertEquals(listOf("pagina", "historia"), api.pedidos)
+        // Se leyó de verdad.
+        assertTrue(db.historiaClinicaQueries.registroPorId("odw-t26").uno { it } != null)
+
+        val cambios = SyncAdapters.todos(db).flatMap { it.dirty() }
+        assertTrue(cambios.isEmpty(), "SyncEngine mandaría: ${cambios.map { "${it.tabla}/${it.registroId}" }}")
+        val hq = db.historiaClinicaQueries
+        assertTrue(hq.registrosDirty().lista { it.id }.isEmpty(), "registro_clinico dirty")
+        assertTrue(hq.archivosDirty().lista { it.id }.isEmpty(), "archivo dirty")
+        assertTrue(hq.consultasDirty().lista { it.id }.none { it.startsWith("odw-") }, "consulta de la web dirty")
+        assertTrue(db.pacientesQueries.pacienteExtrasDirty().lista { it }.isEmpty(), "paciente_extra dirty (vínculo, marcas)")
+        assertTrue(db.pacientesQueries.pacientesDirty().lista { it.id }.isEmpty(), "paciente dirty (completado desde la cartera)")
+        assertTrue(db.pacientesQueries.medicoPacientesDirty().lista { it }.isEmpty(), "medico_paciente dirty")
+    }
+
+    @Test
+    fun leer_de_la_web_no_cambia_nada_de_lo_cargado_en_el_dispositivo() = conBase { db, archivos ->
+        cargarDeTodo(db, archivos)
+        val antes = loDelDispositivo(db)
+        assertTrue(antes.isNotEmpty())
+        val repo = OdontologiaRepository(db, archivos)
+        val alertaAntes = repo.alerta(paciente)
+        val planAntes = repo.plan(paciente)
+        val trabajosAntes = repo.trabajosRealizados(paciente)
+        val radiografiasAntes = repo.radiografias(paciente).map { it.id }
+
+        leerDeLaWeb(db, OdontologiaFalsa())
+
+        assertEquals(antes, loDelDispositivo(db), "las filas de la 101 quedan idénticas (incluido updated_at)")
+        assertEquals(alertaAntes, repo.alerta(paciente))
+        assertEquals(planAntes.map { it.id }, repo.plan(paciente).filter { !it.id.startsWith("odw-") }.map { it.id })
+        assertEquals(trabajosAntes.map { it.trabajo.id }, repo.trabajosRealizados(paciente).map { it.trabajo.id }.filter { !it.startsWith("odw-") })
+        assertTrue(repo.radiografias(paciente).map { it.id }.containsAll(radiografiasAntes))
+    }
+
+    @Test
+    fun empujar_todo_con_el_backend_de_odontologia_no_le_pide_nada() = conBase { db, archivos ->
+        val consultas = cargarDeTodo(db, archivos)
+        val api = OdontologiaFalsa()
+        val odontologia = leerDeLaWeb(db, api)
+        val pedidosAntes = api.pedidos.toList()
+        val hq = db.historiaClinicaQueries
+        val suciasAntes = hq.consultasDirty().lista { it.id }.toSet()
+        // Q4 de la 101: siguen sucias solo las cabeceras de las consultas del dispositivo.
+        assertEquals(consultas.toSet(), suciasAntes)
+
+        val pediatria = BackendQueNoSeLlama()
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        try {
+            val sync = HcApiSync(
+                db, mapOf(pediatria.especialidad to pediatria, OdontologiaRepository.ESPECIALIDAD to odontologia), archivos, scope,
+            )
+            sync.empujarTodo()
+            withTimeout(30_000) { while (job.children.any { it.isActive }) delay(20) }
+            assertEquals(pedidosAntes, api.pedidos, "HcApiSync no le pide nada a odontología (ni enviar ni bajar)")
+            assertEquals(emptyList(), pediatria.llamadas)
+            assertEquals(suciasAntes, hq.consultasDirty().lista { it.id }.toSet())
+            assertTrue(hq.registrosDirty().lista { it.id }.isEmpty())
+            assertTrue(hq.archivosDirty().lista { it.id }.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private companion object {
+        const val DNI = "30111222"
     }
 }

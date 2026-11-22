@@ -1,5 +1,9 @@
 package com.salud360.features.admin
 
+import com.salud360.core.data.odontologia.TextosLicenciaOdontologia
+import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
+import com.salud360.core.data.odontologia.LicenciaOdontologiaDelPanel
+import com.salud360.core.data.odontologia.EstadoLicenciasOdontologia
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -520,6 +524,77 @@ private fun LicenciasTab(vm: AdminViewModel) {
                     // Suma un mes a «Vence» y a «Aviso desde»; queda quieto mientras se guarda esta licencia.
                     PillButton("Renovar", onClick = { vm.renovarLicencia(l) }, enabled = m.id !in guardandoLicencias)
                     Switch(checked = l.activo, onCheckedChange = { vm.guardarLicencia(l.copy(activo = it)) })
+                    Text("Activa")
+                }
+            }
+        }
+    }
+    LicenciasDeOdontologia(vm.licenciasOdontologia, medicos)
+}
+
+/**
+ * Spec 102 (T19, RF-35 a RF-37): la sección «Odontología», leída de la web al abrir el panel y guardada allá (en memoria, no en el
+ * dispositivo). Sin URL de odontología no se dibuja. Cada cambio se guarda en la web y se muestra lo que quedó; un error lo dice
+ * el snackbar del panel. Un médico sin vínculo (o con más de uno) se muestra con el motivo y sin controles.
+ */
+@Composable
+private fun LicenciasDeOdontologia(panel: PanelLicenciasOdontologia, medicos: List<Medico>) {
+    val estado by panel.estado.collectAsState()
+    val guardando by panel.guardando.collectAsState()
+    if (estado == EstadoLicenciasOdontologia.Oculta) return
+    Spacer(Modifier.height(8.dp))
+    Text(TextosLicenciaOdontologia.TITULO, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    when (val e = estado) {
+        EstadoLicenciasOdontologia.Oculta -> Unit
+        EstadoLicenciasOdontologia.Leyendo -> Text(TextosLicenciaOdontologia.LEYENDO, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        is EstadoLicenciasOdontologia.NoSePudoLeer -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(e.motivo, color = Salud360Colors.Danger, modifier = Modifier.weight(1f))
+            TextButton(onClick = panel::cargar) { Text("Reintentar") }
+        }
+        is EstadoLicenciasOdontologia.Leidas -> {
+            // Solo los médicos que muestra el panel (sin los desactivados), en el orden de la web.
+            val filas = e.filas.mapNotNull { f -> medicos.firstOrNull { it.id == f.medicoId }?.let { it to f } }
+            if (filas.isEmpty()) Text(TextosLicenciaOdontologia.SIN_MEDICOS, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            filas.forEach { (m, f) -> LicenciaDeOdontologia(panel, m, f, m.id in guardando) }
+        }
+    }
+}
+
+@Composable
+private fun LicenciaDeOdontologia(panel: PanelLicenciasOdontologia, m: Medico, f: LicenciaOdontologiaDelPanel, guardando: Boolean) {
+    PlainCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(m.nombreCompleto, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            when (f) {
+                // Vencida o por vencer, según la web (RF-30b), que es la que decide.
+                is LicenciaOdontologiaDelPanel.ConLicencia -> when {
+                    !f.licencia.activo || f.vencida -> StatusChip("Vencida", Salud360Colors.Danger)
+                    f.porVencer -> StatusChip("Por vencer", Salud360Colors.Warning)
+                    else -> StatusChip("Vigente", Salud360Colors.Success)
+                }
+                is LicenciaOdontologiaDelPanel.SinLicencia -> StatusChip("Sin licencia", Salud360Colors.Grey)
+                is LicenciaOdontologiaDelPanel.NoVinculado -> StatusChip("Sin vínculo", Salud360Colors.Danger)
+            }
+        }
+        when (f) {
+            is LicenciaOdontologiaDelPanel.NoVinculado -> Text(f.motivo, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is LicenciaOdontologiaDelPanel.SinLicencia -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(TextosLicenciaOdontologia.SIN_LICENCIA, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = { panel.nueva(m.id) }, enabled = !guardando) { Text("Cargar licencia") }
+            }
+            is LicenciaOdontologiaDelPanel.ConLicencia -> {
+                val l = f.licencia
+                f.aviso?.let { Text(it, color = Salud360Colors.Warning) }
+                var importe by remember(m.id) { mutableStateOf(textoDelImporte(l.importe, "")) }
+                LaunchedEffect(l.importe) { importe = textoDelImporte(l.importe, importe) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DateField("Vence", runCatching { LocalDate.parse(l.fechaExpiracion) }.getOrNull(), { it?.let { d -> panel.guardar(l.copy(fechaExpiracion = d.toString())) } }, Modifier.width(180.dp))
+                    DateField("Aviso desde", runCatching { LocalDate.parse(l.fechaAviso) }.getOrNull(), { it?.let { d -> panel.guardar(l.copy(fechaAviso = d.toString())) } }, Modifier.width(180.dp))
+                    NumberField("Importe", importe, { importe = it; importeEscrito(it)?.let { v -> panel.guardarImporte(m.id, v) } }, Modifier.width(140.dp), suffix = "$")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Renovar", onClick = { panel.renovar(l) }, enabled = !guardando)
+                    Switch(checked = l.activo, onCheckedChange = { panel.guardar(l.copy(activo = it)) })
                     Text("Activa")
                 }
             }

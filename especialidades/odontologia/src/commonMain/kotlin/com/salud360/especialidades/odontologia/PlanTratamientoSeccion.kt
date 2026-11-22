@@ -33,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.odontologia.TextosOdontologia as T
 import com.salud360.core.data.odontologia.TrabajoPlan
 import com.salud360.core.data.odontologia.fechaParaMostrar
@@ -60,29 +59,37 @@ private val COL_ACCION = 112.dp
  * Siempre editable (RF-6b) y cerrada al empezar (RF-5).
  */
 @Composable
-fun PlanTratamientoSeccion(s: SeccionDef, ctx: SeccionContext) {
+fun PlanTratamientoSeccion(s: SeccionDef, ctx: SeccionContext) = PlanTratamientoSeccion(s, rememberEntorno(ctx))
+
+/** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
+@Composable
+internal fun PlanTratamientoSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
     val estado = remember(ctx.pacienteId, ctx.consultaId) {
-        EstadoPlan(ctx.vm.viewModelScope, DatosPlanDelRepositorio(repo, ctx.pacienteId, ctx.consultaId), ::hoy, avisos)
+        EstadoPlan(ctx.scope, DatosPlanDelRepositorio(repo, ctx.pacienteId, ctx.consultaId), ::hoy, avisos, soloLectura = ctx.soloLectura)
     }
+    val ausencias = rememberAusencias(ctx, repo)
 
     Column {
         SectionCard(s.titulo, initiallyExpanded = false) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
-            LaunchedEffect(estado) { estado.recargar() }
-            TextField(T.TRABAJO_A_REALIZAR, estado.texto, estado::escribir, placeholder = T.AYUDA_TRABAJO_A_REALIZAR)
-            Button(onClick = estado::agregar) { Text(T.AGREGAR) }
+            LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
+            // Spec 102 (RF-50): con la lectura de la web no hay alta.
+            if (!estado.soloLectura) {
+                TextField(T.TRABAJO_A_REALIZAR, estado.texto, estado::escribir, placeholder = T.AYUDA_TRABAJO_A_REALIZAR)
+                Button(onClick = estado::agregar) { Text(T.AGREGAR) }
+            }
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Encabezado(T.FECHA, COL_FECHA)
                     Encabezado(T.TRABAJO_A_REALIZAR, COL_TRABAJO)
                     Encabezado(T.COMPLETADO, COL_COMPLETADO)
-                    Encabezado(T.ACCION, COL_ACCION)
+                    if (!estado.soloLectura) Encabezado(T.ACCION, COL_ACCION)
                 }
-                HorizontalDivider(Modifier.width(COL_FECHA + COL_TRABAJO + COL_COMPLETADO + COL_ACCION))
-                estado.trabajos.forEach { Fila(it, estado) }
+                HorizontalDivider(Modifier.width(COL_FECHA + COL_TRABAJO + COL_COMPLETADO + if (estado.soloLectura) 0.dp else COL_ACCION))
+                estado.trabajos.forEach { Fila(it, estado, ausencias.marcaDeFila(it.id)) }
             }
         }
         AvisoBreveVista(avisos.actual)
@@ -106,19 +113,26 @@ private fun Encabezado(texto: String, ancho: Dp) {
 }
 
 @Composable
-private fun Fila(trabajo: TrabajoPlan, estado: EstadoPlan) {
+private fun Fila(trabajo: TrabajoPlan, estado: EstadoPlan, marca: String?) {
     var elegirFecha by remember(trabajo.id) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { elegirFecha = true }, modifier = Modifier.width(COL_FECHA)) {
-            Text(fechaParaMostrar(trabajo.fecha))
-            Spacer(Modifier.width(4.dp))
-            Icon(Icons.Default.CalendarMonth, contentDescription = "Cambiar la fecha", modifier = Modifier.size(18.dp))
+        if (estado.soloLectura) {
+            Text(fechaParaMostrar(trabajo.fecha), modifier = Modifier.width(COL_FECHA))
+        } else {
+            TextButton(onClick = { elegirFecha = true }, modifier = Modifier.width(COL_FECHA)) {
+                Text(fechaParaMostrar(trabajo.fecha))
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Default.CalendarMonth, contentDescription = "Cambiar la fecha", modifier = Modifier.size(18.dp))
+            }
         }
-        Text(trabajo.texto, modifier = Modifier.width(COL_TRABAJO))
+        Column(Modifier.width(COL_TRABAJO)) {
+            Text(trabajo.texto)
+            MarcaDeLaWeb(marca)
+        }
         Row(Modifier.width(COL_COMPLETADO), horizontalArrangement = Arrangement.Center) {
-            Checkbox(trabajo.completado, onCheckedChange = { estado.marcarCompletado(trabajo.id, it) })
+            Checkbox(trabajo.completado, onCheckedChange = { estado.marcarCompletado(trabajo.id, it) }, enabled = !estado.soloLectura)
         }
-        Row(Modifier.width(COL_ACCION), horizontalArrangement = Arrangement.Center) {
+        if (!estado.soloLectura) Row(Modifier.width(COL_ACCION), horizontalArrangement = Arrangement.Center) {
             IconButton(onClick = { estado.abrirEdicion(trabajo) }) {
                 Icon(Icons.Default.Edit, contentDescription = T.EDITAR)
             }

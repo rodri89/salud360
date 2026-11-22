@@ -28,7 +28,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.odontologia.TextosOdontologia as T
 import com.salud360.core.data.odontologia.TrabajoConSaldo
 import com.salud360.core.data.odontologia.fechaParaMostrar
@@ -55,26 +54,36 @@ private val COL_ACCION = 112.dp
  * sin separador de miles; fechas dd/mm/aaaa. Siempre editable (RF-6b) y cerrada al empezar (RF-5).
  */
 @Composable
-fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: SeccionContext) {
+fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: SeccionContext) = TrabajoRealizadoSeccion(s, rememberEntorno(ctx))
+
+/** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
+@Composable
+internal fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
     val estado = remember(ctx.pacienteId, ctx.consultaId) {
-        EstadoTrabajos(ctx.vm.viewModelScope, DatosTrabajosDelRepositorio(repo, ctx.pacienteId, ctx.consultaId), ::hoy, avisos)
+        EstadoTrabajos(ctx.scope, DatosTrabajosDelRepositorio(repo, ctx.pacienteId, ctx.consultaId), ::hoy, avisos, soloLectura = ctx.soloLectura)
     }
+    val ausencias = rememberAusencias(ctx, repo)
 
     Column {
         SectionCard(s.titulo, initiallyExpanded = false) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
-            LaunchedEffect(estado) { estado.recargar() }
-            DateField(T.FECHA, estado.fecha, estado::cambiarFecha)
-            TextField(T.TRABAJO_REALIZADO, estado.texto, estado::escribir, placeholder = T.AYUDA_TRABAJO_REALIZADO)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextField(T.DEBE, estado.debe, estado::escribirDebe, Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                TextField(T.HABER, estado.haber, estado::escribirHaber, Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                TextField(T.SALDO, "${estado.saldoMostrado}", {}, Modifier.weight(1f), readOnly = true)
+            LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
+            // Spec 102 (RF-50): con la lectura de la web no hay alta; «Saldo» queda (el saldo actual, RF-44).
+            if (!estado.soloLectura) {
+                DateField(T.FECHA, estado.fecha, estado::cambiarFecha)
+                TextField(T.TRABAJO_REALIZADO, estado.texto, estado::escribir, placeholder = T.AYUDA_TRABAJO_REALIZADO)
             }
-            Button(onClick = estado::agregar) { Text(T.AGREGAR) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!estado.soloLectura) {
+                    TextField(T.DEBE, estado.debe, estado::escribirDebe, Modifier.weight(1f), keyboardType = KeyboardType.Number)
+                    TextField(T.HABER, estado.haber, estado::escribirHaber, Modifier.weight(1f), keyboardType = KeyboardType.Number)
+                }
+                TextField(T.SALDO, textoDeMonto(estado.saldoMostrado, deLaWeb = estado.soloLectura), {}, Modifier.weight(1f), readOnly = true)
+            }
+            if (!estado.soloLectura) Button(onClick = estado::agregar) { Text(T.AGREGAR) }
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Encabezado(T.FECHA, COL_FECHA)
@@ -82,10 +91,10 @@ fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: SeccionContext) {
                     Encabezado(T.DEBE, COL_MONTO, TextAlign.End)
                     Encabezado(T.HABER, COL_MONTO, TextAlign.End)
                     Encabezado(T.SALDO, COL_MONTO, TextAlign.End)
-                    Encabezado(T.ACCION, COL_ACCION, TextAlign.Center)
+                    if (!estado.soloLectura) Encabezado(T.ACCION, COL_ACCION, TextAlign.Center)
                 }
-                HorizontalDivider(Modifier.width(COL_FECHA + COL_TRABAJO + COL_MONTO * 3 + COL_ACCION))
-                estado.filas.forEach { Fila(it, estado) }
+                HorizontalDivider(Modifier.width(COL_FECHA + COL_TRABAJO + COL_MONTO * 3 + if (estado.soloLectura) 0.dp else COL_ACCION))
+                estado.filas.forEach { Fila(it, estado, ausencias.marcaDeFila(it.trabajo.id)) }
             }
         }
         AvisoBreveVista(avisos.actual)
@@ -116,15 +125,20 @@ private fun Encabezado(texto: String, ancho: Dp, alineacion: TextAlign = TextAli
 
 /** RF-69: montos y saldo enteros, sin decimales ni separador de miles; el saldo negativo, con signo menos. */
 @Composable
-private fun Fila(fila: TrabajoConSaldo, estado: EstadoTrabajos) {
+private fun Fila(fila: TrabajoConSaldo, estado: EstadoTrabajos, marca: String?) {
     val t = fila.trabajo
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(fechaParaMostrar(t.fecha), modifier = Modifier.width(COL_FECHA))
-        Text(t.texto, modifier = Modifier.width(COL_TRABAJO))
-        Text("${t.debe}", textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
-        Text("${t.haber}", textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
-        Text("${fila.saldo}", textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
-        Row(Modifier.width(COL_ACCION), horizontalArrangement = Arrangement.Center) {
+        Column(Modifier.width(COL_TRABAJO)) {
+            Text(t.texto)
+            MarcaDeLaWeb(marca)
+        }
+        // Spec 102 (RF-44b): lo de la web (solo eso se ve con la lectura) con dos decimales y signo; lo del dispositivo, entero.
+        val deLaWeb = estado.soloLectura
+        Text(textoDeMonto(t.debe, deLaWeb), textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
+        Text(textoDeMonto(t.haber, deLaWeb), textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
+        Text(textoDeMonto(fila.saldo, deLaWeb), textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
+        if (!estado.soloLectura) Row(Modifier.width(COL_ACCION), horizontalArrangement = Arrangement.Center) {
             IconButton(onClick = { estado.abrirEdicion(t) }) {
                 Icon(Icons.Default.Edit, contentDescription = T.EDITAR)
             }

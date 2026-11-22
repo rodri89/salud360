@@ -17,6 +17,26 @@ object TextosOdontologia {
     const val TRABAJO_REALIZADO = "Trabajo Realizado"
     val TITULOS_SECCIONES = listOf(ALERTA_MEDICA, RADIOGRAFIAS, ODONTOGRAMA, PLAN_TRATAMIENTO, TRABAJO_REALIZADO)
 
+    /** Spec 102, RF-50b: debajo de la cabecera mientras la HC se lee de la web. */
+    const val AVISO_SOLO_LECTURA = "La historia clínica de odontología se puede consultar; la carga se hace en la web por ahora"
+
+    /** Spec 102, RF-50: lo que contesta el repositorio si algo intenta escribir mientras rige la lectura. */
+    /** Spec 102, RF-54: la cabecera de la vista de «Nueva consulta» (con la fecha de hoy y [SOLO_LECTURA]). */
+    const val TITULO_VISTA_SIN_CONSULTA = "Historia clínica de odontología"
+    const val SOLO_LECTURA = "Solo lectura"
+
+    /** Spec 102, RF-47: en lugar de la imagen o el archivo que no llegó, con «Reintentar». */
+    const val NO_SE_PUDO_TRAER_ARCHIVO = "No se pudo traer el archivo"
+    const val REINTENTAR = "Reintentar"
+
+    /** Spec 102, RF-47b. */
+    const val SIN_ESPACIO_PARA_EL_ARCHIVO = "No hay espacio en el dispositivo para guardar el archivo"
+
+    /** Spec 102, RF-47c. */
+    const val SIN_APP_PARA_ABRIR = "No hay una aplicación para abrir este archivo en el dispositivo"
+
+    const val NO_SE_CARGA_EN_LA_APP = "La historia clínica de odontología es de solo lectura: la carga se hace en la web"
+
     // ---------- Alerta Médica (RF-8b, RF-8c, RF-10, RF-11) ----------
     const val ALERTA = "Alerta:"
     const val SI = "SI"

@@ -13,6 +13,11 @@ registros de personas): el repo es público.
     adjuntos sobreviven a la recarga; `guardar` puede lanzar con la cuota llena (como el disco en Android/JVM).
   - `ConsultaViewModel`/`ConsultaScreen`: `avisarGuardadoLocal()` y `avisarFalloLocal()` (chip «Error al guardar» en la
     cabecera); solo los usa odontología, las demás HC se ven igual.
+  - Spec 102 (lectura de odontología desde la web, código hecho 2026-11-21; falta la prueba manual T21): ganchos
+    compartidos, todos con un valor por defecto que deja igual a las demás HC: `HcBackend.licenciaSinCopiaLocal`,
+    `HcBackend.consultaVisible` (+ `HcRepository.consultaVisible`), `HcBackend.motivoDeLaLectura`,
+    `EspecialidadDefinition.avisoSoloLecturaConLaWeb`, `EspecialidadContribution.vistaSinConsulta` y
+    `PacientesHcApi.buscarPorDni` (estrategia `POR_DNI` de la cartera).
 
 ## Traspaso 2026-11-18 (unión con `origin/main`: agenda, admin y licencia del servidor)
 - **`origin/main` se integró en `hc-general`** (merge de 43 commits). Llegan la agenda por médico y las features de

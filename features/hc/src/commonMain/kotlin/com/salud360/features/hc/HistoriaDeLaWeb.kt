@@ -1,5 +1,6 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.odontologia.FilaDeConsultaWeb
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -133,6 +134,33 @@ internal fun AnterioresDeLaLectura(vista: VistaDeLaHistoria, def: EspecialidadDe
             FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                 BotonDeLaLectura(TEXTO_VER_MAS, onClick = onVerMas)
             }
+        }
+    }
+}
+
+/**
+ * Spec 102 (RF-41, RF-60): la lista de una HC entera en solo lectura con la web (odontología): sus consultas de la web, de la más
+ * nueva a la más vieja, con fecha, «En curso» y «Ya no figura en la web», cada una con «Ver». [vacia] es el texto sin consultas, o
+ * null si arriba hay un motivo (un error no se ve como «sin datos»).
+ */
+@Composable
+internal fun ConsultasDeLaWebEnLectura(filas: List<FilaDeConsultaWeb>, vacia: String?, def: EspecialidadDefinition, color: Color, onAbrir: (Consulta) -> Unit) {
+    SectionCard("Consultas (${filas.size})", collapsible = false) {
+        if (filas.isEmpty() && vacia != null) Text(vacia, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        filas.forEach { f ->
+            val c = f.consulta
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(iconoTipoConsulta(def.tipoConsulta(c.tipo)?.icono ?: ""), contentDescription = null, tint = color)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(f.fecha, fontWeight = FontWeight.SemiBold)
+                    if (f.etiquetas.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        f.etiquetas.forEach { Etiqueta(it) }
+                    }
+                }
+                LinkButton("Ver", onClick = { onAbrir(c) }, modifier = Modifier.heightIn(min = ALTO_TOCABLE))
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
         }
     }
 }

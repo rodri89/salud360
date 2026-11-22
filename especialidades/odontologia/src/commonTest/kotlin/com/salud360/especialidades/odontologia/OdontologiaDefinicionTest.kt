@@ -67,6 +67,14 @@ class OdontologiaDefinicionTest {
     }
 
     @Test
+    fun con_la_lectura_de_la_web_toda_la_hc_pasa_a_solo_lectura_con_su_aviso() {
+        // Spec 102 (RF-50, RF-50b): con URL de odontología, candado, «Solo lectura» y este aviso; sin URL, la 101 (C1, arriba).
+        assertEquals("La historia clínica de odontología se puede consultar; la carga se hace en la web por ahora", def.avisoSoloLecturaConLaWeb)
+        assertEquals(TextosOdontologia.AVISO_SOLO_LECTURA, def.avisoSoloLecturaConLaWeb)
+        assertNull(com.salud360.core.model.especialidad.EspecialidadDefinition("otra", "Otra", "otra", emptyList(), emptyList()).avisoSoloLecturaConLaWeb)
+    }
+
+    @Test
     fun sin_catalogo_de_perfiles_ni_datos_de_otras_hc() {
         assertNull(odontologiaContribution.catalogo)
         assertTrue(def.antecedentes.isEmpty())

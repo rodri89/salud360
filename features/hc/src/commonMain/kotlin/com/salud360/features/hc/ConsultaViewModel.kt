@@ -1,5 +1,8 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.odontologia.listaDeConsultasDeOdontologia
+import com.salud360.core.data.odontologia.FilaDeConsultaWeb
+import com.salud360.core.data.repos.nuevaConsultaAbreVista
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.files.ArchivoStore
@@ -39,7 +42,6 @@ import com.salud360.core.data.hcgeneral.layoutConsulta
 import com.salud360.core.data.hcgeneral.limiteExcedido
 import com.salud360.core.data.hcgeneral.masConsultas
 import com.salud360.core.data.hcgeneral.medicoParaEnfermedades
-import com.salud360.core.data.hcgeneral.motivoDeLaLectura
 import com.salud360.core.data.hcgeneral.puedeResolverse
 import com.salud360.core.data.hcgeneral.soloLecturaConsulta
 import com.salud360.core.data.hcgeneral.tipoDelArchivo
@@ -123,7 +125,15 @@ data class ConsultaUi(
      * `null` en las demás (pediatría y las otras historias, el histórico, lo de la web). Se actualiza solo cuando cambia; la pantalla (T37) lo pinta.
      */
     val envio: EstadoDeLaConsulta? = null,
+    /** La HC de la consulta se lee de la web (`HcRepository.leeDeLaWeb`): con su definición decide la lectura total (spec 102). */
+    val leeDeLaWeb: Boolean = false,
 ) {
+    /**
+     * Spec 102 (RF-50, RF-50b): la HC pasó entera a solo lectura porque se lee de la web y su definición lo declara
+     * (`avisoSoloLecturaConLaWeb`, hoy odontología). Sin URL de odontología o en las demás HC, `false`: nada cambia.
+     */
+    val soloLecturaConLaWeb: Boolean get() = leeDeLaWeb && definicion?.avisoSoloLecturaConLaWeb != null
+
     /** La consulta se envía a la web con la cola de la HC general (propia): solo ahí valen las franjas de estado y los avisos de lo que no se envía (T37). */
     val seEnviaALaWeb: Boolean get() = consulta?.seEnviaALaWeb() == true
 
@@ -204,7 +214,8 @@ class ConsultaViewModel(
         viewModelScope.launch {
             val c = consultaFlow.first { it != null } ?: return@launch
             soloLecturaWeb = hc.esConsultaDeLaWeb(c)
-            if (!hc.tieneApi(c.especialidad)) return@launch
+            // Spec 102 (RF-53): una consulta oculta no se abre (la pantalla lo dice): no se trae ni se envía nada.
+            if (!hc.tieneApi(c.especialidad) || !hc.consultaVisible(c)) return@launch
             // Una consulta de la web: un solo pedido (RF-57), a mano si falla (RF-58), y nada que enviar ni reintentar.
             if (soloLecturaWeb) { leerDeLaWeb(c); return@launch }
             runCatching { hc.traerConsultaRemota(c) }
@@ -318,6 +329,7 @@ class ConsultaViewModel(
                     avisos = avisosDeLaPantallaDeConsulta(c, backendSoloLectura, medicoId, nombresMedicos, lectura),
                     ausencias = lectura.ausencias,
                     envio = arr[11] as EstadoDeLaConsulta?,
+                    leeDeLaWeb = backendSoloLectura,
                 )
             }
         }
@@ -357,6 +369,9 @@ class ConsultaViewModel(
     val falloLocal: StateFlow<Boolean> = _falloLocal
 
     /** Solo lo llama odontología; el próximo [avisarGuardadoLocal] lo apaga. En las demás HC queda siempre apagado. */
+    /** Spec 102 (RF-53): su HC la oculta (hoy, una de la 101 con la lectura de odontología): no se abre ni se continúa. */
+    fun oculta(c: Consulta): Boolean = !hc.consultaVisible(c)
+
     fun avisarFalloLocal() {
         _falloLocal.value = true
     }
@@ -788,6 +803,30 @@ class HistoriaClinicaViewModel(
     /** true si la pantalla ofrece «Actualizar» (RF-57): solo donde el backend sabe leer a pedido. */
     val puedeActualizar: Boolean = hc.puedeActualizar(especialidad)
 
+    /**
+     * Spec 102 (RF-54): la vista que abre «Nueva consulta» en lugar de crear una (odontología con la lectura de la web); null en las
+     * demás HC y en odontología sin URL (la 101 crea la consulta como siempre).
+     */
+    val vistaSinConsulta: VistaSinConsulta? = registry.vistaSinConsulta(especialidad)?.takeIf {
+        nuevaConsultaAbreVista(tieneVista = true, leeDeLaWeb = soloLectura, soloLecturaConLaWeb = registry.definicion(especialidad)?.avisoSoloLecturaConLaWeb != null)
+    }
+
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y pasó entera a solo lectura (su definición declara `avisoSoloLecturaConLaWeb`; hoy,
+     * odontología con URL). La pantalla muestra entonces la lista de [consultasDeLaWeb] en lugar de los grupos de la HC general.
+     */
+    val soloLecturaConLaWeb: Boolean = soloLectura && registry.definicion(especialidad)?.avisoSoloLecturaConLaWeb != null
+
+    /** RF-41: las consultas de la web del médico, con «En curso», «Ya no figura en la web» y su fecha; null en las demás HC. */
+    val consultasDeLaWeb: StateFlow<List<FilaDeConsultaWeb>?> =
+        if (soloLecturaConLaWeb) {
+            combine(hc.observarConsultas(pacienteId, especialidad), pacientes.observarFilasExtra(pacienteId, especialidad)) { consultas, extras ->
+                listaDeConsultasDeOdontologia(consultas, medicoId, extras)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        } else {
+            MutableStateFlow(null)
+        }
+
     private val _visibles = MutableStateFlow(CONSULTAS_POR_VEZ)
 
     /**
@@ -837,7 +876,7 @@ class HistoriaClinicaViewModel(
                 throw e
             } catch (e: Throwable) {
                 _mensaje.value =
-                    if (soloLectura) motivoDeLaLectura(nombre, e).texto
+                    if (soloLectura) hc.motivoDeLaLectura(especialidad, nombre, e).texto
                     else "No se pudo traer la historia clínica del servidor: ${e.message}"
             } finally {
                 _leyendo.value = false

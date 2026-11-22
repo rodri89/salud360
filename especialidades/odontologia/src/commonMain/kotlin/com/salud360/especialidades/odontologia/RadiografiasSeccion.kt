@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AlertDialog
@@ -35,10 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.odontologia.TextosOdontologia as T
-import com.salud360.core.data.odontologia.fechaHoraParaMostrar
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.Radiografia
 import com.salud360.core.data.repos.hoy
@@ -51,9 +50,6 @@ import com.salud360.features.hc.SeccionContext
 import com.salud360.features.hc.platform.decodificarImagen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Instant
 import org.koin.compose.koinInject
 
 /** Botones de la galería de fotos y de la cámara (Android e iOS). La spec no les da texto. */
@@ -69,40 +65,52 @@ private const val CAMARA = "Cámara"
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RadiografiasSeccion(s: SeccionDef, ctx: SeccionContext) {
+fun RadiografiasSeccion(s: SeccionDef, ctx: SeccionContext) = RadiografiasSeccion(s, rememberEntorno(ctx))
+
+/** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
+@Composable
+internal fun RadiografiasSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val archivos = koinInject<ArchivoStore>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
     val estado = remember(ctx.pacienteId, ctx.consultaId) {
-        EstadoRadiografias(ctx.vm.viewModelScope, DatosRadiografiasDelRepositorio(repo, archivos, ctx.pacienteId, ctx.consultaId), ::hoy, avisos)
+        EstadoRadiografias(
+            ctx.scope, DatosRadiografiasDelRepositorio(repo, archivos, ctx.pacienteId, ctx.consultaId), ::hoy, avisos,
+            soloLectura = ctx.soloLectura,
+        )
     }
+    val ausencias = rememberAusencias(ctx, repo)
     val desdeArchivos = rememberSelectorDeImagen(OrigenImagen.ARCHIVOS, estado::elegir)
     val desdeGaleria = rememberSelectorDeImagen(OrigenImagen.GALERIA, estado::elegir)
     val desdeCamara = rememberSelectorDeImagen(OrigenImagen.CAMARA, estado::elegir)
+    val abrirConElVisor = rememberAbrirArchivo()
 
     Column {
         SectionCard(s.titulo, initiallyExpanded = false) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
-            LaunchedEffect(estado) { estado.recargar() }
-            Text(T.SUBIR_NUEVA_RADIOGRAFIA, style = MaterialTheme.typography.titleSmall)
-            TextField(T.TITULO_OPCIONAL, estado.titulo, estado::escribirTitulo, placeholder = T.AYUDA_TITULO)
-            TextAreaField(T.DESCRIPCION_OPCIONAL, estado.descripcion, estado::escribirDescripcion, minLines = 3, placeholder = T.AYUDA_DESCRIPCION_RADIOGRAFIA)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                desdeArchivos?.let { OutlinedButton(onClick = it) { Text(T.SELECCIONAR_IMAGEN) } }
-                desdeGaleria?.let { OutlinedButton(onClick = it) { Text(GALERIA) } }
-                desdeCamara?.let { OutlinedButton(onClick = it) { Text(CAMARA) } }
-            }
-            estado.elegida?.let { Text(it.nombre, style = MaterialTheme.typography.bodyMedium) }
-            Text(T.FORMATOS_PERMITIDOS, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = estado::subir, enabled = !estado.subiendo) { Text(T.SUBIR_RADIOGRAFIA) }
+            LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
+            // Spec 102 (RF-50): con la lectura de la web no se sube nada; la galería se ve.
+            if (!estado.soloLectura) {
+                Text(T.SUBIR_NUEVA_RADIOGRAFIA, style = MaterialTheme.typography.titleSmall)
+                TextField(T.TITULO_OPCIONAL, estado.titulo, estado::escribirTitulo, placeholder = T.AYUDA_TITULO)
+                TextAreaField(T.DESCRIPCION_OPCIONAL, estado.descripcion, estado::escribirDescripcion, minLines = 3, placeholder = T.AYUDA_DESCRIPCION_RADIOGRAFIA)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    desdeArchivos?.let { OutlinedButton(onClick = it) { Text(T.SELECCIONAR_IMAGEN) } }
+                    desdeGaleria?.let { OutlinedButton(onClick = it) { Text(GALERIA) } }
+                    desdeCamara?.let { OutlinedButton(onClick = it) { Text(CAMARA) } }
+                }
+                estado.elegida?.let { Text(it.nombre, style = MaterialTheme.typography.bodyMedium) }
+                Text(T.FORMATOS_PERMITIDOS, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = estado::subir, enabled = !estado.subiendo) { Text(T.SUBIR_RADIOGRAFIA) }
 
-            HorizontalDivider()
+                HorizontalDivider()
+            }
             Text(T.RADIOGRAFIAS_DEL_PACIENTE, style = MaterialTheme.typography.titleSmall)
             if (estado.radiografias.isEmpty()) {
                 Text(T.SIN_RADIOGRAFIAS, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                estado.radiografias.forEach { Tarjeta(it, estado) }
+                estado.radiografias.forEach { Tarjeta(it, estado, ausencias.marcaDeFila(it.id), abrirConElVisor) }
             }
         }
         AvisoBreveVista(avisos.actual)
@@ -120,39 +128,62 @@ fun RadiografiasSeccion(s: SeccionDef, ctx: SeccionContext) {
     }
 }
 
-/** La imagen decodificada fuera del hilo de la pantalla, o `null` mientras carga o si no está en el dispositivo. */
+/**
+ * La imagen decodificada fuera del hilo de la pantalla, o `null` mientras carga, si no está en el dispositivo o si no se pudo traer
+ * de la web (spec 102, RF-45: se pide recién al mostrarla; «Reintentar» la vuelve a pedir).
+ */
 @Composable
 private fun imagenDe(radiografia: Radiografia, estado: EstadoRadiografias): ImageBitmap? {
-    val imagen by produceState<ImageBitmap?>(null, radiografia.id) {
+    val imagen by produceState<ImageBitmap?>(null, radiografia.id, estado.intentos) {
         value = withContext(Dispatchers.Default) { estado.imagen(radiografia)?.let(::decodificarImagen) }
     }
     return imagen
 }
 
-/** RF-75: dd/mm/aaaa hh:mm, en la hora del dispositivo. */
-private fun fechaHoraDeAlta(radiografia: Radiografia): String =
-    fechaHoraParaMostrar(Instant.fromEpochMilliseconds(radiografia.alta).toLocalDateTime(TimeZone.currentSystemDefault()))
-
 @Composable
-private fun Tarjeta(radiografia: Radiografia, estado: EstadoRadiografias) {
-    val imagen = imagenDe(radiografia, estado)
+private fun Tarjeta(
+    radiografia: Radiografia,
+    estado: EstadoRadiografias,
+    marca: String?,
+    abrirConElVisor: suspend (String, String, ByteArray) -> ResultadoDeAbrir,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
-        Box(
-            Modifier.size(96.dp).background(MaterialTheme.colorScheme.surfaceVariant).clickable { estado.ver(radiografia) },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (imagen != null) {
-                Image(imagen, contentDescription = "Ver ${tituloParaVer(radiografia)}", contentScale = ContentScale.Crop, modifier = Modifier.size(96.dp))
-            } else {
-                Icon(Icons.Default.Image, contentDescription = "Ver ${tituloParaVer(radiografia)}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        when {
+            // RF-47: en lugar de la miniatura o el ícono, el aviso con «Reintentar»; la radiografía sigue en la lista.
+            estado.noSePudoTraer(radiografia) -> Column(Modifier.size(96.dp), verticalArrangement = Arrangement.Center) {
+                Text(T.NO_SE_PUDO_TRAER_ARCHIVO, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { estado.reintentar(radiografia) }) { Text(T.REINTENTAR) }
+            }
+            // RF-46: un ZIP o RAR de la web, sin miniatura: el ícono y, al tocarlo, se baja y se abre con el visor (en la web, se descarga).
+            !radiografia.esImagen -> Box(
+                Modifier.size(96.dp).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable(enabled = estado.abriendo == null) { estado.abrir(radiografia, abrirConElVisor) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Abrir ${radiografia.archivo.nombre}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            else -> {
+                val imagen = imagenDe(radiografia, estado)
+                Box(
+                    Modifier.size(96.dp).background(MaterialTheme.colorScheme.surfaceVariant).clickable { estado.ver(radiografia) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (imagen != null) {
+                        Image(imagen, contentDescription = "Ver ${tituloParaVer(radiografia)}", contentScale = ContentScale.Crop, modifier = Modifier.size(96.dp))
+                    } else {
+                        Icon(Icons.Default.Image, contentDescription = "Ver ${tituloParaVer(radiografia)}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (radiografia.titulo.isNotBlank()) Text(radiografia.titulo, style = MaterialTheme.typography.titleSmall)
+            if (!radiografia.esImagen) Text(radiografia.archivo.nombre, style = MaterialTheme.typography.bodyMedium)
             if (radiografia.descripcion.isNotBlank()) Text(radiografia.descripcion, style = MaterialTheme.typography.bodyMedium)
-            Text(fechaHoraDeAlta(radiografia), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(fechaHoraDeRadiografia(radiografia), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MarcaDeLaWeb(marca)
         }
-        IconButton(onClick = { estado.pedirBaja(radiografia) }) {
+        if (!estado.soloLectura) IconButton(onClick = { estado.pedirBaja(radiografia) }) {
             Icon(Icons.Default.Delete, contentDescription = "Eliminar radiografía", tint = MaterialTheme.colorScheme.error)
         }
     }

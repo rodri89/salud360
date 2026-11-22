@@ -391,6 +391,118 @@ class AuthRepositoryLicenciaServidorTest {
         assertTrue(e2.repo.decidirLicencia(e2.sesionMedico(), TOPE).second, "todo sin dato: decide la copia")
     }
 
+    // ---- Odontología (spec 102, T12: RF-30, RF-31, RF-32, RF-34; regla de combinación D25 de la 004 enmendada) ----
+
+    private suspend fun escenaOdontologia(conPediatria: Boolean): Pair<Escena, HcFalso> {
+        val odontologia = HcFalso("odontologia", sinCopia = true)
+        val especialidades = if (conPediatria) listOf("pediatria", "odontologia") else listOf("odontologia")
+        return escena(especialidades = especialidades, conBackend = conPediatria, otras = listOf(odontologia)) to odontologia
+    }
+
+    @Test
+    fun odontologia_vigente_entra_y_no_escribe_ninguna_copia_local() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = false)
+        odo.responde(vigente)
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+        assertEquals(1, odo.consultas.get())
+        assertNull(e.copiaLocal(), "RF-31: odontología no deja copia local")
+    }
+
+    @Test
+    fun odontologia_vencida_sola_no_deja_entrar() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = false)
+        odo.responde(EstadoLicenciaRemoto.Vencida)
+        assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+        assertNull(e.copiaLocal())
+    }
+
+    @Test
+    fun odontologia_sin_fila_entra_y_solo_la_hc_queda_frenada() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = false)
+        odo.responde(EstadoLicenciaRemoto.SinLicencia)
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+    }
+
+    @Test
+    fun odontologia_sin_respuesta_entra_aunque_haya_una_copia_vencida_en_el_dispositivo() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = false)
+        odo.responde(EstadoLicenciaRemoto.SinDato)
+        e.copia(vence = ayer)
+        val antes = e.copiaLocal()
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "RF-31: sin respuesta concluyente, entra")
+        assertEquals(antes, e.copiaLocal())
+        assertEquals(1L, e.actualizadaEn())
+    }
+
+    @Test
+    fun odontologia_vencida_con_pediatria_vigente_entra_y_la_copia_es_la_de_pediatria() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.pediatria.responde(vigente)
+        odo.responde(EstadoLicenciaRemoto.Vencida)
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "D25: queda una vigente, entra y odontología queda frenada")
+        assertEquals(1, e.pediatria.consultas.get())
+        assertEquals(1, odo.consultas.get())
+        assertEquals(lejos, e.copiaLocal()?.fechaExpiracion)
+        assertTrue(e.copiaLocal()!!.activo)
+    }
+
+    @Test
+    fun odontologia_y_pediatria_vencidas_no_dejan_entrar() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
+        odo.responde(EstadoLicenciaRemoto.Vencida)
+        assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+    }
+
+    @Test
+    fun pediatria_vencida_con_odontologia_vigente_o_sin_fila_entra() = runBlocking {
+        for (otra in listOf(vigente, EstadoLicenciaRemoto.SinLicencia, EstadoLicenciaRemoto.SinDato)) {
+            val (e, odo) = escenaOdontologia(conPediatria = true)
+            e.copia(vence = lejos)
+            e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
+            odo.responde(otra)
+            assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "odontología $otra")
+            // La copia de pediatría sigue lo que dijo pediatría (vencida → inactiva), nunca lo de odontología.
+            assertFalse(e.copiaLocal()!!.activo, "odontología $otra")
+        }
+    }
+
+    @Test
+    fun la_vigente_de_odontologia_no_pisa_la_copia_de_pediatria_sin_respuesta() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.copia(vence = ayer)
+        val antes = e.copiaLocal()
+        e.pediatria.responde(EstadoLicenciaRemoto.SinDato)
+        odo.responde(vigente)
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "odontología vigente: entra")
+        assertEquals(antes, e.copiaLocal())
+        assertEquals(1L, e.actualizadaEn())
+    }
+
+    @Test
+    fun pediatria_sin_respuesta_y_copia_vencida_con_odontologia_vencida_no_deja_entrar() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.copia(vence = ayer)
+        e.pediatria.responde(EstadoLicenciaRemoto.SinDato)
+        odo.responde(EstadoLicenciaRemoto.Vencida)
+        assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "las dos frenadas: pediatría por la copia, odontología por el servidor")
+    }
+
+    @Test
+    fun con_odontologia_dentro_del_minuto_no_se_vuelve_a_consultar() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.pediatria.responde(vigente)
+        odo.responde(EstadoLicenciaRemoto.Vencida)
+        e.repo.decidirLicencia(e.sesionMedico(), TOPE)
+        e.reloj.ahora = 30_000
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+        assertEquals(1, e.pediatria.consultas.get())
+        assertEquals(1, odo.consultas.get())
+        e.reloj.ahora = 61_000
+        e.repo.decidirLicencia(e.sesionMedico(), TOPE)
+        assertEquals(2, odo.consultas.get())
+    }
+
     // ---- restaurar (T4: RF-2, RF-5, RF-6, RF-7, RF-13, RF-15) ----
 
     @Test
@@ -1288,7 +1400,9 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     /** Backend falso: cuenta las consultas de licencia y contesta lo que el test le programe. */
-    private class HcFalso(override val especialidad: String) : HcBackend {
+    private class HcFalso(override val especialidad: String, sinCopia: Boolean = false) : HcBackend {
+        /** Odontología (spec 102, RF-31): su licencia la decide solo el servidor, sin copia local. */
+        override val licenciaSinCopiaLocal: Boolean = sinCopia
         val consultas = AtomicInteger()
         @Volatile var respuesta: suspend () -> EstadoLicenciaRemoto = { EstadoLicenciaRemoto.SinDato }
 

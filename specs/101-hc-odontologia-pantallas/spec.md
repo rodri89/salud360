@@ -10,7 +10,7 @@ Salud 360 en tres entregas:
 1. **Esta spec (101)**: las pantallas de la HC de odontología en la app, con lo que carga el médico guardado en la
    base del dispositivo (como las especialidades declarativas). No habla con ningún servidor.
 2. Spec posterior (102): lectura desde la web (API nueva en el Laravel de odontología).
-3. Spec posterior (103): escritura hacia la web (rutas y controlador Salud 360 en el Laravel de odontología, como
+3. Spec de escritura (posterior; la 103 pasó a ser Deudores): escritura hacia la web (rutas y controlador Salud 360 en el Laravel de odontología, como
    pediatría y clínica).
 
 Las secciones a migrar, por pedido del usuario, son **Alerta Médica, Radiografías, Odontograma, Plan de Tratamiento y
@@ -29,7 +29,7 @@ ven iguales desde cualquier consulta. La web identifica esos datos solo por paci
 **Referencia:** la rama `main` del repo (un solo commit, 2026-09-07). El usuario confirmó el 2026-11-19 que las cinco
 pantallas de producción son iguales a las del repo. El repo sí está atrasado en otras cosas que no afectan a esta spec
 (la columna de saldo y las tablas de alerta médica y radiografías no tienen migración en el repo, y Deudores no existe):
-se tienen en cuenta en las specs 102/103 y en la de Deudores.
+se tienen en cuenta en la 102 (lectura), en la de escritura y en la de Deudores (103).
 
 **Licencia:** la HC de odontología lleva licencia como pediatría (la licencia del médico vive en la base de odontología
 y la informa su servidor). Como esta entrega no habla con ningún servidor, el control real se activa en la spec 102; acá
@@ -348,7 +348,7 @@ Todo lo demás replica la web tal cual. Estas son las únicas diferencias (la nu
 - RNF-1: Funciona igual en web, Android e iOS.
 - RNF-2: Ningún dato de odontología cargado en esta entrega (textos, marcas, filas ni imágenes) sale del dispositivo:
   con conexión, mientras se cargan, editan y eliminan datos en las cinco secciones y durante los 2 minutos siguientes,
-  la app no hace ningún pedido de red que contenga esos datos. Qué se envía y cuándo lo deciden las specs 102/103; nada
+  la app no hace ningún pedido de red que contenga esos datos. Qué se envía y cuándo lo deciden la 102 y la spec de escritura; nada
   de lo cargado ahora puede salir por su cuenta cuando se agreguen.
   - Riesgo para el plan: la app ya tiene mecanismos genéricos de sincronización y de subida de adjuntos que toman como
     pendiente lo cargado localmente; el plan tiene que mostrar cómo se evita que estos datos salgan, hoy y al sumar la
@@ -412,7 +412,7 @@ Todo lo demás replica la web tal cual. Estas son las únicas diferencias (la nu
   RF-71); anularla no borra datos del paciente.
 - Consulta anterior abierta: sus datos propios se ven como en las demás HC y las cinco secciones muestran el estado
   actual del paciente, editables (RF-6b, RF-72).
-- Lo cargado en un dispositivo no aparece en la web ni en otro dispositivo hasta las specs 102/103, y la pantalla no lo
+- Lo cargado en un dispositivo no aparece en la web ni en otro dispositivo hasta la spec de escritura, y la pantalla no lo
   avisa (decisión del usuario).
 - Médico sin licencia vigente en la base de odontología: en esta entrega usa la HC igual (RF-9).
 - Dos HC habilitadas (p. ej. odontología y otra): el médico elige cuál abrir, como hoy.
@@ -420,8 +420,9 @@ Todo lo demás replica la web tal cual. Estas son las únicas diferencias (la nu
 ## Fuera de alcance
 
 - Lectura desde la web de odontología (API nueva en su Laravel): spec 102.
-- Escritura hacia la web (rutas, controlador Salud 360, subida de radiografías): spec 103.
-- **Deudores** (entrada del menú): spec aparte, cuando el usuario provea el código de producción.
+- Escritura hacia la web (rutas, controlador Salud 360, subida de radiografías): spec de escritura (posterior a la 103,
+  Deudores).
+- **Deudores** (entrada del menú): spec 103, sobre la lectura de la 102.
 - Cualquier cambio en el Laravel de odontología o en turnos.
 - Las secciones de la consulta de **ortodoncia** de la web (perfil 1, tipo de consulta 1): Historia médica, Examen
   clínico, Examen intrabucal, Trabajo realizado con «Hito» y Plan de pagos (el Plan de pagos es de ortodoncia, no del
@@ -433,9 +434,20 @@ Todo lo demás replica la web tal cual. Estas son las únicas diferencias (la nu
   - Qué pasa con lo cargado en el dispositivo cuando llegue la lectura de la web (sin borrar nada sin preguntar).
   - Por DW-2, los saldos que calcula la app pueden no coincidir con el saldo que la web guarda en cada fila; la 102
     decide cuál se muestra.
-- Pendiente para la 103 (decisión del usuario, 2026-11-19): las cabeceras de las consultas de odontología quedan en el
-  dispositivo marcadas como pendientes de envío, como en todas las HC; la 103 decide cómo evitar que se creen solas en
-  la web cuando se agregue el envío.
+- Pendiente para la spec de escritura (decisión del usuario, 2026-11-19; antes decía «la 103»): las cabeceras de las
+  consultas de odontología quedan en el dispositivo marcadas como pendientes de envío, como en todas las HC; la spec de
+  escritura decide cómo evitar que se creen solas en la web cuando se agregue el envío.
+- Hallazgos para la spec de escritura (2026-11-20; no cambian los requisitos de esta spec): el usuario confirmó que la
+  copia local del Laravel de odontología es igual a producción, y esa copia es más nueva que el repo de GitHub que se
+  usó como referencia acá:
+  - ya edita filas: el texto del Plan de Tratamiento y la fecha, texto, debe y haber del Trabajo Realizado (por eso DW-13
+    ya no es una diferencia de función, sí de forma: la web edita con el mismo formulario de alta); al editar el Trabajo
+    Realizado la web **cambia la consulta de referencia** de la fila a la consulta desde la que se editó (acá no cambia,
+    RF-69e);
+  - ya tiene la pantalla Deudores (pacientes de la cartera cuyo último saldo cargado es > 0);
+  - las radiografías aceptan también **ZIP y RAR de hasta 50 MB** (las imágenes siguen hasta 10 MB), con el aviso «El
+    archivo debe ser JPG, JPEG, PNG, ZIP o RAR. Extensión recibida: …» y «El archivo no puede ser mayor a <10MB|50MB>.
+    Tamaño actual: …MB» (acá, RF-22, solo imágenes y los textos del repo).
 - Leyenda del odontograma y avisos de alerta fuera de su sección (decisión del usuario: igual que la web).
 - Migrar datos existentes de la web al dispositivo.
 
@@ -478,3 +490,7 @@ Historial de decisiones (2026-11-19):
   abierto). Botón lápiz junto al tacho y diálogo con «Guardar» / «Cancelar». La consulta de referencia de la fila no
   cambia al editar. Diferencia con la web DW-13. Textos propuestos por el planificador: «Editar», «Editar trabajo a
   realizar», «Editar trabajo realizado», «TRABAJO ACTUALIZADO», «ERROR AL ACTUALIZAR TRABAJO», «EL TRABAJO YA NO EXISTE».
+- Corrección de texto (usuario, 2026-11-20; sin cambiar requisitos): la 103 pasó a ser Deudores, así que las referencias a
+  «la 103» como escritura dicen ahora «spec de escritura» (contexto, RNF-2, casos límite, fuera de alcance; también en
+  `plan.md`). Se agregaron a «Fuera de alcance» los hallazgos de la copia local = producción para la spec de escritura
+  (edición de filas con cambio de consulta de referencia, Deudores, radiografías ZIP/RAR de 50 MB).

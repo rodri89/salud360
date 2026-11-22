@@ -48,9 +48,36 @@ fun edicionDeConsulta(estado: EstadoConsulta, soloLecturaPorTipo: Boolean, puede
     )
 }
 
-/** La etiqueta del estado en la cabecera de una consulta que se lee: «Solo lectura» o «Cerrada» (una de la web abierta no está cerrada). */
-fun etiquetaDeEstadoEnLectura(estado: EstadoConsulta, soloLecturaPorTipo: Boolean, soloLecturaWeb: Boolean): String =
-    if (soloLecturaPorTipo || (soloLecturaWeb && estado == EstadoConsulta.ABIERTA)) "Solo lectura" else "Cerrada"
+/**
+ * La etiqueta del estado en la cabecera de una consulta que se lee: «Solo lectura» o «Cerrada» (una de la web abierta no está
+ * cerrada). Con [siempreSoloLectura] (spec 102, RF-50b: una HC que con la web pasa entera a solo lectura, hoy odontología) es
+ * «Solo lectura» también en una consulta cerrada; sin él, como siempre.
+ */
+fun etiquetaDeEstadoEnLectura(
+    estado: EstadoConsulta,
+    soloLecturaPorTipo: Boolean,
+    soloLecturaWeb: Boolean,
+    siempreSoloLectura: Boolean = false,
+): String =
+    if (siempreSoloLectura || soloLecturaPorTipo || (soloLecturaWeb && estado == EstadoConsulta.ABIERTA)) "Solo lectura" else "Cerrada"
+
+/**
+ * Spec 102 (RF-53): en lugar de una consulta que su HC oculta (`HcRepository.consultaVisible`; hoy, las de la 101 con la lectura
+ * de odontología) si se llega a ella igual, por una ruta guardada o un enlace. Sigue guardada sin cambios.
+ */
+const val TEXTO_CONSULTA_OCULTA = "Esta consulta no está disponible mientras la historia clínica se consulta desde la web"
+
+/** Qué muestra la cabecera de una consulta a la derecha: el candado con la etiqueta de lectura, o el indicador de guardado. */
+enum class CabeceraDeConsulta { CANDADO, INDICADOR_DE_GUARDADO }
+
+/**
+ * La cabecera de una consulta. Como siempre, el candado sale cuando la consulta se lee, salvo en una HC cuyas secciones se editan
+ * también en lectura ([seccionesEditablesEnLectura], la 101: indicador de guardado, corrección C1). Con [soloLecturaConLaWeb]
+ * (spec 102, RF-50b: la HC se lee de la web y no se carga nada desde la app) es siempre el candado.
+ */
+fun cabeceraDeConsulta(soloLectura: Boolean, seccionesEditablesEnLectura: Boolean, soloLecturaConLaWeb: Boolean): CabeceraDeConsulta =
+    if (soloLecturaConLaWeb || (soloLectura && !seccionesEditablesEnLectura)) CabeceraDeConsulta.CANDADO
+    else CabeceraDeConsulta.INDICADOR_DE_GUARDADO
 
 // ---------- Filas de la web dentro de una consulta del dispositivo (RF-62) ----------
 

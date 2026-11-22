@@ -1,22 +1,45 @@
 package com.salud360.core.data.repos
 
 import com.salud360.core.data.AppConfig
+import kotlin.test.assertNotNull
+import kotlin.test.assertIs
+import kotlin.test.assertContentEquals
+import kotlinx.datetime.LocalDateTime
+import com.salud360.core.model.hc.Archivo
+import com.salud360.core.data.network.TobbException
 import com.salud360.core.data.dataModule
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.lista
 import com.salud360.core.data.mappers.toModel
 import com.salud360.core.data.mappers.toRow
+import com.salud360.core.data.network.hc.AlertaWebDto
+import com.salud360.core.data.network.hc.ConsultaOdontologiaWebDto
+import com.salud360.core.data.network.hc.HcPacienteFicha
+import com.salud360.core.data.network.hc.HistoriaOdontologiaDto
+import com.salud360.core.data.network.hc.OdontogramaWebDto
+import com.salud360.core.data.network.hc.OdontologiaApi
+import com.salud360.core.data.network.hc.PacientesHcApis
+import com.salud360.core.data.network.hc.PacientesOdontologiaApi
+import com.salud360.core.data.network.hc.PaginaCartera
+import com.salud360.core.data.network.hc.PerfilOdontologiaDto
+import com.salud360.core.data.network.hc.PlanWebDto
+import com.salud360.core.data.network.hc.RadiografiaWebDto
+import com.salud360.core.data.network.hc.TrabajoWebDto
+import com.salud360.core.data.odontologia.AusenciasOdontologia
 import com.salud360.core.data.odontologia.Cara
 import com.salud360.core.data.odontologia.ResultadoEdicion
 import com.salud360.core.data.odontologia.OdontogramaPaciente
 import com.salud360.core.data.odontologia.TrabajoPlan
 import com.salud360.core.data.odontologia.TrabajoRealizado
+import com.salud360.core.data.uno
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
 import com.salud360.core.model.hc.Consulta
 import com.salud360.core.model.hc.EstadoConsulta
 import com.salud360.core.model.hc.RegistroClinico
+import com.salud360.core.model.pacientes.Paciente
+import com.salud360.core.model.pacientes.PacienteExtra
 import app.cash.sqldelight.async.coroutines.await
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.coroutines.flow.first
@@ -550,5 +573,355 @@ class OdontologiaRepositoryTest {
         assertFailsWith<Exception> { repo.editarTrabajoRealizado(t.id, dia9, "otro", debe = 1, haber = 1) }
         assertEquals(TrabajoRealizado(t.id, dia1, "Extracción", 1000, 0, alta = 20), repo.trabajosRealizados(paciente).single().trabajo)
         assertTrue(db.sucias().isEmpty())
+    }
+
+    // ---------- Spec 102, T14 (RF-51, RF-52, RF-53): con la lectura de la web, solo lo de la web; lo de la 101, oculto ----------
+
+    /** La web de odontología: una ficha (7) con el DNI del paciente y su historia, todo inventado. */
+    private class WebFalsa : OdontologiaApi {
+        override suspend fun perfil(): PerfilOdontologiaDto = PerfilOdontologiaDto()
+        override suspend fun pagina(desde: Int, limite: Int): PaginaCartera = PaginaCartera(emptyList(), false)
+        override suspend fun buscarPorDni(dni: String): List<HcPacienteFicha> = listOf(HcPacienteFicha(id = FICHA, dni = DNI))
+        override suspend fun archivo(radiografiaWebId: Long): ByteArray = byteArrayOf(1)
+        override suspend fun historia(pacienteWebId: Long): HistoriaOdontologiaDto = HistoriaOdontologiaDto(
+            pacienteId = pacienteWebId,
+            alerta = AlertaWebDto(id = 1, alerta = "no", alertaDescripcion = "de la web"),
+            odontograma = OdontogramaWebDto(id = 1, tiempoEstimado = "de la web"),
+            planTratamiento = listOf(PlanWebDto(id = 5, trabajoRealizar = "Plan de la web", fecha = "2026-06-05")),
+            trabajoRealizado = listOf(TrabajoWebDto(id = 26, fecha = "2025-10-14", trabajoRealizado = "Trabajo de la web", debe = "1500.50", haber = "0.00")),
+            radiografias = listOf(RadiografiaWebDto(id = 9001, titulo = "Placa de la web", nombreOriginal = "placa.png", esImagen = true, createdAt = "2026-11-20 13:00:00")),
+            consultas = listOf(ConsultaOdontologiaWebDto(id = 42, estado = "cerrada", activo = 1, fecha = "2026-11-20")),
+        )
+    }
+
+    /** Lo de la 101 en la base, fila por fila (con `updated_at` y `dirty`): lo que no tiene que cambiar nunca. */
+    private suspend fun Salud360Db.delDispositivo(): List<Any> {
+        val hq = historiaClinicaQueries
+        return hq.registrosDePacienteTodos(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it }.filter { !it.id.startsWith("odw-") } +
+            hq.archivosDePacienteTodos(paciente).lista { it }.filter { !it.id.startsWith("odw-") } +
+            hq.consultasDePacienteTodas(paciente).lista { it }.filter { !it.id.startsWith("odw-") }
+    }
+
+    /** Carga de todo en el dispositivo (101) y, si [traerDeLaWeb], lee la historia de la web con el backend de odontología. */
+    private suspend fun cargarDispositivoYWeb(db: Salud360Db, repo101: OdontologiaRepository, traerDeLaWeb: Boolean = true) {
+        db.pacientesQueries.upsertPaciente(Paciente(id = paciente, dni = DNI, nombre = "Ana", apellido = "Prueba").toRow(0, dirty = false))
+        repo101.guardarAlerta(paciente, consultaA1, AlertaMedica(alerta = true, descripcion = "del dispositivo"))
+        repo101.guardarOdontograma(paciente, consultaA1, OdontogramaPaciente(tiempoEstimado = "del dispositivo"))
+        repo101.agregarTrabajoPlan(paciente, consultaA1, hoy, "Plan del dispositivo")
+        repo101.agregarTrabajoRealizado(paciente, consultaA1, hoy, "Trabajo del dispositivo", debe = 1000, haber = 0)
+        repo101.agregarRadiografia(paciente, consultaA1, "Placa del dispositivo", "", "pano.jpg", JPEG, hoy).getOrThrow()
+        if (!traerDeLaWeb) return
+        val pacientes = PacientesHcRepository(
+            db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(WebFalsa()))), emptyMap(),
+            estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI),
+        )
+        OdontologiaBackend(db, WebFalsa(), pacientes).traerConsultas(paciente, medicoA)
+    }
+
+    private fun conLectura(bloque: suspend (Salud360Db, lectura: OdontologiaRepository, delDispositivo: OdontologiaRepository) -> Unit) {
+        val adjuntos = File.createTempFile("salud360-odontologia-lectura", "").also { it.delete() }
+        try {
+            conBase { db, repo101 ->
+                bloque(db, OdontologiaRepository(db, ArchivoStore(adjuntos.absolutePath), lecturaDeLaWeb = true), repo101)
+            }
+        } finally {
+            adjuntos.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun con_la_lectura_de_la_web_solo_se_leen_los_datos_de_la_web() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        assertEquals(AlertaMedica(alerta = false, descripcion = "de la web"), lectura.alerta(paciente))
+        assertEquals(AlertaMedica(alerta = false, descripcion = "de la web"), lectura.observarAlerta(paciente).first())
+        assertEquals("de la web", lectura.odontograma(paciente).tiempoEstimado)
+        assertEquals("de la web", lectura.observarOdontograma(paciente).first().tiempoEstimado)
+        assertEquals(listOf("Plan de la web"), lectura.plan(paciente).map { it.texto })
+        assertEquals(listOf("Plan de la web"), lectura.observarPlan(paciente).first().map { it.texto })
+        val trabajos = lectura.trabajosRealizados(paciente)
+        assertEquals(listOf("odw-t26"), trabajos.map { it.trabajo.id })
+        // Los montos de la web, en centavos exactos (los formatea la pantalla, T16).
+        assertEquals(150050L, trabajos.single().trabajo.debe)
+        assertEquals(150050L, trabajos.single().saldo)
+        assertEquals(listOf("odw-t26"), lectura.observarTrabajosRealizados(paciente).first().map { it.trabajo.id })
+        assertEquals(listOf("odw-r9001"), lectura.radiografias(paciente).map { it.id })
+        assertEquals(listOf("odw-r9001"), lectura.observarRadiografias(paciente).first().map { it.id })
+    }
+
+    @Test
+    fun con_la_lectura_de_la_web_lo_del_dispositivo_queda_igual_en_la_base() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101, traerDeLaWeb = false)
+        val antes = db.delDispositivo()
+        assertTrue(antes.size >= 7, "registros, archivo y consultas de la 101: $antes")
+        // Se lee la web y se lee todo con la lectura: nada de la 101 cambia (RF-51).
+        val pacientes = PacientesHcRepository(
+            db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(WebFalsa()))), emptyMap(),
+            estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI),
+        )
+        OdontologiaBackend(db, WebFalsa(), pacientes).traerConsultas(paciente, medicoA)
+        lectura.alerta(paciente); lectura.odontograma(paciente); lectura.plan(paciente); lectura.trabajosRealizados(paciente); lectura.radiografias(paciente)
+        assertEquals(antes, db.delDispositivo())
+        // Y siguen ahí para la spec de escritura: el repositorio de la 101 los sigue viendo.
+        assertEquals(AlertaMedica(alerta = true, descripcion = "del dispositivo"), repo101.alerta(paciente))
+        assertTrue(repo101.plan(paciente).any { it.texto == "Plan del dispositivo" })
+        assertTrue(db.sucias().isEmpty())
+    }
+
+    @Test
+    fun sin_vinculo_con_la_web_la_lectura_no_muestra_nada_ni_siquiera_lo_del_dispositivo() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101, traerDeLaWeb = false)
+        assertEquals(AlertaMedica(), lectura.alerta(paciente))
+        assertEquals(OdontogramaPaciente(), lectura.odontograma(paciente))
+        assertTrue(lectura.plan(paciente).isEmpty())
+        assertTrue(lectura.trabajosRealizados(paciente).isEmpty())
+        assertTrue(lectura.radiografias(paciente).isEmpty())
+    }
+
+    @Test
+    fun lo_traido_de_otra_ficha_no_se_muestra() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        // El vínculo pasa a otra ficha (RF-29c): lo traído de la 7 deja de verse, sin borrarse.
+        db.pacientesQueries.upsertPacienteExtra(
+            PacienteExtra(paciente, OdontologiaRepository.ESPECIALIDAD, PacientesHcRepository.EXTRA_HC_PACIENTE_ID, "8").toRow(1, dirty = false),
+        )
+        assertEquals(AlertaMedica(), lectura.alerta(paciente))
+        assertTrue(lectura.plan(paciente).isEmpty())
+        assertTrue(lectura.observarTrabajosRealizados(paciente).first().isEmpty())
+        assertTrue(db.historiaClinicaQueries.registroPorId("odw-p5").uno { it } != null)
+    }
+
+    @Test
+    fun sin_la_lectura_de_la_web_la_101_se_ve_y_se_edita_como_siempre() = conBase { db, repo101 ->
+        cargarDispositivoYWeb(db, repo101, traerDeLaWeb = false)
+        assertEquals(AlertaMedica(alerta = true, descripcion = "del dispositivo"), repo101.alerta(paciente))
+        assertEquals("del dispositivo", repo101.odontograma(paciente).tiempoEstimado)
+        assertEquals(listOf("Plan del dispositivo"), repo101.plan(paciente).map { it.texto })
+        assertEquals(listOf(1000L), repo101.trabajosRealizados(paciente).map { it.trabajo.debe })
+        assertEquals(1, repo101.radiografias(paciente).size)
+        repo101.guardarAlerta(paciente, consultaA1, AlertaMedica(alerta = false, descripcion = "cambiada"))
+        assertEquals(AlertaMedica(alerta = false, descripcion = "cambiada"), repo101.alerta(paciente))
+    }
+
+    @Test
+    fun el_modulo_de_datos_solo_activa_la_lectura_con_la_url_de_odontologia() = conBase { db, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        val adjuntos = File.createTempFile("salud360-odontologia-koin-lectura", "").also { it.delete() }
+        try {
+            val archivos = ArchivoStore(adjuntos.absolutePath)
+            fun repoCon(urls: Map<String, String>) = koinApplication {
+                modules(
+                    dataModule(db, AppConfig(entorno = "dev", turnosUrl = "http://127.0.0.1:1", hcUrls = urls), emptyMap()),
+                    module { single { archivos } },
+                )
+            }.koin.get<OdontologiaRepository>()
+            // Sin URL (release, hoy): la 101 como siempre, con lo del dispositivo a la vista.
+            assertEquals("del dispositivo", repoCon(emptyMap()).alerta(paciente).descripcion)
+            // Con URL: solo lo de la web.
+            assertEquals("de la web", repoCon(mapOf(OdontologiaRepository.ESPECIALIDAD to "http://127.0.0.1:1")).alerta(paciente).descripcion)
+        } finally {
+            adjuntos.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun con_el_backend_de_odontologia_las_consultas_del_dispositivo_no_se_listan_y_sin_el_si() = conBase { db, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        db.historiaClinicaQueries.upsertConsulta(
+            Consulta("ped-1", paciente, medicoA, "pediatria", "control", hoy, EstadoConsulta.ABIERTA).toRow(0, dirty = false),
+        )
+        val pacientes = PacientesHcRepository(db, PacientesHcApis(emptyMap()), emptyMap())
+        val conBackend = HcRepository(db, mapOf(OdontologiaRepository.ESPECIALIDAD to OdontologiaBackend(db, WebFalsa(), pacientes)))
+        assertEquals(listOf("odw-c42"), conBackend.observarConsultas(paciente, OdontologiaRepository.ESPECIALIDAD).first().map { it.id })
+        assertEquals(setOf("odw-c42", "ped-1"), conBackend.observarConsultasTodas(paciente).first().map { it.id }.toSet())
+
+        val sinBackend = HcRepository(db)
+        assertEquals(
+            setOf(consultaA1, consultaA2, consultaB1, "odw-c42"),
+            sinBackend.observarConsultas(paciente, OdontologiaRepository.ESPECIALIDAD).first().map { it.id }.toSet(),
+        )
+        // Ocultar no borra: siguen en la base sin cambios.
+        assertTrue(db.historiaClinicaQueries.consultaPorId(consultaA1).uno { it } != null)
+    }
+
+    // ---------- Spec 102, T17 (RF-53, RF-54): las consultas ocultas no se abren y la vista sin consulta no crea ninguna ----------
+
+    @Test
+    fun una_consulta_oculta_de_la_101_no_se_puede_abrir_y_sin_el_backend_si() = conBase { db, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        db.historiaClinicaQueries.upsertConsulta(
+            Consulta("ped-1", paciente, medicoA, "pediatria", "control", hoy, EstadoConsulta.ABIERTA).toRow(0, dirty = false),
+        )
+        val pacientes = PacientesHcRepository(db, PacientesHcApis(emptyMap()), emptyMap())
+        val conBackend = HcRepository(db, mapOf(OdontologiaRepository.ESPECIALIDAD to OdontologiaBackend(db, WebFalsa(), pacientes)))
+        val sinBackend = HcRepository(db)
+        for (id in listOf(consultaA1, consultaA2, consultaB1)) {
+            val c = conBackend.consulta(id)!!
+            assertFalse(conBackend.consultaVisible(c), id)
+            assertTrue(sinBackend.consultaVisible(c), "sin URL, la 101 la abre como siempre")
+        }
+        assertTrue(conBackend.consultaVisible(conBackend.consulta("odw-c42")!!))
+        assertTrue(conBackend.consultaVisible(conBackend.consulta("ped-1")!!), "pediatría, sin cambios")
+    }
+
+    @Test
+    fun leer_lo_de_la_vista_sin_consulta_no_deja_ninguna_consulta_nueva_ni_en_curso() = conBajada { db, lectura, repo101, _ ->
+        cargarDispositivoYWeb(db, repo101)
+        val antes = db.historiaClinicaQueries.consultasDePacienteTodas(paciente).lista { it }
+        // Lo que leen las cinco secciones de la vista (todo es del paciente, sin consulta).
+        lectura.alerta(paciente); lectura.observarAlerta(paciente).first()
+        lectura.odontograma(paciente); lectura.observarOdontograma(paciente).first()
+        lectura.plan(paciente); lectura.observarPlan(paciente).first()
+        lectura.trabajosRealizados(paciente)
+        lectura.radiografias(paciente).forEach { lectura.archivoDeRadiografia(it) }
+        lectura.ausencias(paciente)
+        // Y una escritura sin consulta (no debería haber ninguna) no entra.
+        assertFailsWith<IllegalStateException> { lectura.guardarAlerta(paciente, "", AlertaMedica(alerta = true, descripcion = "x")) }
+        val despues = db.historiaClinicaQueries.consultasDePacienteTodas(paciente).lista { it }
+        assertEquals(antes, despues, "ni consulta nueva ni en curso, ni en el dispositivo ni copiada de la web")
+    }
+
+    // ---------- Spec 102, T15 (RF-50): con la lectura de la web el repositorio no escribe nada ----------
+
+    @Test
+    fun con_la_lectura_de_la_web_ninguna_escritura_entra() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        val antes = db.historiaClinicaQueries.registrosDePacienteTodos(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it } +
+            db.historiaClinicaQueries.archivosDePacienteTodos(paciente).lista { it }
+        val escrituras: List<Pair<String, suspend () -> Any?>> = listOf(
+            "guardarAlerta" to { lectura.guardarAlerta(paciente, consultaA1, AlertaMedica(alerta = true)) },
+            "guardarOdontograma" to { lectura.guardarOdontograma(paciente, consultaA1, OdontogramaPaciente(tiempoEstimado = "x")) },
+            "agregarTrabajoPlan" to { lectura.agregarTrabajoPlan(paciente, consultaA1, hoy, "x") },
+            "cambiarFechaPlan" to { lectura.cambiarFechaPlan("odw-p5", hoy) },
+            "marcarCompletado" to { lectura.marcarCompletado("odw-p5", true) },
+            "eliminarTrabajoPlan" to { lectura.eliminarTrabajoPlan("odw-p5") },
+            "editarTextoPlan" to { lectura.editarTextoPlan("odw-p5", "x") },
+            "agregarTrabajoRealizado" to { lectura.agregarTrabajoRealizado(paciente, consultaA1, hoy, "x", 1, 0) },
+            "eliminarTrabajoRealizado" to { lectura.eliminarTrabajoRealizado("odw-t26") },
+            "editarTrabajoRealizado" to { lectura.editarTrabajoRealizado("odw-t26", hoy, "x", 1, 0) },
+            "eliminarRadiografia" to { lectura.eliminarRadiografia("odw-r9001") },
+        )
+        for ((nombre, escribir) in escrituras) {
+            assertFailsWith<IllegalStateException>(nombre) { escribir() }
+        }
+        assertTrue(lectura.agregarRadiografia(paciente, consultaA1, "x", "", "a.jpg", JPEG, hoy).isFailure)
+        val despues = db.historiaClinicaQueries.registrosDePacienteTodos(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it } +
+            db.historiaClinicaQueries.archivosDePacienteTodos(paciente).lista { it }
+        assertEquals(antes, despues, "nada cambió en la base")
+    }
+
+    @Test
+    fun las_marcas_de_lo_que_ya_no_figura_en_la_web_se_leen_por_paciente() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101)
+        assertEquals(AusenciasOdontologia(), lectura.ausencias(paciente))
+        for (id in listOf("odw-alerta-7", "odw-p5", "odw-r9001")) {
+            db.pacientesQueries.upsertPacienteExtra(
+                PacienteExtra(paciente, OdontologiaRepository.ESPECIALIDAD, OdontologiaBackend.PREFIJO_MARCA + id, "2026-11-20").toRow(1, dirty = false),
+            )
+        }
+        val a = lectura.ausencias(paciente)
+        assertTrue(a.alerta)
+        assertFalse(a.odontograma)
+        assertTrue(a.fila("odw-p5"))
+        assertTrue(a.fila("odw-r9001"))
+        assertFalse(a.fila("odw-t26"))
+        assertEquals(a, lectura.observarAusencias(paciente).first())
+        // Sin la lectura no hay marcas que mostrar.
+        assertEquals(AusenciasOdontologia(), repo101.ausencias(paciente))
+    }
+
+    // ---------- Spec 102, T16 (RF-45 a RF-47b): las radiografías de la web se bajan al mostrarlas y quedan guardadas ----------
+
+    private class Bajadas(var respuesta: () -> ByteArray? = { PNG }) {
+        val pedidas = mutableListOf<String>()
+        suspend fun bajar(a: Archivo): ByteArray? {
+            pedidas += a.id
+            return respuesta()
+        }
+    }
+
+    private fun conBajada(adjuntosRotos: Boolean = false, bloque: suspend (Salud360Db, OdontologiaRepository, OdontologiaRepository, Bajadas) -> Unit) {
+        val adjuntos = File.createTempFile("salud360-odontologia-bajadas", "").also { if (!adjuntosRotos) it.delete() }
+        try {
+            conBase { db, repo101 ->
+                val bajadas = Bajadas()
+                val lectura = OdontologiaRepository(db, ArchivoStore(adjuntos.absolutePath), lecturaDeLaWeb = true, bajarDeLaWeb = bajadas::bajar)
+                bloque(db, lectura, repo101, bajadas)
+            }
+        } finally {
+            adjuntos.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun la_radiografia_de_la_web_trae_si_es_imagen_y_su_fecha_y_hora_de_argentina() = conBajada { db, lectura, repo101, _ ->
+        cargarDispositivoYWeb(db, repo101)
+        val r = lectura.radiografias(paciente).single()
+        assertTrue(r.esImagen)
+        assertEquals(LocalDateTime(2026, 11, 20, 10, 0), r.fechaHora, "13:00 UTC = 10:00 en Argentina")
+        assertNull(r.archivo.rutaLocal)
+        // Las del dispositivo, como en la 101.
+        val local = repo101.radiografias(paciente).first { !it.id.startsWith("odw-") }
+        assertTrue(local.esImagen)
+        assertNull(local.fechaHora)
+    }
+
+    @Test
+    fun la_imagen_de_la_web_se_baja_una_vez_y_queda_guardada() = conBajada { db, lectura, repo101, bajadas ->
+        cargarDispositivoYWeb(db, repo101)
+        val r = lectura.radiografias(paciente).single()
+        val traida = assertIs<ArchivoTraido.Listo>(lectura.archivoDeRadiografia(r))
+        assertContentEquals(PNG, traida.bytes)
+        assertTrue(traida.guardado)
+        assertEquals(listOf("odw-f9001"), bajadas.pedidas)
+        val fila = db.historiaClinicaQueries.archivoPorId("odw-f9001").uno { it }!!
+        assertNotNull(fila.ruta_local)
+        assertEquals(PNG.size.toLong(), fila.tamanio_bytes)
+        assertEquals(0L, fila.dirty)
+        // La segunda vez sale del dispositivo, sin pedirla (RF-45).
+        val otra = lectura.radiografias(paciente).single()
+        assertContentEquals(PNG, assertIs<ArchivoTraido.Listo>(lectura.archivoDeRadiografia(otra)).bytes)
+        assertEquals(1, bajadas.pedidas.size)
+    }
+
+    @Test
+    fun si_no_se_puede_traer_el_archivo_no_queda_nada_y_se_puede_reintentar() = conBajada { db, lectura, repo101, bajadas ->
+        cargarDispositivoYWeb(db, repo101)
+        val r = lectura.radiografias(paciente).single()
+        bajadas.respuesta = { null }
+        assertEquals(ArchivoTraido.NoSePudo, lectura.archivoDeRadiografia(r))
+        bajadas.respuesta = { throw TobbException(0, "red", "sin conexión") }
+        assertEquals(ArchivoTraido.NoSePudo, lectura.archivoDeRadiografia(r))
+        assertNull(db.historiaClinicaQueries.archivoPorId("odw-f9001").uno { it }!!.ruta_local)
+        bajadas.respuesta = { PNG }
+        assertIs<ArchivoTraido.Listo>(lectura.archivoDeRadiografia(r))
+    }
+
+    @Test
+    fun sin_espacio_en_el_dispositivo_se_muestra_igual_y_se_vuelve_a_pedir() = conBajada(adjuntosRotos = true) { db, lectura, repo101, bajadas ->
+        cargarDispositivoYWeb(db, repo101)
+        val r = lectura.radiografias(paciente).single()
+        val traida = assertIs<ArchivoTraido.Listo>(lectura.archivoDeRadiografia(r))
+        assertContentEquals(PNG, traida.bytes)
+        assertFalse(traida.guardado, "RF-47b: se ve esa vez y se avisa")
+        assertNull(db.historiaClinicaQueries.archivoPorId("odw-f9001").uno { it }!!.ruta_local)
+        lectura.archivoDeRadiografia(lectura.radiografias(paciente).single())
+        assertEquals(2, bajadas.pedidas.size, "la próxima vez se vuelve a pedir")
+    }
+
+    @Test
+    fun la_radiografia_del_dispositivo_se_lee_del_dispositivo_como_en_la_101() = conBajada { db, _, repo101, bajadas ->
+        cargarDispositivoYWeb(db, repo101, traerDeLaWeb = false)
+        val local = repo101.radiografias(paciente).single()
+        assertContentEquals(JPEG, assertIs<ArchivoTraido.Listo>(repo101.archivoDeRadiografia(local)).bytes)
+        val sinArchivo = local.copy(archivo = local.archivo.copy(rutaLocal = null))
+        assertEquals(ArchivoTraido.NoEsta, repo101.archivoDeRadiografia(sinArchivo), "sin aviso de fallo, como en la 101")
+        assertTrue(bajadas.pedidas.isEmpty())
+    }
+
+    private companion object {
+        const val DNI = "30111222"
+        const val FICHA = 7L
+        val PNG = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 9, 9)
+        val JPEG = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
     }
 }

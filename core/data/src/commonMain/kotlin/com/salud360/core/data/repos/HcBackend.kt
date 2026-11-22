@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.hcgeneral.MotivoHc
 import com.salud360.core.model.Id
 import com.salud360.core.model.auth.AvisoLicencia
 import com.salud360.core.model.auth.Licencia
@@ -52,6 +53,26 @@ interface HcBackend {
      * licencia (un médico solo de esa HC sigue guardándose sin llamar a su servidor).
      */
     val administraLicencia: Boolean get() = true
+
+    /**
+     * true si la licencia de esta HC la decide **solo** su servidor, sin copia local (spec 102, RF-31: odontología). En el
+     * ingreso entra en la regla de combinación por HC (D25 de la spec 004 enmendada): solo frena la app si todas las HC con
+     * licencia la frenan, y lo que conteste nunca escribe la copia local (la tabla `licencia`, que es de pediatría). Sin
+     * respuesta concluyente no frena. El valor por defecto es `false`: pediatría y la HC general deciden como siempre.
+     */
+    val licenciaSinCopiaLocal: Boolean get() = false
+
+    /**
+     * false si [consulta] de esta HC no se lista ni se ofrece (spec 102, RF-53: con la lectura de odontología, las consultas que
+     * existen solo en el dispositivo quedan ocultas, sin borrarse). Por defecto se ven todas: las demás HC no cambian.
+     */
+    fun consultaVisible(consulta: Consulta): Boolean = true
+
+    /**
+     * Spec 102 (RF-60): el motivo para mostrar cuando la lectura de esta HC falló, nombrándola con [nombreHc]. Por defecto el de
+     * siempre ([com.salud360.core.data.hcgeneral.motivoDeLaLectura]); odontología tiene los suyos.
+     */
+    fun motivoDeLaLectura(nombreHc: String, e: Throwable): MotivoHc = com.salud360.core.data.hcgeneral.motivoDeLaLectura(nombreHc, e)
 
     /**
      * Id de la consulta en la API, creándola allá si todavía no existía.

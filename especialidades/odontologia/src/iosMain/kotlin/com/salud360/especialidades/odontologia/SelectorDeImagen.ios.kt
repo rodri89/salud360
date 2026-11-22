@@ -58,7 +58,7 @@ actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoEleg
     return { presentador.abrir(arribaDe(controlador)) }
 }
 
-private fun arribaDe(controlador: UIViewController): UIViewController {
+internal fun arribaDe(controlador: UIViewController): UIViewController {
     var actual = controlador
     while (true) actual = actual.presentedViewController ?: return actual
 }
