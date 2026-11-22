@@ -101,7 +101,7 @@ class TurnosRepository(private val db: Salud360Db, private val online: AgendaTur
     fun observarConsultorios(): Flow<List<Consultorio>> = q.consultorios().flujoLista { it.toModel() }
     suspend fun consultorio(id: Id): Consultorio? = q.consultorioPorId(id).uno { it.toModel() }
     suspend fun consultorios(ids: List<Id>): List<Consultorio> = if (ids.isEmpty()) emptyList() else q.consultoriosPorIds(ids).lista { it.toModel() }
-    suspend fun guardarConsultorio(c: Consultorio) = q.upsertConsultorio(c.toRow(ahoraMillis()))
+    // Spec 007 (RF-44): no hay alta ni cambio de consultorios solo en el dispositivo; van a turnos (`AdminRepository`).
 
     fun observarFeriados(): Flow<List<Feriado>> = q.feriados().flujoLista { it.toModel() }
     suspend fun esFeriado(fecha: LocalDate): Boolean = online?.esFeriadoCacheado(fecha) == true || q.feriadoEnFecha(fecha.toString()).uno { it } != null

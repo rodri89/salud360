@@ -1,5 +1,22 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.network.tobb.TobbConsultorioRequest
+import com.salud360.core.data.network.tobb.TobbConsultoriosDelAdminResponse
+import com.salud360.core.data.network.tobb.TobbConsultorioDelAdmin
+import com.salud360.core.data.network.tobb.TobbConsultorioActivoResponse
+import com.salud360.core.data.network.tobb.TobbAltaConsultorioResponse
+import com.salud360.core.data.admin.datosDeConsultorio
+import com.salud360.core.data.admin.avisoDelTelefono
+import com.salud360.core.data.admin.AVISO_TELEFONO
+import com.salud360.core.data.network.tobb.TobbNombreRequest
+import com.salud360.core.data.network.tobb.TobbEspecialidadesDelAdminResponse
+import com.salud360.core.data.network.tobb.TobbEspecialidadDelAdmin
+import com.salud360.core.data.network.tobb.TobbEspecialidadActivoResponse
+import com.salud360.core.data.network.tobb.TobbAltaEspecialidadResponse
+import com.salud360.core.data.network.tobb.TobbActivoRequest
+import com.salud360.core.data.admin.mismoTurnos
+import com.salud360.core.data.admin.Vigencia
+import com.salud360.core.data.admin.VigenciaDelCatalogo
 import co.touchlab.kermit.Logger
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.hcgeneral.normalizarCodigoHc
@@ -141,6 +158,21 @@ internal fun TobbEspecialidad.toEspecialidadTurnos(previa: EspecialidadTurnos?) 
     color = color ?: previa?.color,
 )
 
+/** Spec 007: una especialidad del catálogo del administrador, con cuántos médicos activos la tienen según turnos (si lo informa). */
+data class EspecialidadDelAdmin(val especialidad: EspecialidadTurnos, val medicosActivos: Int?)
+
+/** Spec 007: el alta de una especialidad en turnos: creada o reactivada, con lo que devolvió turnos. */
+data class AltaDeEspecialidad(val reactivada: Boolean, val especialidad: EspecialidadTurnos)
+
+/** Spec 007 (T6b): lo que informa turnos de un consultorio para la confirmación de «Desactivar» (null: no lo informa). */
+data class CantidadesDeConsultorio(val medicosActivos: Int?, val secretariasActivas: Int?, val turnosPorDelante: Int?)
+
+/** Spec 007 (T6b): un consultorio del catálogo del administrador, con sus cantidades. */
+data class ConsultorioDelAdmin(val consultorio: Consultorio, val cantidades: CantidadesDeConsultorio)
+
+/** Spec 007 (T6b): el alta de un consultorio en turnos: creado o reactivado (con sus datos de antes). */
+data class AltaDeConsultorio(val reactivado: Boolean, val consultorio: Consultorio)
+
 /**
  * Agenda de un médico que vive en turnosonlinebb.
  *
@@ -151,7 +183,14 @@ internal fun TobbEspecialidad.toEspecialidadTurnos(previa: EspecialidadTurnos?) 
  *
  * Los registros importados llevan ids `tobb-t<id>` (turnos) y `tobb-p<id>` (pacientes), ver [TobbIds].
  */
-class AgendaTurnosOnline(private val db: Salud360Db, private val turnos: TurnosOnlineClient) {
+class AgendaTurnosOnline(
+    private val db: Salud360Db,
+    private val turnos: TurnosOnlineClient,
+    /** Spec 007: la vigencia de los catálogos del administrador; sin ella (tests viejos) no se guarda. */
+    private val vigencia: VigenciaDelCatalogo? = null,
+    /** Spec 007: el turnos actual (su URL), el origen que se guarda con cada catálogo. */
+    private val origen: String? = null,
+) {
     private val log = Logger.withTag("TurnosOnline")
     private val q get() = db.turnosQueries
     private val pq get() = db.pacientesQueries
@@ -501,12 +540,19 @@ class AgendaTurnosOnline(private val db: Salud360Db, private val turnos: TurnosO
         val previos = aq.medicos().lista { it.toModel() }.associateBy { it.id }
 
         db.transaction {
+            // Spec 007 (RF-4): el catálogo común tampoco cambia datos, estado ni vigencia de los consultorios que ya se conocen
+            // (eso lo decide el catálogo de consultorios del administrador); los desconocidos entran para mostrar su nombre.
             catalogo.consultorios.forEach {
-                q.upsertConsultorio(Consultorio(TobbIds.consultorio(it.id), it.nombre, it.direccion, it.telefono).toRow(ahora, dirty = false))
+                val id = TobbIds.consultorio(it.id)
+                if (q.consultorioPorId(id).uno { fila -> fila.toModel() } == null) {
+                    q.upsertConsultorio(Consultorio(id, it.nombre, it.direccion, it.telefono).toRow(ahora, dirty = false))
+                }
             }
+            // Spec 007 (RF-3, RF-4): el catálogo común no cambia nombre, estado ni vigencia de las especialidades que ya se
+            // conocen (eso lo decide el catálogo del administrador); las desconocidas entran para mostrar su nombre.
             catalogo.especialidades.forEach {
                 val previa = aq.especialidadPorId(TobbIds.especialidad(it.id)).uno { fila -> fila.toModel() }
-                aq.upsertEspecialidad(it.toEspecialidadTurnos(previa).toRow(ahora, dirty = false))
+                if (previa == null) aq.upsertEspecialidad(it.toEspecialidadTurnos(null).toRow(ahora, dirty = false))
             }
             catalogo.medicos.forEach { m ->
                 val id = TobbIds.medico(m.id)
@@ -574,6 +620,165 @@ class AgendaTurnosOnline(private val db: Salud360Db, private val turnos: TurnosO
             "Panel: ${catalogo.medicos.size} médicos, ${catalogo.consultorios.size} consultorios, " +
                 "${catalogo.especialidades.size} especialidades, ${usuarios.size} usuarios, ${secretarias.size} secretarias"
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Spec 007: especialidades del administrador
+    // ------------------------------------------------------------------
+
+    private val _medicosActivosPorEspecialidad = MutableStateFlow<Map<Id, Int>>(emptyMap())
+
+    /** Cuántos médicos activos tiene cada especialidad según turnos (para la confirmación de «Desactivar», RF-25); en memoria. */
+    val medicosActivosPorEspecialidad: StateFlow<Map<Id, Int>> = _medicosActivosPorEspecialidad
+
+    private fun anotarMedicos(id: Id, cantidad: Int?) {
+        if (cantidad != null) _medicosActivosPorEspecialidad.update { it + (id to cantidad) }
+    }
+
+    /** La especialidad que informó turnos, con la HC y el color de la copia del dispositivo (turnos no los manda). */
+    private suspend fun guardarDeTurnos(e: TobbEspecialidadDelAdmin, ahora: Long): EspecialidadTurnos {
+        val id = TobbIds.especialidad(e.id)
+        val previa = aq.especialidadPorId(id).uno { it.toModel() }
+        val esp = EspecialidadTurnos(id, e.nombre, codigoHc = normalizarCodigoHc(previa?.codigoHc), color = previa?.color, activo = e.activo == 1)
+        aq.upsertEspecialidad(esp.toRow(ahora, dirty = false))
+        return esp
+    }
+
+    /** Suma [id] a la vigencia de especialidades si es de este turnos; si es de otro, no la mezcla (hace falta Actualizar). */
+    private fun sumarVigente(catalogo: VigenciaDelCatalogo.Catalogo, id: Id) {
+        val v = vigencia ?: return
+        val o = origen ?: return
+        val actual = v.vigencia(catalogo) ?: return
+        if (mismoTurnos(actual.origen, o)) v.fijar(catalogo, actual.copy(ids = actual.ids + id))
+    }
+
+    /**
+     * RF-3: el catálogo del administrador (`GET especialidades`, activas e inactivas). Completo y correcto, deja las que
+     * vinieron con el nombre y el estado de turnos (sin `dirty`), y la vigencia exactamente con ellas y este turnos como
+     * origen; lo demás del dispositivo queda (no vigente). Si falla o viene incompleto, lanza [TobbException] y no cambia
+     * nada (RF-6). Un turnos sin el pedido responde 404 sin código (RF-20).
+     */
+    suspend fun traerEspecialidadesAdmin(): List<EspecialidadDelAdmin> {
+        val r = leer("informó el catálogo de especialidades", TobbEspecialidadesDelAdminResponse.serializer(), turnos.tobbGet("especialidades"))
+        val ahora = ahoraMillis()
+        val lista = mutableListOf<EspecialidadDelAdmin>()
+        db.transaction {
+            r.especialidades.forEach { lista += EspecialidadDelAdmin(guardarDeTurnos(it, ahora), it.medicosActivos) }
+        }
+        if (vigencia != null && origen != null) {
+            vigencia.fijar(VigenciaDelCatalogo.Catalogo.ESPECIALIDADES, Vigencia(origen, lista.map { it.especialidad.id }.toSet()))
+        }
+        _medicosActivosPorEspecialidad.value = lista.mapNotNull { e -> e.medicosActivos?.let { e.especialidad.id to it } }.toMap()
+        return lista
+    }
+
+    /**
+     * RF-14, RF-17, RF-18: el alta en turnos (`POST especialidades`). Con la respuesta (creada o reactivada) deja la copia
+     * con lo que devolvió turnos, sin `dirty`, y vigente si la lista es de este turnos. Un duplicado (`409 duplicado`), un
+     * nombre inválido, un turnos sin el pedido o sin conexión lanzan [TobbException] y no cambian nada.
+     */
+    suspend fun crearEspecialidad(nombre: String): AltaDeEspecialidad {
+        val obj = turnos.tobbPost("especialidades", cuerpo(TobbNombreRequest.serializer(), TobbNombreRequest(nombre.trim())))
+        val r = leer("confirmó el alta pero no informó la especialidad", TobbAltaEspecialidadResponse.serializer(), obj)
+        val esp = guardarDeTurnos(r.especialidad, ahoraMillis())
+        sumarVigente(VigenciaDelCatalogo.Catalogo.ESPECIALIDADES, esp.id)
+        anotarMedicos(esp.id, r.especialidad.medicosActivos)
+        return AltaDeEspecialidad(reactivada = r.resultado == "reactivada", especialidad = esp)
+    }
+
+    /**
+     * RF-24, RF-27, RF-28: activar o desactivar en turnos (`PUT especialidades/{n}/activo`). La copia toma **el estado que
+     * devolvió turnos** (aunque no sea el pedido). `404 especialidad_no_encontrada`, un error o sin conexión lanzan
+     * [TobbException] y no cambian nada.
+     */
+    suspend fun cambiarActivoEspecialidad(id: Id, activo: Boolean): EspecialidadTurnos {
+        val n = TobbIds.numero(id) ?: throw TobbException(400, "especialidad", "La especialidad $id no pertenece a turnosonlinebb")
+        val obj = turnos.tobbPut("especialidades/$n/activo", cuerpo(TobbActivoRequest.serializer(), TobbActivoRequest(activo)))
+        val r = leer("respondió pero no informó en qué quedó la especialidad", TobbEspecialidadActivoResponse.serializer(), obj)
+        val esp = guardarDeTurnos(r.especialidad, ahoraMillis())
+        sumarVigente(VigenciaDelCatalogo.Catalogo.ESPECIALIDADES, esp.id)
+        anotarMedicos(esp.id, r.especialidad.medicosActivos)
+        return esp
+    }
+
+    // ------------------------------------------------------------------
+    // Spec 007 (T6b): consultorios del administrador
+    // ------------------------------------------------------------------
+
+    private val _cantidadesPorConsultorio = MutableStateFlow<Map<Id, CantidadesDeConsultorio>>(emptyMap())
+
+    /** Médicos, secretarias y turnos por delante de cada consultorio según turnos (para la confirmación de RF-40); en memoria. */
+    val cantidadesPorConsultorio: StateFlow<Map<Id, CantidadesDeConsultorio>> = _cantidadesPorConsultorio
+
+    private fun cantidadesDe(c: TobbConsultorioDelAdmin) = CantidadesDeConsultorio(c.medicosActivos, c.secretariasActivas, c.turnosPorDelante)
+
+    /** El consultorio que informó turnos, con la foto y los colores de la copia del dispositivo (turnos no los manda). */
+    private suspend fun guardarDeTurnos(c: TobbConsultorioDelAdmin, ahora: Long): Consultorio {
+        val id = TobbIds.consultorio(c.id)
+        val previo = q.consultorioPorId(id).uno { it.toModel() }
+        val consultorio = Consultorio(
+            id, c.nombre, c.direccion, c.telefono, foto = previo?.foto, colorPrimario = previo?.colorPrimario,
+            colorSecundario = previo?.colorSecundario, activo = c.activo == 1,
+        )
+        q.upsertConsultorio(consultorio.toRow(ahora, dirty = false))
+        return consultorio
+    }
+
+    /**
+     * RF-4: el catálogo de consultorios del administrador (`GET consultorios-admin`, activos e inactivos). Completo y correcto,
+     * deja los que vinieron con los datos y el estado de turnos (sin `dirty`) y la vigencia exactamente con ellos; si falla
+     * o viene incompleto, lanza [TobbException] y no cambia nada.
+     */
+    suspend fun traerConsultoriosAdmin(): List<ConsultorioDelAdmin> {
+        val r = leer("informó el catálogo de consultorios", TobbConsultoriosDelAdminResponse.serializer(), turnos.tobbGet("consultorios-admin"))
+        val ahora = ahoraMillis()
+        val lista = mutableListOf<ConsultorioDelAdmin>()
+        db.transaction {
+            r.consultorios.forEach { lista += ConsultorioDelAdmin(guardarDeTurnos(it, ahora), cantidadesDe(it)) }
+        }
+        if (vigencia != null && origen != null) {
+            vigencia.fijar(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, Vigencia(origen, lista.map { it.consultorio.id }.toSet()))
+        }
+        _cantidadesPorConsultorio.value = lista.associate { it.consultorio.id to it.cantidades }
+        return lista
+    }
+
+    /**
+     * RF-36 a RF-38: el alta en turnos (`POST consultorios`). Con datos que no sirven (RF-35) no se pide nada y lanza
+     * `datos_invalidos`. Con la respuesta (creado, o reactivado con los datos que tenía en turnos) deja la copia y la suma a
+     * la vigencia si es de este turnos (elegible enseguida). Un duplicado o un error lanzan [TobbException] sin cambiar nada.
+     */
+    suspend fun crearConsultorio(nombre: String, direccion: String, telefono: String): AltaDeConsultorio {
+        val datos = datosDeConsultorio(nombre, direccion, telefono)
+            ?: throw TobbException(422, "datos_invalidos", if (avisoDelTelefono(telefono) != null) AVISO_TELEFONO else "Faltan datos del consultorio")
+        val obj = turnos.tobbPost("consultorios", cuerpo(TobbConsultorioRequest.serializer(), TobbConsultorioRequest(datos.nombre, datos.direccion, datos.telefono)))
+        val r = leer("confirmó el alta pero no informó el consultorio", TobbAltaConsultorioResponse.serializer(), obj)
+        val consultorio = guardarDeTurnos(r.consultorio, ahoraMillis())
+        sumarVigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, consultorio.id)
+        _cantidadesPorConsultorio.update { it + (consultorio.id to cantidadesDe(r.consultorio)) }
+        return AltaDeConsultorio(reactivado = r.resultado == "reactivado", consultorio = consultorio)
+    }
+
+    /**
+     * RF-39 a RF-43: activar o desactivar en turnos (`PUT consultorios/{n}/activo`). La copia toma el estado que devolvió
+     * turnos. `409 con_turnos` (con `turnos_por_delante` en [TobbException.cuerpo]), `404 consultorio_no_encontrado`, un
+     * error o sin conexión lanzan [TobbException] y no cambian nada.
+     */
+    suspend fun cambiarActivoConsultorio(id: Id, activo: Boolean): Consultorio {
+        val n = TobbIds.numero(id) ?: throw TobbException(400, "consultorio", "El consultorio $id no pertenece a turnosonlinebb")
+        val obj = turnos.tobbPut("consultorios/$n/activo", cuerpo(TobbActivoRequest.serializer(), TobbActivoRequest(activo)))
+        val r = leer("respondió pero no informó en qué quedó el consultorio", TobbConsultorioActivoResponse.serializer(), obj)
+        val consultorio = guardarDeTurnos(r.consultorio, ahoraMillis())
+        sumarVigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, consultorio.id)
+        _cantidadesPorConsultorio.update { it + (consultorio.id to cantidadesDe(r.consultorio)) }
+        return consultorio
+    }
+
+    /** Decodifica una respuesta de turnos; si no tiene lo que tiene que tener, `TobbException(500, "respuesta")`. */
+    private fun <T> leer(queFalto: String, serializer: KSerializer<T>, obj: JsonObject): T = try {
+        decodificar(serializer, obj)
+    } catch (e: SerializationException) {
+        throw TobbException(500, "respuesta", "turnosonlinebb respondió pero no $queFalto.")
     }
 
     /** Turnos guarda un nombre solo: la primera palabra es el nombre y el resto el apellido (como se muestra en el resto de la app). */

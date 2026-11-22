@@ -575,7 +575,12 @@ class HcApiSyncBaseMigradaTest {
 
         assertEquals(emptySet(), todos.toSet().intersect(tablasClinicasDeContenido))
         assertEquals(tablasClinicasDeContenido, completos.toSet().intersect(tablasClinicasDeContenido), "las ocho existen en el catálogo completo")
-        assertEquals(completos.filter { it !in tablasClinicasDeContenido }, todos, "las demás, las mismas y en el mismo orden")
+        // Spec 007 (T5): especialidades y consultorios también salen del motor (su dueño es turnos); lo demás, igual.
+        assertEquals(
+            completos.filter { it !in tablasClinicasDeContenido && it !in setOf("especialidades", "consultorios") },
+            todos,
+            "las demás, las mismas y en el mismo orden",
+        )
         assertTrue(todos.containsAll(listOf("usuarios", "pacientes", "paciente_extras", "medico_preferencias", "turnos")))
     }
 }

@@ -1,5 +1,8 @@
 package com.salud360.core.data
 
+import com.salud360.core.data.admin.comoAlmacenDeTexto
+import com.salud360.core.data.admin.VigenciaDelCatalogo
+import com.salud360.core.data.admin.LimpiezaCatalogo007
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.hcgeneral.medicoParaEnfermedades
 import com.salud360.core.data.network.ApiClient
@@ -77,6 +80,9 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single { ApiClient(config.apiBaseUrl) }
     single { TurnosOnlineClient(config.turnosUrl) }
     single { SyncEngine(get(), get(), get(), get<Settings>().idDelDispositivo()) }
+    // Spec 007 (T5): la vigencia de los catálogos del administrador (en Settings, sin migración) y su limpieza única.
+    single { VigenciaDelCatalogo(get<Settings>().comoAlmacenDeTexto()) }
+    single { LimpiezaCatalogo007(get(), get<Settings>().comoAlmacenDeTexto(), get()) }
     // Clientes de las historias clínicas que ya tienen API propia (`salud360.entorno.*.hc.<codigo>`).
     // Las que no están configuradas siguen guardando solo en el dispositivo, sin cambiar nada.
     single {
@@ -159,12 +165,13 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             get(), get(), turnos, get(), clientes, enfermedades::cerrarSesion,
             revocar = listOf(RevocaSesion(turnos::cerrarSesion)) + clientes.values.map { RevocaSesion(it::salir) },
             backendsHc = get<HcBackends>().porEspecialidad,
+            vigenciaDelCatalogo = get(),
+            turnosActual = config.turnosUrl,
         )
     }
     single { PacientesRepository(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
-    single { AgendaTurnosOnline(get(), get()) }
     // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
     single {
         val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
@@ -174,8 +181,11 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             bajarDeLaWeb = backend?.let { b -> { archivo -> b.bajarArchivo("", archivo) } },
         )
     }
+    // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen.
+    single { AgendaTurnosOnline(get(), get(), get(), config.turnosUrl) }
     single { TurnosRepository(get(), get()) }
-    single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad) }
+    // Spec 007: especialidades y consultorios contra turnos, con la vigencia de sus catálogos y el turnos actual.
+    single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad, agenda = get(), vigencia = get(), turnosActual = config.turnosUrl) }
     // HC general (hclinica): configuración por perfiles, fuera de `HcBackends` (que solo lleva sus consultas, de la spec 002).
     // Sin URL de hclinica en el entorno los dos se comportan como sin conexión.
     single { ConfigHcRepository(get(), get<HcApiClients>().porEspecialidad[CodigosHc.GENERAL]?.let { ConfigHcApiRemota(it) }) }

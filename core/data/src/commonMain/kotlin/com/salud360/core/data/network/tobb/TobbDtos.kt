@@ -531,3 +531,66 @@ data class TobbPacienteEdicion(
     val nota: String,
     @SerialName("fecha_nacimiento") val fechaNacimiento: String? = null,
 )
+
+// ---------- Spec 007: especialidades del administrador (`GET`/`POST especialidades`, `PUT especialidades/{id}/activo`) ----------
+
+/** Una especialidad del catálogo del administrador: activas e inactivas, con cuántos médicos activos la tienen (si se informa). */
+@Serializable
+data class TobbEspecialidadDelAdmin(
+    val id: Long,
+    val nombre: String,
+    val activo: Int,
+    @SerialName("medicos_activos") val medicosActivos: Int? = null,
+)
+
+/** `GET especialidades`. La lista es obligatoria: sin ella el catálogo no está completo y no cambia nada. */
+@Serializable
+data class TobbEspecialidadesDelAdminResponse(val especialidades: List<TobbEspecialidadDelAdmin>)
+
+/** Cuerpo de `POST especialidades`. */
+@Serializable
+data class TobbNombreRequest(val nombre: String)
+
+/** `POST especialidades`: `resultado` es `creada` o `reactivada`. */
+@Serializable
+data class TobbAltaEspecialidadResponse(val resultado: String, val especialidad: TobbEspecialidadDelAdmin)
+
+/** Cuerpo de `PUT especialidades/{id}/activo` (y de consultorios): un booleano de verdad. */
+@Serializable
+data class TobbActivoRequest(val activo: Boolean)
+
+/** `PUT especialidades/{id}/activo`: el estado que quedó en turnos. */
+@Serializable
+data class TobbEspecialidadActivoResponse(val especialidad: TobbEspecialidadDelAdmin, val mensaje: String? = null)
+
+// ---------- Spec 007 (T6b): consultorios del administrador (`GET consultorios-admin`, `POST consultorios`, `PUT consultorios/{id}/activo`) ----------
+
+/** Un consultorio del catálogo del administrador, con las cantidades que informa turnos (si las informa). */
+@Serializable
+data class TobbConsultorioDelAdmin(
+    val id: Long,
+    val nombre: String,
+    val direccion: String,
+    val telefono: String,
+    val activo: Int,
+    @SerialName("medicos_activos") val medicosActivos: Int? = null,
+    @SerialName("secretarias_activas") val secretariasActivas: Int? = null,
+    @SerialName("turnos_por_delante") val turnosPorDelante: Int? = null,
+)
+
+/** `GET consultorios-admin`. La lista es obligatoria. */
+@Serializable
+data class TobbConsultoriosDelAdminResponse(val consultorios: List<TobbConsultorioDelAdmin>)
+
+/** Cuerpo de `POST consultorios`. */
+@Serializable
+data class TobbConsultorioRequest(val nombre: String, val direccion: String, val telefono: String)
+
+/** `POST consultorios`: `resultado` es `creado` o `reactivado`. */
+@Serializable
+data class TobbAltaConsultorioResponse(val resultado: String, val consultorio: TobbConsultorioDelAdmin)
+
+/** `PUT consultorios/{id}/activo`: el estado que quedó en turnos. */
+@Serializable
+data class TobbConsultorioActivoResponse(val consultorio: TobbConsultorioDelAdmin, val mensaje: String? = null)
+

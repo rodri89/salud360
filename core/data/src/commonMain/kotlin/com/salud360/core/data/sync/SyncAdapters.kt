@@ -70,9 +70,19 @@ val TABLAS_CLINICAS_DE_CONTENIDO: Set<String> = setOf(
     Tablas.REGISTROS, Tablas.LABORATORIOS, Tablas.ARCHIVOS, Tablas.PENDIENTES,
 )
 
+/**
+ * Spec 007 (T5, RF-31): especialidades y consultorios son de turnos y se cambian solo con sus pedidos del administrador
+ * (`AgendaTurnosOnline`); `SyncEngine` no los empuja ni los aplica (antes lo `dirty` salía al `sync/push`, que da 404).
+ */
+val TABLAS_DE_TURNOS_DEL_ADMINISTRADOR: Set<String> = setOf(Tablas.ESPECIALIDADES, Tablas.CONSULTORIOS)
+
 object SyncAdapters {
-    /** Lo que maneja el motor del cliente (`SyncEngine`): todas las tablas menos [TABLAS_CLINICAS_DE_CONTENIDO]. */
-    fun todos(db: Salud360Db): List<SyncAdapter> = completos(db).filterNot { it.tabla in TABLAS_CLINICAS_DE_CONTENIDO }
+    /**
+     * Lo que maneja el motor del cliente (`SyncEngine`): todas las tablas menos [TABLAS_CLINICAS_DE_CONTENIDO] y
+     * [TABLAS_DE_TURNOS_DEL_ADMINISTRADOR], en el mismo orden.
+     */
+    fun todos(db: Salud360Db): List<SyncAdapter> =
+        completos(db).filterNot { it.tabla in TABLAS_CLINICAS_DE_CONTENIDO || it.tabla in TABLAS_DE_TURNOS_DEL_ADMINISTRADOR }
 
     /** Todas las tablas, con las clínicas de contenido: es el catálogo del servidor (`:server`), que no cambia. */
     fun completos(db: Salud360Db): List<SyncAdapter> {

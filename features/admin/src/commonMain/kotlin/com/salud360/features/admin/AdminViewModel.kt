@@ -1,5 +1,15 @@
 package com.salud360.features.admin
 
+import com.salud360.core.data.admin.PanelConsultorios
+import com.salud360.core.data.admin.PanelEspecialidades
+import com.salud360.core.data.admin.FilaDelCatalogo
+import com.salud360.core.data.admin.avisoAlCambiarEspecialidad
+import com.salud360.core.data.admin.avisoAlCambiarConsultorio
+import com.salud360.core.data.admin.avisoAntesDeCrear
+import com.salud360.core.data.admin.VigenciaDelCatalogo
+import com.salud360.core.data.admin.motivoDeTurnosConsultorio
+import com.salud360.core.data.admin.motivoDeTurnos
+import com.salud360.core.data.admin.AccionDeCatalogo
 import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -89,6 +99,80 @@ class AdminViewModel(
     val consultorios: StateFlow<List<Consultorio>> = turnos.observarConsultorios().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val especialidades: StateFlow<List<EspecialidadTurnos>> = admin.observarEspecialidades().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val feriados: StateFlow<List<Feriado>> = turnos.observarFeriados().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Spec 007 (RF-1, RF-9): lo que ofrecen los selectores de especialidad y consultorio: solo lo elegible del turnos actual. */
+    val especialidadesElegibles: StateFlow<List<EspecialidadTurnos>> = admin.observarEspecialidadesElegibles().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val consultoriosElegibles: StateFlow<List<Consultorio>> = admin.observarConsultoriosElegibles().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Spec 007 (RF-9): «La lista es de otro turnos…» si alguno de los dos catálogos guardados es de otro turnos. */
+    val avisoDeOtroTurnos: StateFlow<String?> = combine(
+        admin.observarAvisoDeOtroTurnos(VigenciaDelCatalogo.Catalogo.ESPECIALIDADES),
+        admin.observarAvisoDeOtroTurnos(VigenciaDelCatalogo.Catalogo.CONSULTORIOS),
+    ) { a, b -> a ?: b }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Spec 007 (RF-2): las filas de la pestaña «Especialidades» (vigentes, activas e inactivas). */
+    val especialidadesDeLaPestania: StateFlow<List<FilaDelCatalogo>> = admin.observarEspecialidadesDeLaPestania().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _actualizandoCatalogos = MutableStateFlow(false)
+
+    /** «Actualizar» en curso (RF-8): el botón queda quieto. */
+    val actualizandoCatalogos: StateFlow<Boolean> = _actualizandoCatalogos
+
+    /** Los dos catálogos del administrador; cada uno que falla avisa su motivo (RF-6, RF-20) y no cambia nada. */
+    private suspend fun traerCatalogosDelAdministrador() {
+        runCatching { admin.traerEspecialidades() }.onFailure { avisarError(motivoDeTurnos(it, AccionDeCatalogo.TRAER_CATALOGO, null)) }
+        runCatching { admin.traerConsultorios() }.onFailure { avisarError(motivoDeTurnosConsultorio(it, AccionDeCatalogo.TRAER_CATALOGO, null)) }
+    }
+
+    /** RF-8: «Actualizar» en «Especialidades» o «Consultorios»: el catálogo común y los dos del administrador. */
+    fun actualizarCatalogos() {
+        if (_actualizandoCatalogos.value) return
+        _actualizandoCatalogos.value = true
+        viewModelScope.launch {
+            try {
+                runCatching { turnos.sincronizarAdministracion() }
+                    .onFailure { avisarError("No se pudo actualizar la lista de turnos: ${it.message ?: "sin conexión"}") }
+                traerCatalogosDelAdministrador()
+            } finally {
+                _actualizandoCatalogos.value = false
+            }
+        }
+    }
+
+    /** Spec 007 (T9): la pestaña «Especialidades» contra turnos (alta, confirmación, en curso, avisos). */
+    val panelEspecialidades = PanelEspecialidades(
+        scope = viewModelScope,
+        elegibles = { admin.observarEspecialidadesElegibles().first() },
+        crear = admin::crearEspecialidad,
+        cambiarActivo = admin::cambiarActivoEspecialidad,
+        medicosSegunTurnos = { admin.medicosActivosPorEspecialidad.value },
+        medicosLocales = { id -> admin.observarMedicos().first().count { it.activo && it.especialidadId == id } },
+        actualizar = ::traerCatalogosDelAdministrador,
+        avisar = { texto, esError -> if (esError) avisarError(texto) else avisar(texto) },
+    )
+
+    /** Spec 007 (RF-34): los consultorios de la pestaña (vigentes, activos e inactivos, con dirección y teléfono). */
+    val consultoriosDeLaPestania: StateFlow<List<Consultorio>> = admin.observarConsultoriosDeLaPestania().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Spec 007 (T9b): la pestaña «Consultorios» contra turnos (alta, confirmación, `con_turnos`, en curso, avisos). */
+    val panelConsultorios = PanelConsultorios(
+        scope = viewModelScope,
+        elegibles = { admin.observarConsultoriosElegibles().first() },
+        crear = admin::crearConsultorio,
+        cambiarActivo = admin::cambiarActivoConsultorio,
+        cantidadesSegunTurnos = { admin.cantidadesPorConsultorio.value },
+        // Lo del dispositivo, si turnos no informó las cantidades: secretarias vinculadas y médicos activos con ese consultorio.
+        localesDe = { id ->
+            admin.observarSecretarias().first().count { id in it.consultorioIds } to
+                admin.observarMedicos().first().count { it.activo && it.consultorioId == id }
+        },
+        actualizar = ::traerCatalogosDelAdministrador,
+        avisar = { texto, esError -> if (esError) avisarError(texto) else avisar(texto) },
+    )
+
+    /** Nombre de cada especialidad y consultorio del dispositivo (también lo no vigente), para los avisos y la tarjeta (RF-7). */
+    private suspend fun nombresDelCatalogo(): Map<Id, String> =
+        admin.observarEspecialidades().first().associate { it.id to it.nombre } + turnos.observarConsultorios().first().associate { it.id to it.nombre }
+
     val licencias: StateFlow<List<Licencia>> = admin.observarLicencias().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
@@ -186,6 +270,8 @@ class AdminViewModel(
         viewModelScope.launch {
             runCatching { turnos.sincronizarAdministracion() }
                 .onFailure { avisarError("No se pudo traer la administración de turnos: ${it.message ?: "sin conexión"}") }
+            // Spec 007 (RF-8): los catálogos del administrador deciden qué es elegible; sin ellos no se puede dar de alta un médico.
+            traerCatalogosDelAdministrador()
             // Las de odontología, con los médicos ya traídos (la lista sale de los que tienen odontología habilitada).
             licenciasOdontologia.cargar()
         }
@@ -222,7 +308,12 @@ class AdminViewModel(
          * secretarias y administradores no lo necesite: para ellos no viaja (`null`, D-P5).
          */
         tieneAgenda: Boolean = false,
+        /** Spec 007: se llama solo si el alta salió (así el formulario no se vacía si se frenó o falló). */
+        alCrear: () -> Unit = {},
     ) = viewModelScope.launch {
+        // Spec 007 (RF-11, RF-12): sin elegibles o con algo que no es elegible no se manda nada a turnos.
+        avisoAntesDeCrear(rol, especialidadId, consultorioId, admin.observarEspecialidadesElegibles().first(), admin.observarConsultoriosElegibles().first(), nombresDelCatalogo())
+            ?.let { avisarError(it); return@launch }
         val esMedico = rol == Rol.MEDICO
         val alta = TobbAltaUsuario(
             nombre = nombre.trim(), apellido = apellido.trim(), email = email.trim().lowercase(), password = password,
@@ -235,6 +326,7 @@ class AdminViewModel(
         )
         val creado = runCatching { turnos.crearUsuario(alta) }
             .getOrElse { avisarError("No se pudo crear el usuario: ${it.message ?: "sin conexión"}"); return@launch }
+        alCrear()
         val email = creado.usuario.email
         val numero = creado.medicoIdTobb
         // El perfil va por número de médico de turnos: hclinica lo guarda aunque todavía no tenga el usuario
@@ -306,6 +398,20 @@ class AdminViewModel(
     }
 
     fun guardarMedico(m: Medico) = viewModelScope.launch { admin.guardarMedico(m) }
+
+    /** Spec 007 (RF-11): la especialidad de la tarjeta del médico, solo si es elegible; si no, avisa y no guarda nada. */
+    fun cambiarEspecialidadDelMedico(m: Medico, especialidadId: Id?) = viewModelScope.launch {
+        if (especialidadId == null || especialidadId == m.especialidadId) return@launch
+        avisoAlCambiarEspecialidad(especialidadId, admin.observarEspecialidadesElegibles().first(), nombresDelCatalogo())?.let { avisarError(it); return@launch }
+        admin.guardarMedico(m.copy(especialidadId = especialidadId))
+    }
+
+    /** Spec 007 (RF-11): ídem para el consultorio. */
+    fun cambiarConsultorioDelMedico(m: Medico, consultorioId: Id?) = viewModelScope.launch {
+        if (consultorioId == null || consultorioId == m.consultorioId) return@launch
+        avisoAlCambiarConsultorio(consultorioId, admin.observarConsultoriosElegibles().first(), nombresDelCatalogo())?.let { avisarError(it); return@launch }
+        admin.guardarMedico(m.copy(consultorioId = consultorioId))
+    }
 
     /**
      * Habilita o quita una historia clínica del médico. El dueño del dato es turnos: se manda la lista exacta que debe
@@ -427,10 +533,8 @@ class AdminViewModel(
     }
 
     fun guardarSecretaria(s: Secretaria) = viewModelScope.launch { admin.guardarSecretaria(s) }
-    fun guardarConsultorio(c: Consultorio) = viewModelScope.launch { turnos.guardarConsultorio(c) }
-    fun nuevoConsultorio(nombre: String, direccion: String, telefono: String) = guardarConsultorio(Consultorio(newId(), nombre, direccion, telefono))
-    fun guardarEspecialidad(e: EspecialidadTurnos) = viewModelScope.launch { admin.guardarEspecialidad(e) }
-    fun nuevaEspecialidad(nombre: String, codigoHc: String?) = guardarEspecialidad(EspecialidadTurnos(newId(), nombre, codigoHc))
+    // Spec 007: especialidades y consultorios se crean y se activan/desactivan solo en turnos (`panelEspecialidades`,
+    // `panelConsultorios`); ya no hay alta ni cambio solo en el dispositivo.
     fun agregarFeriado(fecha: LocalDate, descripcion: String) = viewModelScope.launch { turnos.guardarFeriado(Feriado(newId(), fecha, descripcion)) }
     fun eliminarFeriado(f: Feriado) = viewModelScope.launch { turnos.eliminarFeriado(f) }
     /**

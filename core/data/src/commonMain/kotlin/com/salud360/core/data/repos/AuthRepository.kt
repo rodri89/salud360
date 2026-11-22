@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.admin.VigenciaDelCatalogo
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.lista
 import com.salud360.core.data.mappers.json
@@ -97,9 +98,12 @@ class AuthRepository(
     /** Cuánto se espera la consulta de licencia al iniciar sesión y al restaurarla; pasado el tope es «sin dato». */
     private val esperaLogin: Duration = 10.seconds,
     private val esperaRestaurar: Duration = 5.seconds,
+    /** Spec 007 (RF-5): la vigencia de los catálogos y el turnos actual, para que el inicio de sesión no reactive nada. */
+    private val vigenciaDelCatalogo: VigenciaDelCatalogo? = null,
+    private val turnosActual: String? = null,
 ) {
     private val log = Logger.withTag("Auth")
-    private val importador = TurnosImportador(db)
+    private val importador = TurnosImportador(db, vigenciaDelCatalogo, turnosActual)
     private val _sesion = MutableStateFlow<Sesion?>(null)
     val sesion: StateFlow<Sesion?> = _sesion.asStateFlow()
 

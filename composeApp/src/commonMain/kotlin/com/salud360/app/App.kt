@@ -1,5 +1,6 @@
 package com.salud360.app
 
+import com.salud360.core.data.admin.LimpiezaCatalogo007
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -44,11 +45,14 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
             val sync = koinInject<SyncEngine>()
             val envioClinica = koinInject<HcClinicaEnvio>()
             val conexion = koinInject<ObservadorDeConexion>()
+            val limpieza007 = koinInject<LimpiezaCatalogo007>()
             val sesion by auth.sesion.collectAsState()
             var restaurando by remember { mutableStateOf(true) }
             val appScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
 
             LaunchedEffect(Unit) {
+                // Spec 007 (RF-32): una sola vez por dispositivo, especialidades y consultorios quedan sin pendiente de envío.
+                runCatching { limpieza007.correrSiHaceFalta() }
                 auth.restaurar()
                 restaurando = false
             }

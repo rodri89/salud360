@@ -90,6 +90,8 @@ especialidadPorId: SELECT * FROM especialidad WHERE id = ? AND deleted = 0;
 upsertEspecialidad: INSERT OR REPLACE INTO especialidad VALUES ?;
 especialidadesDirty: SELECT * FROM especialidad WHERE dirty = 1;
 limpiarEspecialidad: UPDATE especialidad SET dirty = 0 WHERE id = ?;
+-- Spec 007 (T5, RF-32): limpieza única; sin cambio de esquema.
+limpiarEspecialidadesDirty: UPDATE especialidad SET dirty = 0 WHERE dirty = 1;
 
 CREATE TABLE licencia (
     medico_id TEXT NOT NULL PRIMARY KEY,

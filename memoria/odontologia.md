@@ -374,3 +374,59 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
 - La cámara de Android con `TakePicture` no necesita el permiso `CAMERA` mientras la app no lo declare (si alguien lo
   agrega al manifest, pasa a exigirlo en tiempo de ejecución). `NSCameraUsageDescription` ya estaba en el `Info.plist`.
 - En Kotlin, una lambda `{ … }` sola en la línea siguiente a una llamada se pega como argumento final: declararla en una variable.
+
+## Spec 007 (especialidades y consultorios de turnos, transversal, en esta rama)
+- Spec, plan y 13 tareas aprobados (2026-11-21). Turnos local en la rama `salud360-especialidades` (desde
+  `salud360-odontologia`; MAMP sirve esa rama ahora, que sigue teniendo `odontologia` en el catálogo).
+- T1 hecha (2026-11-21): commit local `83965ad` (`EspecialidadesReglas` + test, Unit 297 en verde). El usuario decidió
+  dejar el máximo en 255 aunque `especialidads.nombre` es `varchar(191)` (MySQL estricto): T2 debe evitar el 500.
+- Commit en turnos: el hook pide `gh` activo en `rodri89` (`gh auth switch --user rodri89`, commit, volver a
+  `rbanegas-ctrl`).
+- T2 hecha (2026-11-21): commit local `2b16c38` (`GET`/`POST especialidades`, solo admin). Desvío para el planner: el
+  máximo del nombre es el largo real de la columna (191 en local, leído del esquema), no 255; sin 500.
+- Foto de la prueba: `CHECKSUM TABLE especialidads, medicos` + conteos + `AUTO_INCREMENT` de `especialidads`, `medicos`
+  y `salud360_tokens`; al borrar lo de prueba, volver los `AUTO_INCREMENT` (los tokens también lo suben).
+- T3 hecha (2026-11-21): commit local `b452cce` (`PUT especialidades/{id}/activo` + doc de los tres pedidos).
+- T3b hecha (2026-11-21): commit local `631271e` (`GET consultorios-admin`, `POST consultorios`, `PUT
+  consultorios/{id}/activo` con `409 con_turnos`). Largos reales: `consultorios.nombre` 150, `direccion` 191 (leídos del
+  esquema); teléfono `bigint`: el 0 adelante se pierde (como en la web). Turnos por delante con hoy de Argentina.
+- Para un turno de prueba en `turno_registrados` hay que pasar también `google_calendar_event_id` y `especialidad`
+  (NOT NULL sin valor por defecto). La secretaria de prueba es user 7 (secretaria 1).
+- E1 (turnos) completa.
+- T4 hecha (2026-11-21, sin commit): `core/data/.../admin/CatalogoDeTurnos.kt` (puro) + `CatalogoDeTurnosTest` 20;
+  `core:data` 3026 en verde. `Vigencia(origen, ids)` es una por catálogo (T5 la guarda en `Settings`). En common,
+  `@JvmName` necesita `import kotlin.jvm.JvmName` (si no, la web no compila).
+- T5 hecha (2026-11-21, sin commit): `VigenciaDelCatalogo` (Settings, claves `catalogo007.*`), `LimpiezaCatalogo007`
+  (marca `spec007.limpieza_hecha`, corre en `App.kt` al arrancar), `SyncAdapters.todos` sin especialidades ni consultorios
+  (cambio compartido: el resto igual y en el mismo orden). `core:data` 3035 en verde.
+- `multiplatform-settings` no trae `MapSettings` en el artefacto que usamos: para probar, `AlmacenDeTexto` (interfaz propia).
+- T6 y T6b hechas (2026-11-22, sin commit): `AgendaTurnosOnline` trae los catálogos del administrador (especialidades y
+  consultorios), alta/reactivación y activar/desactivar; fija la vigencia con cada catálogo. El catálogo común y el inicio
+  de sesión (`TurnosImportador` con `fusionarDelInicioDeSesion`) ya no reactivan ni cambian lo conocido. `core:data` 3066.
+- Cambio compartido: `TurnosOnlineClient` ahora pone el JSON del error en `TobbException.cuerpo` (para `con_turnos`).
+- T7 hecha (2026-11-22, sin commit): `AdminRepository` expone elegibles y pestaña (especialidades y consultorios) y las
+  altas/cambios en turnos; se quitaron `guardarEspecialidad` y `TurnosRepository.guardarConsultorio`. `core:data` 3074.
+- Pendiente para T8/T9: `AdminViewModel` tiene un ajuste mínimo (mismas funciones, ahora contra turnos, sin «en curso» ni
+  confirmación); las pantallas siguen mostrando `observarEspecialidades`/`observarConsultorios` (todo, no lo elegible), el
+  selector de HC del alta de especialidad (ya no se usa) y vacían el formulario antes de la respuesta.
+- T8 hecha en código (2026-11-22, sin commit): selectores del alta y de la tarjeta del médico por identidad, solo
+  elegibles (`opcionesDelSelector`, `valorDelSelector`), avisos RF-9/RF-11/RF-12 (`avisoAntesDeCrear`). El panel trae los
+  dos catálogos del administrador al abrir. `core:data` 3078; compilan web, Android e iOS. Falta verlo en `devWeb` (T10).
+- Ojo: el especialidad/consultorio de la tarjeta del médico sigue guardándose solo en el dispositivo (`guardarMedico`, como
+  antes; turnos no tiene el pedido): T8 solo valida lo elegido.
+- T9 y T9b hechas en código (2026-11-22, sin commit): pestañas «Especialidades» y «Consultorios» contra turnos con
+  `PanelEspecialidades` / `PanelConsultorios` (`admin/PanelCatalogo.kt`, testeados); «Actualizar» = catálogo común + los
+  dos del administrador. Ya no queda ningún alta ni cambio local de especialidades o consultorios. `core:data` 3103;
+  compilan web, Android e iOS. Falta la prueba a mano (T10).
+- T10 preparada (2026-11-22): lista única para el usuario en `specs/007-especialidades-de-turnos/tasks.md` (T10, pendiente
+  del usuario). Scripts fuera del repo en `/tmp/salud360-007-prueba/` (`preparar.sh`, `restaurar.sh`, `foto.sh`,
+  `turno-de-prueba.sql`; respaldo en la base aparte `salud360_007_respaldo`; **no se corrieron**). Ojo: `especialidads` y
+  `consultorios` tienen claves foráneas (médicos, horarios): la restauración actualiza las filas que existían y borra solo
+  las nuevas; no cargar horarios a un consultorio de prueba. Para ver «La lista es de otro turnos» sin tocar producción:
+  `devWeb` con `-Psalud360.entorno.dev.turnos=http://127.0.0.1:8888/...` y MySQL del MAMP apagado.
+- Pasos de producción de la 007 en `plan.md` §7.1 (no ejecutados); desvío de largos reales en `plan.md` §10 y `tasks.md`.
+- Batería final 007 (2026-11-22, un `--rerun` por tarea): `core:data` 3103, `core:ui` 17, `core:crecimiento` 6,
+  `especialidades:clinica` 38, `especialidades:odontologia` 149, 0 fallas; `-Pentorno=dev` compilan `composeApp` web, Android
+  e iOS simulador; Unit de turnos 336 tests / 755 aserciones en verde.
+- Siguiente: el usuario pasa T10 de la 007 (y T21 de la 102); después, con aprobación, los pasos de producción.
+

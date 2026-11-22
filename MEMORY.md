@@ -5,6 +5,10 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 registros de personas): el repo es público.
 
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+- Spec 007 (especialidades y consultorios de turnos, transversal) en la rama `hc_odontologia`; turnos local en la rama
+  `salud360-especialidades`. Estado en `memoria/odontologia.md`, sección «Spec 007».
+  Transversal (T5): `SyncEngine` ya no maneja especialidades ni consultorios (`TABLAS_DE_TURNOS_DEL_ADMINISTRADOR`); la
+  vigencia de sus catálogos va en `Settings` (`VigenciaDelCatalogo`) y `App.kt` corre una limpieza única de su `dirty`.
   Spec 101 implementada en código (2026-11-19), falta la prueba manual del usuario (lista única en su tasks.md, T17).
   Cambios transversales de esa rama, a tener en cuenta en cualquier HC:
   - Módulo nuevo `especialidades/odontologia` (registrado en `settings.gradle.kts`, `composeApp` y `AppDi.kt`); tests con
