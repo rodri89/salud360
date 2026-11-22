@@ -430,3 +430,20 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   e iOS simulador; Unit de turnos 336 tests / 755 aserciones en verde.
 - Siguiente: el usuario pasa T10 de la 007 (y T21 de la 102); después, con aprobación, los pasos de producción.
 
+## Ficha del paciente: lectura de las HC al abrirla (2026-11-22, cambio chico sin spec)
+- Reporte: «la primera vez que selecciono un paciente no me muestra las consultas previas; si lo vuelvo a seleccionar, sí»
+  (odontología contra producción y antes pediatría). Diagnóstico: la base, `HcRepository` y el `PacienteDetalleViewModel`
+  re-emiten solos (probado en JVM); el defecto encontrado es que la ficha leía **todas** las HC con API **en serie**
+  (orden alfabético: clínica, odontología, pediatría) **sin mirar las habilitadas** y con `runCatching` que tapaba los
+  errores. Es la causa **probable, no demostrada** (no se pudo medir contra producción).
+- Arreglo: `repos/LecturaDeLaFicha.kt` (`historiasALeerEnLaFicha`, `leerHistoriasDeLaFicha` en paralelo, `LecturaDeLaFicha`,
+  `motivosDeLaFicha`, `textoSinConsultasEnLaFicha`) y `HcRepository.traerConsultasDeLaFicha`; la ficha recibe las HC
+  visibles (`historiasClinicasVisibles`: secretaria y administrador, ninguna → no se lee nada) y muestra los motivos.
+  Tests: `LecturaDeLaFichaTest` 6.
+- Probar a mano (`./gradlew devWeb`, médico con odontología y pediatría, o una sola): elegir un paciente que nunca se abrió
+  en este navegador y **quedarse en la ficha**: las consultas previas tienen que aparecer solas, sin volver a elegirlo. En
+  la pestaña Red (`api/salud360`) tienen que salir solo los pedidos de las HC habilitadas del médico, a la vez. Con una HC
+  caída (p. ej. la API de odontología local apagada) se ve «Historia clínica de Odontología: …» en la tarjeta en lugar de
+  «Sin consultas registradas», y las de la otra HC aparecen igual. Si con esto el problema sigue, la causa es otra: anotar
+  plataforma, tiempos y los pedidos de la pestaña Red.
+

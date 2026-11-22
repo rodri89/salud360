@@ -123,6 +123,18 @@ class HcRepository(
     fun motivoDeLaLectura(especialidad: String, nombreHc: String, e: Throwable): MotivoHc =
         backends[especialidad]?.motivoDeLaLectura(nombreHc, e) ?: com.salud360.core.data.hcgeneral.motivoDeLaLectura(nombreHc, e)
 
+    /**
+     * Al abrir la ficha del paciente: lee de la web, en paralelo, solo las HC de [historias] (código y nombre; las que el
+     * médico ve) que tienen API, y devuelve cómo terminó cada una con el motivo de su backend si falló ([motivoDeLaLectura]).
+     * Lo leído queda en la base (sin `dirty`, como siempre) y la ficha lo ve solo.
+     */
+    suspend fun traerConsultasDeLaFicha(pacienteId: Id, medicoId: Id, historias: List<Pair<String, String>>): List<LecturaDeLaFicha> =
+        leerHistoriasDeLaFicha(
+            paresALeer(historias, especialidadesConApi),
+            leer = { especialidad -> traerConsultasRemotas(pacienteId, medicoId, especialidad) },
+            motivo = { especialidad, nombre, e -> motivoDeLaLectura(especialidad, nombre, e).texto },
+        )
+
     /** true si esa especialidad sabe traer a pedido lo de la web ([Refrescable]): solo ahí la pantalla ofrece «Actualizar». */
     fun puedeActualizar(especialidad: String): Boolean = backends[especialidad] is Refrescable
 

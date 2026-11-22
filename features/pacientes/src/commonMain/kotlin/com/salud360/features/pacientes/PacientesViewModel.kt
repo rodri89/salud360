@@ -1,5 +1,6 @@
 package com.salud360.features.pacientes
 
+import com.salud360.core.data.repos.motivosDeLaFicha
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.repos.HcRepository
@@ -217,19 +218,35 @@ class PacienteDetalleViewModel(
     turnos: TurnosRepository,
     private val pacienteId: Id,
     private val medicoId: Id,
+    /** Las HC que el médico ve en esta ficha (código y nombre, de `historiasClinicasVisibles`): solo esas se leen. */
+    private val historias: List<Pair<String, String>> = emptyList(),
 ) : ViewModel() {
     val paciente: StateFlow<Paciente?> = pacientes.observar(pacienteId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val consultas: StateFlow<List<Consulta>> = hc.observarConsultasTodas(pacienteId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val turnos: StateFlow<List<Turno>> = turnos.observarTurnosDePaciente(pacienteId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    private val _motivos = MutableStateFlow<List<String>>(emptyList())
+
+    /** Por qué no se pudo traer cada HC que falló (nombrándola), para que la lista vacía no se lea como «sin consultas». */
+    val motivos: StateFlow<List<String>> = _motivos
+
+    private val _leyendo = MutableStateFlow(false)
+
+    /** La lectura de las HC al abrir la ficha está en curso. */
+    val leyendo: StateFlow<Boolean> = _leyendo
+
     init {
-        // Las historias clínicas con sistema propio se traen acá y no recién al entrar en cada una: el
-        // médico abre la ficha para ver qué pasó con el paciente, y hasta ahora la lista salía vacía
-        // aunque del otro lado hubiera consultas. La lista se observa de la base, así que aparecen solas.
-        if (medicoId.isNotBlank()) {
+        // Las historias clínicas con sistema propio se traen acá y no recién al entrar en cada una: el médico abre la ficha
+        // para ver qué pasó con el paciente. La lista se observa de la base, así que aparecen solas. Solo las HC que el médico
+        // ve y en paralelo (antes, todas una detrás de otra y los errores se perdían: causa probable de que la primera vez
+        // no aparecieran las consultas previas); cada error queda en [motivos].
+        if (medicoId.isNotBlank() && historias.isNotEmpty()) {
+            _leyendo.value = true
             viewModelScope.launch {
-                hc.especialidadesConApi.forEach { especialidad ->
-                    runCatching { hc.traerConsultasRemotas(pacienteId, medicoId, especialidad) }
+                try {
+                    _motivos.value = motivosDeLaFicha(hc.traerConsultasDeLaFicha(pacienteId, medicoId, historias))
+                } finally {
+                    _leyendo.value = false
                 }
             }
         }
