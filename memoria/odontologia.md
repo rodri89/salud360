@@ -801,4 +801,17 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   camino) devuelve ninguna consulta sin motivo: la HC se ve vacía («Todavía no hay consultas de odontología en la web»).
   `avisoDeLaFicha` solo da texto si la web rechazó la ficha. DNI inválido, varias fichas, ya no vinculado y los de la lectura
   siguen igual. `core:data` 3234 / 0, odontología 159 / 0; composeApp sin compilar (el devWeb contra producción sigue en :8080).
+- T23f hecha (2026-12-01, RF-3/RF-3b/RNF-8: sin habilitación por sección):
+  - Servidor: commit local `adfe3e7` en `salud360-api` (sin push). Fuera `secciones_escritura` de `config/salud360.php`,
+    `EscrituraReglas::secciones/habilitada/algunaHabilitada/mensajeNoHabilitada` y todo `403 seccion_no_habilitada`;
+    `auth/perfil` devuelve `EscrituraReglas::seccionesQueEscriben()` (las cinco, en código); `envioDelPaciente`/`envioDeLaFila` sin
+    el parámetro de sección; doc. Unit 419 / 671. Curl 13/13 (`/tmp/odo-t23f/`) con el `.env` **sin** la variable: perfil con las
+    cinco, consulta, alerta, odontograma, plan (alta, cambio, baja), trabajo (alta, baja), radiografía (alta, baja) y ficha.
+    Restaurado: base (foto de T3 + `CHECKSUM` de 9 tablas), disco, `.env` (no se tocó), tokens iguales.
+  - App: fuera `SECCIONES_ESCRITURA_APP`, `seccionesQueEscriben(app, servidor)` y `MOTIVO_SECCION_NO_HABILITADA`.
+    `OdontologiaBackend.seccionesQueEscriben` = las cinco con API de escritura (el perfil no decide), `soloLectura` = sin API.
+    `clasificarErrorOdontologia`: `404`/`405` sin código y `403 seccion_no_habilitada` (servidor viejo) → «En espera: la web
+    todavía no acepta cambios desde la app» (permiso); `404 no_encontrado` sigue siendo RF-41. E2E sin el escenario de sección
+    apagada ni la propiedad `.env`. `core:data` 3235 / 0, odontología 159 / 0; `core:data` y odontología compilan web/Android/iOS.
+  - Los scripts de `/tmp/salud360-104-prueba/` ya no existen (reinicio): para T24 hay que rehacerlos sin `secciones.sh`.
 - Siguiente: T24 (prueba manual del usuario; sumar el paciente sin ficha y el completado) y T25.

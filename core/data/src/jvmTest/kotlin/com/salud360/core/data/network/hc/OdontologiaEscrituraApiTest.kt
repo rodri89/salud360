@@ -5,7 +5,7 @@ import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
 import com.salud360.core.data.odontologia.MOTIVO_ARCHIVO_MUY_GRANDE
 import com.salud360.core.data.odontologia.MOTIVO_FUERA_DE_CARTERA
 import com.salud360.core.data.odontologia.MOTIVO_LICENCIA_VENCIDA
-import com.salud360.core.data.odontologia.MOTIVO_SECCION_NO_HABILITADA
+import com.salud360.core.data.odontologia.MOTIVO_WEB_SIN_ESCRITURA
 import com.salud360.core.data.odontologia.MontoAEnviar
 import com.salud360.core.data.odontologia.clasificarErrorOdontologia
 import com.sun.net.httpserver.HttpServer
@@ -221,7 +221,7 @@ class OdontologiaEscrituraApiTest {
 
     @Test
     fun los_403_de_permiso_quedan_en_espera_y_los_del_dato_se_rechazan() {
-        assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_SECCION_NO_HABILITADA, true), error(403, """{"ok":false,"codigo":"seccion_no_habilitada","mensaje":"x"}"""))
+        assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_WEB_SIN_ESCRITURA, true), error(403, """{"ok":false,"codigo":"seccion_no_habilitada","mensaje":"x"}"""))
         assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_LICENCIA_VENCIDA, true), error(403, """{"ok":false,"codigo":"licencia_vencida","mensaje":"x","licencia":null}"""))
         assertEquals(EstadoEnvioOdontologia.Rechazado(MOTIVO_FUERA_DE_CARTERA), error(403, """{"ok":false,"codigo":"no_corresponde","mensaje":"x"}"""))
         assertEquals(EstadoEnvioOdontologia.Rechazado("Ese trabajo ya no existe en la web", yaNoExiste = true), error(404, """{"ok":false,"codigo":"no_encontrado","mensaje":"Ese trabajo ya no existe en la web"}"""))

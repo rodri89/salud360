@@ -33,12 +33,23 @@ class EscrituraOdontologiaTest {
     // ---------- Secciones (RF-3) ----------
 
     @Test
-    fun escriben_las_secciones_habilitadas_en_la_app_y_en_la_web_en_el_orden_de_rf3() {
-        val todas = listOf("radiografias", "odontograma", "trabajo_realizado", "plan_tratamiento", "alerta")
-        assertEquals(SECCIONES_ESCRITURA, seccionesQueEscriben(todas, todas))
-        assertEquals(listOf("alerta", "odontograma"), seccionesQueEscriben(listOf("odontograma", "alerta", "plan_tratamiento"), listOf("alerta", "odontograma", "deudores")))
-        assertEquals(emptyList(), seccionesQueEscriben(SECCIONES_ESCRITURA, emptyList()), "sin nada en la web, solo lectura")
-        assertEquals(emptyList(), seccionesQueEscriben(emptyList(), SECCIONES_ESCRITURA), "sin nada en la app, solo lectura")
+    fun escriben_siempre_las_cinco_secciones_en_el_orden_de_rf3() {
+        // Cambio del 2026-12-01 (RF-3, RF-3b): sin habilitación por sección.
+        assertEquals(listOf("alerta", "plan_tratamiento", "trabajo_realizado", "odontograma", "radiografias"), SECCIONES_ESCRITURA)
+    }
+
+    @Test
+    fun lo_que_la_web_todavia_no_acepta_queda_en_espera_y_no_rechazado() {
+        // T23f (RF-35): una ruta que el servidor no conoce (404/405 sin código) o un servidor viejo con la sección apagada.
+        val espera = EstadoEnvioOdontologia.EnEspera(MOTIVO_WEB_SIN_ESCRITURA, porPermiso = true)
+        assertEquals(espera, clasificarErrorOdontologia(TobbException(404, null, "Not Found")))
+        assertEquals(espera, clasificarErrorOdontologia(TobbException(405, null, "")))
+        assertEquals(espera, clasificarErrorOdontologia(TobbException(403, "seccion_no_habilitada", "x")))
+        assertEquals("En espera: la web todavía no acepta cambios desde la app", textoDelEstado(espera))
+        assertEquals(
+            EstadoEnvioOdontologia.Rechazado("Ese trabajo ya no existe en la web", yaNoExiste = true),
+            clasificarErrorOdontologia(TobbException(404, "no_encontrado", "Ese trabajo ya no existe en la web")), "RF-41 sigue",
+        )
     }
 
     @Test
@@ -201,7 +212,6 @@ class EscrituraOdontologiaTest {
     @Test
     fun las_fallas_de_permiso_quedan_en_espera_hasta_abrir_la_hc_o_iniciar_sesion() {
         val casos = listOf(
-            TobbException(403, "seccion_no_habilitada", "x") to MOTIVO_SECCION_NO_HABILITADA,
             TobbException(403, "licencia_vencida", "x") to MOTIVO_LICENCIA_VENCIDA,
             TobbException(401, "token", "x") to MOTIVO_SESION_VENCIDA,
             TobbException(401, "sin_token", "x") to MOTIVO_SESION_VENCIDA,
@@ -214,7 +224,6 @@ class EscrituraOdontologiaTest {
             assertEquals(EstadoEnvioOdontologia.EnEspera(motivo, porPermiso = true), clasificarErrorOdontologia(e), "${e.codigo}")
         }
         assertEquals("En espera: licencia de odontología vencida", textoDelEstado(clasificarErrorOdontologia(TobbException(403, "licencia_vencida", "x"))))
-        assertEquals("En espera: sección no habilitada", textoDelEstado(clasificarErrorOdontologia(TobbException(403, "seccion_no_habilitada", "x"))))
         assertEquals("En espera: iniciá sesión de nuevo", textoDelEstado(clasificarErrorOdontologia(TobbException(401, "token", "x"))))
     }
 
@@ -228,8 +237,6 @@ class EscrituraOdontologiaTest {
             EstadoEnvioOdontologia.Rechazado("Ese trabajo ya no existe en la web", yaNoExiste = true),
             clasificarErrorOdontologia(TobbException(404, "no_encontrado", "Ese trabajo ya no existe en la web")),
         )
-        // RF-41: también un 404 sin código; el texto que se ve no cambia.
-        assertEquals(EstadoEnvioOdontologia.Rechazado("x", yaNoExiste = true), clasificarErrorOdontologia(TobbException(404, null, "x")))
         assertEquals("No se pudo enviar: Ese trabajo ya no existe en la web", textoDelEstado(EstadoEnvioOdontologia.Rechazado("Ese trabajo ya no existe en la web", yaNoExiste = true)))
         assertEquals(EstadoEnvioOdontologia.Rechazado(MOTIVO_FUERA_DE_CARTERA), clasificarErrorOdontologia(TobbException(403, "no_corresponde", "x")))
         assertEquals(EstadoEnvioOdontologia.Rechazado(MOTIVO_ARCHIVO_MUY_GRANDE), clasificarErrorOdontologia(TobbException(413, "archivo_muy_grande", "x")))

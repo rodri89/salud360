@@ -13,7 +13,7 @@ import kotlinx.serialization.json.put
  * médico» de `md/API_SALUD360_ODONTOLOGIA.md`. Los ids son los de la web. Cada pedido lleva su clave de envío en
  * `X-Salud360-Clave` (la web lo aplica una sola vez, RF-33) y es **uno**: si falla lanza [TobbException] con su estado, su
  * código y el cuerpo (`409 conflicto` con la `version` de la web, `413 archivo_muy_grande`, `422 validacion` con el texto de
- * la web, `403 seccion_no_habilitada`, `licencia_vencida`, `no_corresponde`, `404 no_encontrado`, o `red` sin conexión), que
+ * la web, `licencia_vencida`, `no_corresponde`, `404 no_encontrado`, o `red` sin conexión), que
  * clasifica `clasificarErrorOdontologia`. No reintenta: eso es del motor de envío. Es una interfaz para probar sin red.
  */
 interface OdontologiaEscrituraApi {

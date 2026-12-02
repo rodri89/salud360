@@ -9,7 +9,8 @@ Spec: [spec.md](spec.md), aprobada el 2026-11-22 (42 RF). App: rama `hc_odontolo
 - **Servidor (copia A, rama `salud360-api`)**: pedidos de escritura nuevos de la API Salud 360, en archivos propios
   (servicios, reglas puras, controladores), sobre el esquema real de `hc_odontologia`, con el comportamiento de B. Una
   **migración nueva** (aprobada en la spec): tabla `salud360_envios`. La lectura de la 102 suma la «versión» de alerta y
-  odontograma (para RF-40) y las secciones habilitadas en `auth/perfil`.
+  odontograma (para RF-40) y las secciones en `auth/perfil` (desde el 2026-12-01, las cinco siempre; sin habilitación
+  por sección, T23f).
 - **Web del navegador (B)**: la regla de saldo por fecha e id en los cuatro métodos de `MedicoController` (RF-63). Dónde y
   cómo se versiona: **pregunta Q1**.
 - **App**: una **cola de envío propia de odontología** (`OdontologiaEnvio`, como `HcClinicaEnvio`), con el backend de
@@ -44,10 +45,10 @@ locales sin push. Base local `hc_odontologia` (MAMP `127.0.0.1:8889`). Producci�
 | `app/Services/Salud360/Reglas/EscrituraReglas.php` | Secciones habilitadas (config), orden y textos de validación de radiografías de B, formato del odontograma, `alerta` `si`/`no`, comparación de versión (RF-40) | RF-3, RF-20, RF-21, RF-26, RF-40 |
 | `app/Services/Salud360/EnviosService.php` | Envuelve cada escritura en una transacción con el registro de la clave: si ya existe, devuelve su respuesta; si no, aplica, guarda la respuesta y la devuelve | RF-33 |
 | `app/Services/Salud360/EscrituraService.php` | La escritura de cada sección replicando B sin usar su código: alerta (consulta de referencia a la actual), odontograma (reemplazo entero; consulta de la creación), plan (alta con la fecha enviada, cambios de un campo, borrado físico), trabajo realizado (alta, edición de los cuatro campos con consulta actual, borrado físico, y **recálculo de todos los saldos**), radiografías (mover el archivo a `public/radiografias` buscando el directorio público como B; borrado de fila y archivo), consultas (tipo 5, `activo` 1, `es_foto` 0, edad 0; **sin `medico_infos`**) | RF-10, RF-20 a RF-27, RF-60 |
-| `app/Http/Controllers/Api/Salud360/EscrituraController.php` (nuevo) | Pedidos (todos con la clave en `X-Salud360-Clave`): `POST consultas`; `PUT pacientes/{id}/alerta`; `PUT pacientes/{id}/odontograma`; `POST pacientes/{id}/plan`, `PUT plan/{id}` (un campo), `DELETE plan/{id}`; `POST pacientes/{id}/trabajos`, `PUT trabajos/{id}`, `DELETE trabajos/{id}` (devuelven los saldos de todas las filas); `POST pacientes/{id}/radiografias` (multipart), `DELETE radiografias/{id}`. Respuestas: `403 seccion_no_habilitada`, `403 licencia_vencida`, `403 no_corresponde`, `404 no_encontrado`, `409 conflicto` (con la versión actual), `422 validacion` (texto de B) | RF-1, RF-3 a RF-5, RF-10, RF-20 a RF-27, RF-34, RF-35, RF-40, RF-41 |
+| `app/Http/Controllers/Api/Salud360/EscrituraController.php` (nuevo) | Pedidos (todos con la clave en `X-Salud360-Clave`): `POST consultas`; `PUT pacientes/{id}/alerta`; `PUT pacientes/{id}/odontograma`; `POST pacientes/{id}/plan`, `PUT plan/{id}` (un campo), `DELETE plan/{id}`; `POST pacientes/{id}/trabajos`, `PUT trabajos/{id}`, `DELETE trabajos/{id}` (devuelven los saldos de todas las filas); `POST pacientes/{id}/radiografias` (multipart), `DELETE radiografias/{id}`. Respuestas: `403 seccion_no_habilitada` (se quita en T23f), `403 licencia_vencida`, `403 no_corresponde`, `404 no_encontrado`, `409 conflicto` (con la versión actual), `422 validacion` (texto de B) | RF-1, RF-3 a RF-5, RF-10, RF-20 a RF-27, RF-34, RF-35, RF-40, RF-41 |
 | `PacienteController.php` (lectura de la 102, aditivo) | `historia` suma `version` (marca de `updated_at`) de alerta y odontograma | RF-40 |
-| `AuthController.php` (aditivo) | `auth/perfil` suma `secciones_escritura` (lista de la config) | RF-3 |
-| `config/salud360.php` | `secciones_escritura` desde `.env` (`SALUD360_SECCIONES_ESCRITURA`, vacío = ninguna) | RF-3 |
+| `AuthController.php` (aditivo) | `auth/perfil` suma `secciones_escritura`: **desde el 2026-12-01 (T23f), las cinco siempre**, de una constante de `EscrituraReglas` | RF-3, RF-3b |
+| `config/salud360.php` | ~~`secciones_escritura` desde `.env`~~: **se quita en T23f** (2026-12-01); ninguna escritura consulta la config para decidir si una sección escribe y desaparece `403 seccion_no_habilitada` | RF-3 |
 | `routes/api.php` | Rutas de escritura en el grupo `salud360` (con el límite por médico de la 102) | — |
 | `tests/Unit/Salud360{Envios,Saldos,Montos,Escritura}ReglasTest.php` | Un test por clase | ver §6 |
 | `md/API_SALUD360_ODONTOLOGIA.md` | Sección «Escritura» (pedidos, clave, códigos, qué escribe en cada tabla y qué no) | — |
@@ -71,7 +72,7 @@ producción; las migraciones de A pueden no coincidir). Según la migración de 
 |---|---|---|
 | `app/Services/Salud360/Reglas/FichaPacienteReglas.php` (nuevo) | `decidir(enCartera, enBase)`: en la cartera → usar y completar vacíos (RF-75, cambio del 2026-12-01); 1 en la base fuera de la cartera → asignar (Q4) y completar vacíos; >1 → `paciente_ambiguo` (RF-74); 0 → crear. `filaNueva(datos)`: formato de `altaPaciente` de B (mayúsculas en nombre, apellido, mail, afiliado, plan, domicilio, localidad; vacíos `''`, `fecha_nacimiento` `1000-01-01 00:00:00`, `cantidad_hermanos` 0, `obra_social_foto` `''`, `activo` 1). `esVacio(columna, valor)`: `NULL`, texto vacío o de solo espacios, fecha que empieza con `1000-01-01` o `0000-00-00`, `0` en columnas numéricas. `camposACompletar(fila, datos)`: solo nombre, apellido, `fecha_nacimiento`, sexo, teléfono, mail, domicilio, localidad, obra social, afiliado y plan que estén vacíos en la fila **y** no vacíos en la app, con el formato de `filaNueva`; nunca `dni`, `activo`, `obra_social_foto` ni lo que la app no tiene (`nombre_familiar`, `telefono_familiar`, `cantidad_hermanos`). DNI con `DniReglas::normalizar` (RF-72) | RF-71 a RF-75, RF-73b |
 | `app/Services/Salud360/FichaPacienteService.php` (nuevo) | En una transacción, con `GET_LOCK('s360_odo_dni_<dni>')` para que dos pedidos con el mismo DNI no creen dos fichas: busca en la cartera, después en la base (`activo = 1`), decide, crea o asigna (reactiva la asignación desactivada en vez de duplicarla); al asignar, con la fila bloqueada (`lockForUpdate`), aplica `camposACompletar` (Q6) en la **misma transacción** y la misma pasada de `EnviosService` (una clave repetida devuelve la respuesta guardada sin volver a escribir); **cambio del 2026-12-01 (T23d):** una ficha que ya estaba en la cartera también pasa por `camposACompletar` con la fila bloqueada; si la lista sale vacía no hay `UPDATE` (no cambia `updated_at`); la respuesta suma `completados` (los nombres de las columnas escritas). Nunca `medico_infos`, `consultas` ni secciones | RF-71 a RF-76, RF-73b, RF-60 |
-| `EscrituraController.php` (aditivo) | `POST pacientes` con `X-Salud360-Clave` (por `EnviosService`, tipo `ficha`; RF-76): `201` creada / `200` asignada o existente, con la ficha en el formato de la cartera (`CarteraReglas::ficha`) y `resultado` (`creada`/`asignada`/`existente`); `422 dni_invalido`, `409 paciente_ambiguo`, y los de la escritura (`403 seccion_no_habilitada` si no hay ninguna sección, licencia, médico no vinculado) | RF-70 a RF-77 |
+| `EscrituraController.php` (aditivo) | `POST pacientes` con `X-Salud360-Clave` (por `EnviosService`, tipo `ficha`; RF-76): `201` creada / `200` asignada o existente, con la ficha en el formato de la cartera (`CarteraReglas::ficha`) y `resultado` (`creada`/`asignada`/`existente`); `422 dni_invalido`, `409 paciente_ambiguo`, y los de la escritura (licencia, médico no vinculado; el `403 seccion_no_habilitada` se quita en T23f) | RF-70 a RF-77 |
 | `routes/api.php` | La ruta en el grupo de escritura | — |
 | `tests/Unit/Salud360FichaPacienteReglasTest.php` | Los cuatro casos de `decidir`, `filaNueva`, `esVacio` (cada forma de vacío y lo que no lo es, como `'1'` o una fecha real), `camposACompletar` (no pisa, no toca DNI ni lo que la app no tiene), DNI inválido y 99999 | RF-71 a RF-75, RF-73b |
 | `md/API_SALUD360_ODONTOLOGIA.md` | `POST pacientes`: qué escribe (`pacientes`, `medico_pacientes`) y qué no | — |
@@ -103,7 +104,7 @@ rebasada encima y el cambio de la web en la rama aparte `saldos-por-fecha`; a pr
 
 | Regla | RF |
 |---|---|
-| `seccionesQueEscriben(app, servidor)`: intersección; orden alerta → plan → trabajo → odontograma → radiografías | RF-3 |
+| ~~`seccionesQueEscriben(app, servidor)`~~: **se quita en T23f** (2026-12-01): todas las secciones escriben siempre; no se lee `secciones_escritura` del perfil ni hay `SECCIONES_ESCRITURA_APP`. `clasificarErrorDeEnvio` pasa un `404`/`405` **sin** el `codigo` de la API (ruta que el servidor no conoce) a «En espera: la web todavía no acepta cambios desde la app» y deja de tener «sección no habilitada» | RF-3, RF-35 |
 | `claveDeEnvio(dispositivo, idLocal, accion)` | RF-33 |
 | `planDeEnvio(pendientes)`: por paciente, en el orden en que se hicieron; la consulta antes que lo que cuelga de ella (RF-16) | RF-16, RF-31 |
 | `clasificarErrorDeEnvio(error)`: confirmado / en espera (sin conexión, turnos caído, 429, 5xx, sección no habilitada, licencia, sesión, vínculo, HC) / rechazado (422, 404, no corresponde) / conflicto (409) | RF-34, RF-35, RF-40, RF-41 |
@@ -194,10 +195,11 @@ App (`./gradlew :core:data:jvmTest`, `:especialidades:odontologia:jvmTest`):
 | `HcOdontologiaEscrituraE2ETest` (se saltea sin `salud360.test.hc.odontologia`): cada sección contra la copia local, limpieza por id y por clave | RF-1 a RF-41 |
 | Ficha (T23c): `EscrituraOdontologiaTest` (`queHaceNuevaConsulta`, `fichaParaEnviar`, orden, errores), `OdontologiaEnvioTest` (ficha → consulta → cambios, rechazo y descarte con dependientes, vínculo guardado al confirmar, misma clave), `OdontologiaRepositoryTest` («Nueva consulta» en `SIN_FICHA`) y el E2E con un DNI inventado (crea, repite, limpia `pacientes` y `medico_pacientes`) | RF-70 a RF-79 |
 | Servidor (T23b): `Salud360FichaPacienteReglasTest` + curl de §2b | RF-70 a RF-77 |
+| Sin habilitación por sección (T23f): servidor, `Salud360EscrituraReglasTest` (perfil con las cinco siempre, ninguna escritura rechaza por sección) y curl con el `.env` sin la variable; app, `EscrituraOdontologiaTest` (todas escriben, `404` sin código → en espera, `404 no_encontrado` → RF-41) | RF-3, RF-3b, RF-35 |
 | Completado de la ficha ya en la cartera (T23d): `Salud360FichaPacienteReglasTest` (`decidir` en la cartera → completar) y curl (con vacíos, sin vacíos sin `UPDATE`, clave repetida); app: `EscrituraOdontologiaTest`/`OdontologiaEnvioTest` (una vez por paciente, antes de la consulta y sin frenarla, marca al confirmar/descartar/crear, rechazo que no frena) | RF-75, RF-75b |
 
 A mano (`./gradlew devWeb` contra la copia local): sin conexión y vuelta, dos pestañas en conflicto, radiografía ZIP,
-saldos iguales en la app, la web y Deudores, secciones encendidas de a una; lista en T24.
+saldos iguales en la app, la web y Deudores, todas las secciones escribiendo; lista en T24.
 
 ## 7. Orden de despliegue
 
@@ -205,10 +207,9 @@ saldos iguales en la app, la web y Deudores, secciones encendidas de a una; list
 2. Web local (cambio de B en el árbol sincronizado): T11.
 3. App contra el servidor local: T12 a T22 → E2E (T23) → ficha del paciente nuevo: servidor (T23b) y app (T23c) →
    prueba manual (T24).
-4. **Producción, con aprobación aparte, en este orden**: migración `salud360_envios` (solo ese archivo, `--path`) →
-   archivos de la API de escritura y del cambio de la web (por FTP, `config:cache`) → `SALUD360_SECCIONES_ESCRITURA` con
-   `alerta` → app publicada (con la lista de la app en `alerta`) → ir sumando secciones en el orden de RF-3, una por vez,
-   en el servidor y en la app.
+4. **Producción, con aprobación aparte, en este orden** (§9; cambio del 2026-12-01): respaldo → tabla `salud360_envios`
+   por SQL manual → archivos de la API y del cambio de la web (por FTP, `route:clear` + `config:cache`) → límites de subida
+   → app publicada → prueba con datos de prueba. Sin `.env` que tocar ni secciones que encender: todas escriben (RF-3).
 
 ## 8. Preguntas resueltas (usuario, 2026-11-22; plan y tareas aprobados)
 
@@ -226,6 +227,11 @@ saldos iguales en la app, la web y Deudores, secciones encendidas de a una; list
     transacción e idempotente por clave (RF-73b).
   - 2026-12-01: la ficha que ya está en la cartera también se completa (RF-75); para el paciente ya vinculado, una vez por
     paciente y dispositivo con la primera «Nueva consulta» desde la app (RF-75b, T23d).
+- 2026-12-01, sin habilitación por sección (spec RF-3, RF-3b; T23f): se quitan `SALUD360_SECCIONES_ESCRITURA` y la
+  lista `SECCIONES_ESCRITURA_APP` como candado. `auth/perfil` sigue informando `secciones_escritura` con **las cinco
+  siempre** (fijas en el código, no en la config): una app que lea el dato ve todo habilitado; la app nueva no lo usa.
+  Descartado: quitar el campo del perfil (rompería a quien lo lea) o dejar la variable con «todas» por defecto (seguiría
+  existiendo un interruptor en el `.env`).
 - Migración local: **no hace falta** (D2). Migración del servidor: `salud360_envios` (aprobada en la spec). Dependencias
   nuevas: ninguna.
 
@@ -243,10 +249,12 @@ Cada paso con aprobación del usuario, en este orden, y solo después de T24. «
    de producción = `main` de A (b2a9ad34…). Si alguno difiere, parar: producción cambió y hay que sincronizar antes (Q1).
    `main` y `origin/main` de A siguen divergiendo y `main` versiona dos PNG en `public/radiografias/` que no están en la
    tabla local: resolverlo aparte (no se suben).
-1. **Migración sola** (aprobada en la spec, RNF-5). Subir solo
-   `database/migrations/2026_11_22_000000_create_salud360_envios_table.php`; `php artisan migrate:status` (anotar);
-   `php artisan migrate --path=database/migrations/2026_11_22_000000_create_salud360_envios_table.php --force`;
-   `migrate:status` otra vez: solo esa nueva corrida. Rollback: `migrate:rollback --path=<el mismo archivo>` (tabla vacía).
+1. **Tabla `salud360_envios` por SQL manual** (aprobada en la spec, RNF-5; cambio del 2026-12-01: sin `artisan migrate`).
+   Sacar el `CREATE TABLE` de la base local (`SHOW CREATE TABLE salud360_envios`, el que dejó la migración de T3) y
+   correrlo en producción (phpMyAdmin); después `INSERT INTO migrations (migration, batch)` con
+   `2026_11_22_000000_create_salud360_envios_table` y el siguiente `batch`, para que un `migrate` futuro no la intente de
+   nuevo. Verificar con `SHOW CREATE TABLE` (único `(user_id, clave)`, índice por `paciente_id`). Rollback: `DROP TABLE
+   salud360_envios` y borrar esa fila de `migrations` (solo con la tabla vacía).
 2. **Archivos de la API de escritura** (`git diff --name-status 283b115 salud360-api`, sin la migración ya subida), por FTP:
    - Código (se suben):
      - `M app/Exceptions/Handler.php` (413 `archivo_muy_grande` solo en `api/salud360/*`)
@@ -272,7 +280,13 @@ Cada paso con aprobación del usuario, en este orden, y solo después de T24. «
      lista (subir la versión con T23b). Test `Salud360FichaPacienteReglasTest.php`: no se sube. Antes, `SHOW CREATE TABLE
      pacientes` y `medico_pacientes` en producción: tienen que coincidir con la local (si no, parar). Los MD5 de este paso
      se toman del último commit de `salud360-api` después de T23b.
-   - Migración (paso 1): `A database/migrations/2026_11_22_000000_create_salud360_envios_table.php`.
+   - Migración: `A database/migrations/2026_11_22_000000_create_salud360_envios_table.php` (se sube para que quede igual a
+     git; la tabla ya la creó el paso 1).
+   - Después de subir: `php artisan route:clear` y `php artisan config:cache` (rutas y configuración nuevas; si producción
+     usaba `route:cache`, `route:cache` en lugar de `route:clear`). Verificar que `SALUD360_TOBB_URL` sigue en el `.env`; el
+     `.env` **no** se toca (RF-3: sin `SALUD360_SECCIONES_ESCRITURA`). Desde la app de un médico de prueba, `auth/perfil`
+     trae las cinco secciones (RF-3b). Rollback de los pasos 2 y 3: volver a subir los archivos bajados en el paso 0 y
+     repetir `route:clear` + `config:cache`; la app nueva deja lo cargado «En espera» (RF-35) sin perderlo.
    - Tests (no se suben a producción; quedan en git): `A tests/Unit/Salud360AlertaOdontogramaReglasTest.php`,
      `Salud360EnviosReglasTest.php`, `Salud360EscrituraReglasTest.php`, `Salud360FichaPacienteReglasTest.php`, `Salud360MontosReglasTest.php`,
      `Salud360PlanReglasTest.php`, `Salud360RadiografiaSubidaReglasTest.php`, `Salud360SaldosReglasTest.php`,
@@ -283,25 +297,20 @@ Cada paso con aprobación del usuario, en este orden, y solo después de T24. «
    fd6a49f0…), solo si el paso 0 dio que el de producción es igual a `main` de A. Su test `tests/Unit/SaldosPorFechaWebTest.php`
    no se sube. Desde este paso la web guarda los saldos por fecha e id al agregar, editar o borrar un trabajo realizado y
    Deudores toma la última fila por fecha e id. Rollback: el `MedicoController.php` bajado en el paso 0.
-4. **`.env` de producción:** agregar `SALUD360_SECCIONES_ESCRITURA=alerta` (nada más) y `php artisan config:cache`
-   (producción usa la configuración cacheada: sin esto no cambia nada). Verificar que `SALUD360_TOBB_URL` sigue en
-   producción. Desde la app de un médico de prueba, `auth/perfil` tiene que traer `secciones_escritura: ["alerta"]`.
-   Rollback inmediato: la línea vacía (`SALUD360_SECCIONES_ESCRITURA=`) + `config:cache` → todo vuelve a solo lectura (la 102).
-5. **Límites de subida en producción (Q2)**, con aprobación: un `phpinfo` temporal (o `php -i` por SSH) para
-   `upload_max_filesize`, `post_max_size` (≥ 50 MB con margen para el formulario), `memory_limit`, `max_execution_time`,
-   `max_input_time`, `max_file_uploads`; borrar el archivo temporal. Si no deja 50 MB, **pedírselo al hosting** (no se baja el
-   tope de ZIP/RAR). Hasta entonces, no encender `radiografias`.
-6. **App:** dejar en `SECCIONES_ESCRITURA_APP` (`core/data/.../odontologia/EscrituraOdontologia.kt`) **solo las secciones
-   probadas** (para la primera publicación, `listOf("alerta")`), con su test. Agregar la línea release de odontología en
-   `gradle.properties`: `salud360.entorno.release.hc.odontologia=<URL de la API de odontología de producción>` (hoy solo existe
-   la de `dev`; sin ella la app release sigue como la 101). `./gradlew releaseWeb` y probar el build; publicar web (push a
-   `main` = publicar, con confirmación), Android e iOS.
-7. **Ir sumando secciones**, una por vez y en el orden de RF-3 (alerta → plan_tratamiento → trabajo_realizado → odontograma
-   → radiografias, esta última solo con el paso 5 resuelto): primero en el `.env` de producción + `config:cache`, después en
-   `SECCIONES_ESCRITURA_APP` y publicar la app. Con cada una: probar con un paciente de prueba y mirar `salud360_envios`.
-   Con la primera sección encendida, además: un paciente **de prueba** creado en la app (DNI inventado) → «Nueva consulta»
-   crea su ficha en la cartera del médico de prueba y la consulta; mirar `pacientes`, `medico_pacientes` y
-   `salud360_envios` (tipo `ficha`) y que `medico_infos` no cambió; después darlo de baja como indique el usuario.
-8. **Pendientes conocidos:** la regla de saldos queda duplicada en `MedicoController` (`saldos-por-fecha`) y en
+4. **Límites de subida en producción (Q2), antes de usar radiografías**, con aprobación: un `phpinfo` temporal (o `php -i`
+   por SSH) para `upload_max_filesize`, `post_max_size` (≥ 50 MB con margen para el formulario), `memory_limit`,
+   `max_execution_time`, `max_input_time`, `max_file_uploads`; borrar el archivo temporal. Si no deja 50 MB, **pedírselo al
+   hosting** (no se baja el tope de ZIP/RAR); hasta entonces, un archivo más grande que el límite queda «No se pudo enviar: el
+   servidor no acepta archivos de ese tamaño» (no hay candado que apagar).
+5. **App** (después de los pasos 1 a 3: si sale antes, lo cargado queda «En espera» hasta que el servidor esté, RF-35).
+   Agregar la línea release de odontología en `gradle.properties`: `salud360.entorno.release.hc.odontologia=<URL de la API
+   de odontología de producción>` (hoy solo existe la de `dev`; sin ella la app release sigue como la 101). `./gradlew
+   releaseWeb` y probar el build; publicar web (push a `main` = publicar, con confirmación), Android e iOS. Sin lista de
+   secciones que tocar (T23f).
+6. **Prueba en producción** con un médico y un paciente **de prueba** (DNI inventado), todas las secciones: cargar algo en
+   cada una y mirar `salud360_envios`; un paciente creado en la app → «Nueva consulta» crea su ficha en la cartera del médico
+   de prueba y la consulta; mirar `pacientes`, `medico_pacientes` y `salud360_envios` (tipo `ficha`) y que `medico_infos` no
+   cambió; después darlo de baja como indique el usuario.
+7. **Pendientes conocidos:** la regla de saldos queda duplicada en `MedicoController` (`saldos-por-fecha`) y en
    `SaldosReglas` (`salud360-api`): unificar al juntar las ramas. Las cabeceras de consulta `dirty` que dejó la 101 en los
    dispositivos siguen ocultas y no se envían (RF-50, RNF-6).

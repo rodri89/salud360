@@ -17,18 +17,11 @@ import kotlinx.serialization.json.put
 
 // ---------- Secciones (RF-3) ----------
 
-/** Las secciones que pueden escribir, en el orden en que se encienden (RF-3). Son los códigos del servidor. */
-val SECCIONES_ESCRITURA = listOf("alerta", "plan_tratamiento", "trabajo_realizado", "odontograma", "radiografias")
-
 /**
- * RF-3: las secciones que esta versión de la app sabe escribir. Se encienden de a una (plan §7): antes de publicar, dejar acá
- * solo las que ya se probaron; la web decide además con `SALUD360_SECCIONES_ESCRITURA` (por defecto, ninguna).
+ * Las secciones de odontología, en el orden de RF-3 (códigos del servidor). Desde el 2026-12-01 (RF-3, RF-3b) escriben **siempre
+ * todas** cuando hay API de escritura, como pediatría: sin habilitación por sección en la app ni en la web.
  */
-val SECCIONES_ESCRITURA_APP: List<String> = SECCIONES_ESCRITURA
-
-/** RF-3: escribe una sección habilitada en la app **y** en la web ([servidor], `secciones_escritura` del perfil), en el orden de RF-3. */
-fun seccionesQueEscriben(app: Collection<String>, servidor: Collection<String>): List<String> =
-    SECCIONES_ESCRITURA.filter { it in app && it in servidor }
+val SECCIONES_ESCRITURA = listOf("alerta", "plan_tratamiento", "trabajo_realizado", "odontograma", "radiografias")
 
 /** Cada acción de escritura: su [codigo] es el tipo de envío del servidor y su [seccion], la que tiene que estar habilitada. */
 @Serializable
@@ -149,7 +142,8 @@ data class EnvioOdontologia(
 const val MOTIVO_SIN_CONEXION = "sin conexión"
 const val MOTIVO_SERVIDOR = "la web de odontología no responde"
 const val MOTIVO_DEMASIADOS_PEDIDOS = "demasiados pedidos seguidos"
-const val MOTIVO_SECCION_NO_HABILITADA = "sección no habilitada"
+/** T23f (RF-35): la web todavía no tiene la escritura (ruta desconocida, o un servidor viejo con la sección apagada). */
+const val MOTIVO_WEB_SIN_ESCRITURA = "la web todavía no acepta cambios desde la app"
 const val MOTIVO_LICENCIA_VENCIDA = "licencia de odontología vencida"
 const val MOTIVO_SESION_VENCIDA = "iniciá sesión de nuevo"
 const val MOTIVO_NO_VINCULADO = "tu usuario no está vinculado con la web de odontología"
@@ -175,8 +169,8 @@ fun textoDelEstado(estado: EstadoEnvioOdontologia): String = when (estado) {
 
 /**
  * Qué hacer con un error de un envío. Transitorio (sin red, `429`, `5xx`, turnos caído, subida cortada, respuesta que no se lee)
- * → «En espera», con reintento. De permiso (sección no habilitada, licencia, sesión, vínculo, HC) → «En espera» hasta abrir la HC
- * o iniciar sesión. Del dato (`422`, `404`, `403 no_corresponde`, `413`) → «No se pudo enviar» con el mensaje de la web.
+ * → «En espera», con reintento. De permiso (licencia, sesión, vínculo, HC, o la web sin la escritura: 404/405 sin código) → «En espera» hasta abrir la HC
+ * o iniciar sesión. Del dato (`422`, `404 no_encontrado`, `403 no_corresponde`, `413`) → «No se pudo enviar» con el mensaje de la web.
  * `409 conflicto` → «La web tiene cambios más nuevos».
  */
 fun clasificarErrorOdontologia(error: Throwable): EstadoEnvioOdontologia {
@@ -187,7 +181,7 @@ fun clasificarErrorOdontologia(error: Throwable): EstadoEnvioOdontologia {
         EstadoEnvioOdontologia.Rechazado(motivo ?: e.message?.trim()?.takeIf { it.isNotEmpty() } ?: MOTIVO_SIN_MENSAJE)
     return when (e.codigo) {
         "red" -> espera(MOTIVO_SIN_CONEXION)
-        "seccion_no_habilitada" -> permiso(MOTIVO_SECCION_NO_HABILITADA)
+        "seccion_no_habilitada" -> permiso(MOTIVO_WEB_SIN_ESCRITURA)
         "licencia_vencida" -> permiso(MOTIVO_LICENCIA_VENCIDA)
         "sin_token", "token" -> permiso(MOTIVO_SESION_VENCIDA)
         "medico_no_vinculado", "medico_duplicado" -> permiso(MOTIVO_NO_VINCULADO)
@@ -204,7 +198,8 @@ fun clasificarErrorOdontologia(error: Throwable): EstadoEnvioOdontologia {
             e.status == 0 || e.status >= 500 || e.status in 200..299 -> espera(MOTIVO_SERVIDOR)
             e.status == 409 -> EstadoEnvioOdontologia.Conflicto(e.cuerpo?.get("version")?.jsonPrimitive?.contentOrNull)
             e.status == 413 -> rechazo(MOTIVO_ARCHIVO_MUY_GRANDE)
-            e.status == 404 -> rechazo().copy(yaNoExiste = true)
+            // T23f: un 404/405 sin código es una ruta que la web todavía no tiene: queda en espera, no rechazado ni borrado.
+            e.status == 404 || e.status == 405 -> permiso(MOTIVO_WEB_SIN_ESCRITURA)
             else -> rechazo()
         }
     }

@@ -18,11 +18,10 @@ import com.salud360.core.data.network.hc.OdontologiaEscrituraApi
 import com.salud360.core.data.network.hc.OdontologiaEscrituraApiRemota
 import com.salud360.core.data.odontologia.ColaOdontologia
 import com.salud360.core.data.odontologia.EnvioOdontologia
-import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA_APP
+import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
 import com.salud360.core.data.odontologia.seDejaPisar
 import com.salud360.core.data.odontologia.yaNoExisteEnLaWeb
-import com.salud360.core.data.odontologia.seccionesQueEscriben
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,8 +79,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonNull
 
 /**
- * La HC de odontología leída de la web (spec 102) y, por sección, escrita (spec 104): [soloLectura] mientras ninguna sección
- * escriba ([seccionesQueEscriben]); la escritura la manda su cola propia (`OdontologiaEnvio`, [envioPropio]), así que
+ * La HC de odontología leída de la web (spec 102) y escrita (spec 104): con la API de escritura escriben siempre las cinco
+ * secciones (RF-3, cambio del 2026-12-01); sin ella, [soloLectura]. La escritura la manda su cola propia (`OdontologiaEnvio`, [envioPropio]), así que
  * `HcApiSync` nunca le manda nada; no administra licencias desde el panel (D5).
  *
  * [traerConsultas] vincula al paciente por DNI si todavía no lo está (`PacientesHcRepository.vinculoPorDni`, RF-21 a RF-26) y
@@ -102,12 +101,10 @@ class OdontologiaBackend internal constructor(
     private val ahora: () -> Long = ::ahoraMillis,
     /** Las licencias del panel del administrador (T13, D5); sin ella, leerlas o guardarlas falla. */
     private val licencias: LicenciasOdontologiaApi? = null,
-    /** Spec 104: la API de escritura; sin ella ninguna sección escribe, aunque la web lo habilite. */
+    /** Spec 104: la API de escritura; con ella escriben las cinco secciones (RF-3), sin ella ninguna. */
     val escritura: OdontologiaEscrituraApi? = null,
     /** Spec 104 (RF-38): la cola de envíos, para que la lectura no pise lo que tiene un envío pendiente, rechazado o en conflicto. */
     private val cola: ColaOdontologia? = null,
-    /** Spec 104 (RF-3): las secciones que esta versión de la app sabe escribir. */
-    private val seccionesDeLaApp: List<String> = SECCIONES_ESCRITURA_APP,
 ) : HcBackend, Refrescable {
     constructor(db: Salud360Db, cliente: HcApiClient, pacientes: PacientesHcRepository, cola: ColaOdontologia? = null) :
         this(
@@ -117,18 +114,16 @@ class OdontologiaBackend internal constructor(
 
     override val especialidad: String = ESPECIALIDAD
 
-    private val secciones = MutableStateFlow<List<String>>(emptyList())
-
     /**
-     * Spec 104 (RF-3): las secciones que escriben, las que informa la web en `auth/perfil` (`secciones_escritura`) **y** tiene la
-     * app, en el orden de RF-3. Se actualiza cada vez que se lee el perfil ([licenciaDelServidor]); hasta entonces, ninguna.
+     * Spec 104 (RF-3, RF-3b; cambio del 2026-12-01): las secciones que escriben: las cinco siempre con la API de escritura (el
+     * perfil las informa, pero no decide), ninguna sin ella.
      */
-    val seccionesQueEscriben: StateFlow<List<String>> = secciones.asStateFlow()
+    val seccionesQueEscriben: StateFlow<List<String>> = MutableStateFlow(if (escritura != null) SECCIONES_ESCRITURA else emptyList()).asStateFlow()
 
-    fun escribe(seccion: String): Boolean = seccion in secciones.value
+    fun escribe(seccion: String): Boolean = seccion in seccionesQueEscriben.value
 
-    /** Spec 104: de solo lectura (como la 102) mientras ninguna sección escriba. */
-    override val soloLectura: Boolean get() = secciones.value.isEmpty()
+    /** Spec 104: de solo lectura (como la 102) solo sin API de escritura. */
+    override val soloLectura: Boolean get() = escritura == null
 
     /** Spec 104 (D1): envía por su cola propia (`OdontologiaEnvio`); `HcApiSync` no la atiende y lo de la 101 nunca sale (RNF-6). */
     override val envioPropio: Boolean = true
@@ -254,7 +249,6 @@ class OdontologiaBackend internal constructor(
             log.w { "no se pudo preguntar por la licencia de odontología: ${e::class.simpleName}" }
             return EstadoLicenciaRemoto.SinDato
         }
-        secciones.value = if (escritura == null) emptyList() else seccionesQueEscriben(seccionesDeLaApp, perfil.seccionesEscritura)
         val licencia = perfil.licencia?.takeIf { it.vence.isNotBlank() } ?: return EstadoLicenciaRemoto.SinDato
         return EstadoLicenciaRemoto.Vigente(licencia.vence, licencia.avisoDesde, licencia.porVencer)
     }

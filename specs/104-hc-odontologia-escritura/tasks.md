@@ -3,7 +3,7 @@
 Estado: aprobadas (2026-11-22). T23b y T23c (cambio del 2026-11-30, ficha del paciente nuevo) aprobadas el 2026-11-30, con
 Q4 a Q6 resueltas (plan §8). Plan: [plan.md](plan.md).
 
-29 tareas en seis etapas (T23d y T23e, cambios del 2026-12-01), ejecutadas **todo seguido** (Q3): E1 a E6 sin parada intermedia entre servidor y app.
+30 tareas en seis etapas (T23d, T23e y T23f, cambios del 2026-12-01), ejecutadas **todo seguido** (Q3): E1 a E6 sin parada intermedia entre servidor y app.
 Servidor: copia A (`/Applications/MAMP/htdocs/HCPediatria/public_html/odontologia/odontologia`), rama `salud360-api`,
 commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsuite Unit`. App: rama `hc_odontologia`,
 `./gradlew`. Nada en producción.
@@ -138,8 +138,18 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
     odontología se crea en la web…»; DNI inválido, varias fichas, ya no vinculado, sin conexión y licencia siguen con su
     texto; tests del módulo y de `:core:data:jvmTest` en verde (un test por motivo: se muestra / no se muestra) y compilan
     web, Android e iOS.
+- [x] **T23f. Sin habilitación por sección.** RF-3, RF-3b, RF-35, RNF-8 (cambio del 2026-12-01; plan §2, §4 y §8) — hecho 2026-12-01: servidor commit local `adfe3e7` en `salud360-api` (Unit 419 / 671, curl 13/13 con el `.env` sin la variable); app con `core:data` 3235 / 0 y odontología 159 / 0, `core:data` y odontología compilan para web, Android e iOS; los scripts de `/tmp/salud360-104-prueba/` ya no existían (los borró un reinicio): rehacerlos para T24 sin `secciones.sh`
+  - Hecho cuando: en el servidor (`salud360-api`), `config/salud360.php` ya no tiene `secciones_escritura` ni ninguna
+    escritura responde `403 seccion_no_habilitada`; `auth/perfil` devuelve las cinco secciones siempre (constante en
+    `EscrituraReglas`); `Salud360EscrituraReglasTest` actualizado, suite Unit en verde y curl de cada sección con el `.env`
+    **sin** `SALUD360_SECCIONES_ESCRITURA` (base limpia y `CHECKSUM TABLE` igual antes y después); doc al día; commit
+    local. En la app, se quitan `SECCIONES_ESCRITURA_APP`, `seccionesQueEscriben` y el motivo «sección no habilitada»:
+    todas las secciones escriben y «Nueva consulta» siempre crea; un `404`/`405` sin `codigo` de la API queda «En espera: la
+    web todavía no acepta cambios desde la app» (y un `404 no_encontrado` sigue siendo RF-41); los scripts de prueba de
+    `/tmp/salud360-104-prueba/` dejan de usar `./secciones.sh` (se anota en su `LEEME.txt`); `:core:data:jvmTest` y
+    `:especialidades:odontologia:jvmTest` en verde y compilan web, Android e iOS.
 - [ ] **T24. Prueba manual.** RF-1 a RF-79b, RNF-1
-  - Hecho cuando: el usuario (o el reviewer) pasó en `devWeb` y en un teléfono: cada sección encendida de a una, sin
+  - Hecho cuando: el usuario (o el reviewer) pasó en `devWeb` y en un teléfono: todas las secciones escribiendo, sin
     conexión y vuelta, conflicto con dos pestañas, ZIP, saldos iguales en la app, la web y Deudores, y que nada de la 101
     aparece ni sale.
   - **Pendiente del usuario.** Lista única con todo lo que quedó para probar a mano de T18 a T22 (y lo de la web de T11).
@@ -155,25 +165,23 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
        reiniciar la Mac). `./preparar.sh` saca la foto de antes, guarda una copia del `.env` y deja el escenario de la 102
        (usuario 3 vinculado con el 43, licencia vigente, «Paciente Prueba» con datos en las cinco secciones: alerta SI,
        odontograma, 2 filas de plan, 3 de trabajo realizado 1500,50 / 1000,00 / 751,00 con saldo final −250,50, una PNG y un
-       ZIP, una consulta cerrada y una «en curso») **sin ninguna sección escribiendo**. `./secciones.sh <lista>` enciende las
-       que se pidan (`ninguna`, `todas`, `alerta`, `alerta,plan_tratamiento`, …); `escenarios-extra.sql` trae los bloques
+       ZIP, una consulta cerrada y una «en curso»). Desde T23f (2026-12-01) **todas las secciones escriben siempre** y
+       `./secciones.sh` ya no se usa; `escenarios-extra.sql` trae los bloques
        de conflicto, fila borrada, licencia vencida y fuera de cartera; `./web-saldos.sh poner|sacar` pone la web con los
        saldos por fecha e id sin cambiar de rama. Al final, `./restaurar.sh` (tiene que decir «igual que antes» en base,
        disco, `.env` y git).
     3. App: `./gradlew devWeb` (http://localhost:8080). Teléfonos: `./gradlew devAndroid -PdevHost=<ip de la Mac>` y el
-       iPhone desde Xcode (`iosApp`) contra la misma IP. **Después de cada `./secciones.sh`, cerrar sesión y volver a
-       entrar** (la app lee las secciones del perfil al iniciar sesión). Si la sesión venía de otro entorno, cerrar sesión.
+       iPhone desde Xcode (`iosApp`) contra la misma IP. Si la sesión venía de otro entorno, cerrar sesión.
 
-    **1. Sin secciones (la 102 igual)** — `./secciones.sh ninguna`
-    - [ ] HC de «Paciente Prueba»: la cabecera de una consulta dice «Solo lectura» con el candado y el aviso de la 102;
-          nada se carga ni se edita; «Nueva consulta» abre la vista de la 102 y no crea nada.
+    **1. Sin habilitación por sección (T23f)**
+    - [ ] Con el `.env` local **sin** `SALUD360_SECCIONES_ESCRITURA`: las cinco secciones se editan y ninguna tarjeta dice
+          «Solo lectura»; la cabecera dice «N cambios sin enviar» o «Todo enviado a la web»; «Nueva consulta» crea.
+    - [ ] Con la API apagada en una rama sin la escritura (o una ruta renombrada a mano y vuelta atrás): lo cargado queda «En
+          espera: la web todavía no acepta cambios desde la app» y sale al volver la API; nada se toma como «ya no existe».
     - Sin URL de odontología (la 101 como siempre): cubierto por tests (`OdontologiaSinEnvioTest`,
       `HcBackendsSoloLecturaTest`); no se prueba a mano (no usar `-Pentorno=release`: apunta a producción).
 
-    **2. Cada sección encendida de a una** — `./secciones.sh alerta`, después `plan_tratamiento`, `trabajo_realizado`,
-    `odontograma`, `radiografias` (cerrar sesión y entrar entre una y otra)
-    - [ ] La sección encendida se edita; las otras dicen «Solo lectura» en su tarjeta y no se editan; la cabecera de la
-          consulta ya no dice «Solo lectura»: dice «N cambios sin enviar» o «Todo enviado a la web».
+    **2. Cada sección**
     - [ ] Alerta: SI/NO y descripción; al rato (unos 4 s) «Falta enviar» → «Enviando» → nada; la web (y la base) la tienen.
     - [ ] Plan: alta (con la fecha de hoy del dispositivo), cambiar la fecha, marcar completado y editar el texto: cada
           cambio sale por separado y la web cambia solo ese campo; la baja (con confirmación) la borra en la web.
@@ -188,10 +196,10 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
           «El archivo ZIP o RAR no es válido»); borrar una (con confirmación) la borra en la web con su archivo.
     - [ ] Radiografías en Android y en iPhone: el selector de archivos ofrece ZIP y RAR (en iPhone el RAR por extensión);
           galería y cámara siguen solo con imágenes; un ZIP subido desde el teléfono llega a la web.
-    - [ ] Con `./secciones.sh todas`: todo junto; el contador de la cabecera cuenta los envíos de **toda** la HC del paciente
+    - [ ] Todo junto: el contador de la cabecera cuenta los envíos de **toda** la HC del paciente
           (igual en cualquier consulta de él).
 
-    **3. «Nueva consulta»** (con alguna sección encendida)
+    **3. «Nueva consulta»**
     - [ ] Crea una consulta y la abre; en la lista aparece primero con «Falta enviar» hasta que la web la confirma; doble
           toque rápido crea **una sola** (mirar la lista y `salud360_envios`, bloque 5); no hay «continuar en curso»,
           «Guardar y cerrar consulta» ni «Anular».
@@ -217,9 +225,7 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
     - [ ] Editar en la app la fila borrada: «No se pudo enviar: Ese trabajo ya no existe en la web»; al descartar (o al
           «Actualizar» la HC) la fila deja de verse, sin «Ya no figura en la web», y no queda nada sin enviar (RF-41).
 
-    **8. Sección apagada y licencia vencida en espera**
-    - [ ] Con un cambio pendiente de una sección, apagarla (`./secciones.sh` sin ella) **sin** cerrar sesión y volver la
-          señal: «En espera: sección no habilitada»; encenderla, cerrar sesión y entrar (o volver a abrir la HC): sale.
+    **8. Licencia vencida en espera** (la «sección apagada» ya no existe, T23f)
     - [ ] Bloque 3 (licencia vencida) con un cambio pendiente: «En espera: licencia de odontología vencida»; con «Volver» y al
           volver a abrir la HC o iniciar sesión, sale.
 
@@ -230,14 +236,14 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
           al terminar (`./restaurar.sh` también lo saca).
 
     **10. Lo de la 101**
-    - [ ] Lo cargado con la 101 en el dispositivo sigue oculto con cualquier sección encendida y nunca aparece en la web
+    - [ ] Lo cargado con la 101 en el dispositivo sigue oculto con todas las secciones escribiendo y nunca aparece en la web
           (bloque 5 y la historia de la web).
 
-    **11. Paciente nuevo sin ficha (T23c)** — con alguna sección encendida; DNI inventados que no estén en la base local
+    **11. Paciente nuevo sin ficha (T23c)** — DNI inventados que no estén en la base local
     - [ ] (T23e) Crear un paciente en la app: la HC **no** dice «No hay una ficha de odontología…» ni ningún aviso sobre la
-          ficha (tampoco con `./secciones.sh ninguna`, ni en la lista de pacientes); se ve vacía como un paciente sin
+          ficha (tampoco en la lista de pacientes); se ve vacía como un paciente sin
           consultas. Con un DNI inválido sigue el aviso de la 102.
-    - [ ] Con alguna sección encendida, «Nueva consulta» no pide confirmación: la ficha aparece en la cartera del usuario 3 de la
+    - [ ] «Nueva consulta» no pide confirmación: la ficha aparece en la cartera del usuario 3 de la
           web, después la consulta y lo cargado; la sección queda editable y la próxima cartera no duplica al paciente.
     - [ ] Lo mismo sin señal: al volver, sale ficha → consulta → cambios; doble toque = una ficha y una consulta.
     - [ ] DNI inválido (por ejemplo `123`): no se ofrece crear; aviso de la 102.

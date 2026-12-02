@@ -26,7 +26,6 @@ import com.salud360.core.data.odontologia.ColorCara
 import com.salud360.core.data.odontologia.Cruz
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
 import com.salud360.core.data.odontologia.EstadoPieza
-import com.salud360.core.data.odontologia.MOTIVO_SECCION_NO_HABILITADA
 import com.salud360.core.data.odontologia.OdontogramaPaciente
 import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
 import com.salud360.core.data.odontologia.VinculoPorDni
@@ -60,25 +59,22 @@ import kotlin.test.assertTrue
  * (repositorio → cola → motor real `OdontologiaEnvio` → API → lectura): crear una consulta, la alerta, el plan (alta, cambios de
  * cada campo, baja), el trabajo realizado (una fila con fecha anterior que reordena los saldos, edición y bajas), el odontograma
  * con un conflicto y «Enviar igual», una radiografía PNG y una ZIP (bytes inventados) con su baja, una respuesta perdida que se
- * reintenta con la misma clave sin duplicar (RF-33) y, con `.env`, una sección deshabilitada que deja el envío «En espera» hasta
- * que vuelve (RF-35).
+ * reintenta con la misma clave sin duplicar (RF-33).
  *
  * Se saltea sola sin propiedades: además de las de `HcOdontologiaE2ETest` pide `salud360.test.hc.odontologia.escritura=si`, para
  * que esas no escriban por error. **Solo contra la copia local** (turnos local + la API de odontología en el MAMP), nunca contra
- * producción. Antes: las cinco secciones en `SALUD360_SECCIONES_ESCRITURA` del `.env` de la API, el médico con su número de
+ * producción. Antes (sin nada que configurar en el `.env`: escriben las cinco secciones, RF-3): el médico con su número de
  * turnos y la licencia vigente, un paciente de su cartera **sin alerta, plan ni trabajos** con el DNI de prueba (inventado) y
  * los tokens creados en el turnos local. Deja filas en la web (la consulta, la alerta, el odontograma cambiado y los envíos de
  * `salud360_envios`): se limpian por id (las que imprime al final) y por clave (`odo:e2e104…`) y se restaura el odontograma; ver
- * `memoria/odontologia.md`. Con `salud360.test.hc.odontologia.env` (la ruta del `.env` de la API local) el test cambia esa línea
- * un momento y la vuelve a dejar byte por byte. Nada de eso va en el repo.
+ * `memoria/odontologia.md`. Nada de eso va en el repo.
  *
  * ```
  * ./gradlew :core:data:jvmTest --rerun --no-configuration-cache --tests '*HcOdontologiaEscrituraE2ETest*' \
  *   -Psalud360.test.hc.odontologia=http://localhost:8888/HCPediatria/public_html/odontologia/public/index.php \
  *   -Psalud360.test.hc.odontologia.token=<token en claro del médico de prueba> \
  *   -Psalud360.test.hc.odontologia.dni=<DNI inventado del paciente de prueba> \
- *   -Psalud360.test.hc.odontologia.escritura=si \
- *   -Psalud360.test.hc.odontologia.env=<ruta del .env de la API local>
+ *   -Psalud360.test.hc.odontologia.escritura=si
  * ```
  */
 class HcOdontologiaEscrituraE2ETest {
@@ -86,7 +82,6 @@ class HcOdontologiaEscrituraE2ETest {
     private val token = System.getProperty("salud360.test.hc.odontologia.token").orEmpty()
     private val dni = System.getProperty("salud360.test.hc.odontologia.dni").orEmpty()
     private val escritura = System.getProperty("salud360.test.hc.odontologia.escritura").orEmpty()
-    private val env = System.getProperty("salud360.test.hc.odontologia.env").orEmpty()
     private val dniNuevo = System.getProperty("salud360.test.hc.odontologia.dni.nuevo").orEmpty()
     private val dniCompletar = System.getProperty("salud360.test.hc.odontologia.dni.completar").orEmpty()
 
@@ -142,7 +137,7 @@ class HcOdontologiaEscrituraE2ETest {
 
                 // RF-3: el perfil dice qué secciones escriben; para esta prueba, las cinco.
                 backend.licenciaDelServidor()
-                assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value, "SALUD360_SECCIONES_ESCRITURA tiene que tener las cinco")
+                assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value, "escriben siempre las cinco (RF-3)")
                 val perfil = api.perfil()
                 val medico = TobbIds.medico(perfil.medicoIdTobb)
                 val ficha = assertIs<VinculoPorDni.Vinculado>(pacientes.vinculoPorDni(paciente, ODO)).fichaId
@@ -282,32 +277,8 @@ class HcOdontologiaEscrituraE2ETest {
                 val bajado = assertIs<ArchivoTraido.Listo>(repo.archivoDeRadiografia(repo.radiografias(paciente).single { it.id == IdsOdontologiaWeb.radiografia(delPng.id) }))
                 assertTrue(png.contentEquals(bajado.bytes), "la web guardó los mismos bytes")
 
-                // ---------- RF-35: una sección deshabilitada deja el envío en espera hasta que vuelve ----------
-                val pngId = IdsOdontologiaWeb.radiografia(delPng.id)
-                if (env.isBlank()) {
-                    println("HcOdontologiaEscrituraE2ETest: sin -Psalud360.test.hc.odontologia.env, no se prueba la sección deshabilitada.")
-                    assertTrue(repo.eliminarRadiografia(pngId))
-                    enviar()
-                } else {
-                    val archivoEnv = File(env)
-                    val original = archivoEnv.readBytes()
-                    try {
-                        val sinRadiografias = String(original).lines().joinToString("\n") { linea ->
-                            if (linea.startsWith("SALUD360_SECCIONES_ESCRITURA=")) "SALUD360_SECCIONES_ESCRITURA=" + SECCIONES_ESCRITURA.filter { it != "radiografias" }.joinToString(",") else linea
-                        }
-                        archivoEnv.writeText(sinRadiografias)
-                        assertTrue(repo.eliminarRadiografia(pngId))
-                        enviar()
-                        assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_SECCION_NO_HABILITADA, porPermiso = true), cola.envios(paciente).single().estado)
-                        enviar()
-                        assertEquals(1, pendientes(), "lo que espera un permiso no sale solo")
-                    } finally {
-                        archivoEnv.writeBytes(original)
-                    }
-                    // Al volver a abrir la HC (con permisos) sale.
-                    enviar(conPermisos = true)
-                    assertEquals(0, pendientes())
-                }
+                assertTrue(repo.eliminarRadiografia(IdsOdontologiaWeb.radiografia(delPng.id)))
+                enviar()
                 assertTrue(repo.eliminarRadiografia(IdsOdontologiaWeb.radiografia(radiografias.single { it.nombreOriginal == "e2e.zip" }.id)))
                 enviar()
                 assertEquals(0, pendientes())
@@ -368,7 +339,7 @@ class HcOdontologiaEscrituraE2ETest {
                     escritura = EscrituraDelRepositorio(cola, escribe = backend::escribe, dispositivo = dispositivo),
                 )
                 backend.licenciaDelServidor()
-                assertTrue(backend.seccionesQueEscriben.value.contains("alerta"), "SALUD360_SECCIONES_ESCRITURA tiene que tener alerta")
+                assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value)
                 val medico = TobbIds.medico(api.perfil().medicoIdTobb)
                 val sinVincular = assertIs<VinculoPorDni.SinVincular>(pacientes.vinculoPorDni(paciente, ODO), "el DNI nuevo no tiene ficha")
                 assertEquals(MotivoSinVinculo.SIN_FICHA, sinVincular.motivo)

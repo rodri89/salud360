@@ -131,9 +131,8 @@ class OdontologiaBackendTest {
 
     private fun conBackend(
         vincular: Boolean = true,
-        /** Spec 104: con la API de escritura (y la cola) y las secciones que escriben en la app. */
+        /** Spec 104: con la API de escritura (y la cola); escriben siempre las cinco secciones (RF-3). */
         escritura: Boolean = false,
-        seccionesApp: List<String> = SECCIONES_ESCRITURA,
         bloque: suspend Contexto.() -> Unit,
     ) {
         val archivo = File.createTempFile("salud360-odo-backend", ".db").also { it.delete() }
@@ -157,7 +156,7 @@ class OdontologiaBackendTest {
                     val reloj = longArrayOf(1_795_200_000_000L)
                     val cola = ColaOdontologia(db) { reloj[0] }
                     val backend = if (!escritura) OdontologiaBackend(db, api, pacientes, ahora = { reloj[0] }, cola = cola)
-                    else OdontologiaBackend(db, api, pacientes, ahora = { reloj[0] }, escritura = EscrituraOdontologiaQueNoSeLlama(), cola = cola, seccionesDeLaApp = seccionesApp)
+                    else OdontologiaBackend(db, api, pacientes, ahora = { reloj[0] }, escritura = EscrituraOdontologiaQueNoSeLlama(), cola = cola)
                     Contexto(db, driver, api, backend, reloj, cola).bloque()
                 } finally {
                     driver.close()
@@ -595,29 +594,19 @@ class OdontologiaBackendTest {
         PerfilOdontologiaDto(licencia = HcLicenciaPropia(vence = "2027-01-31", avisoDesde = "2027-01-01"), seccionesEscritura = secciones.toList())
 
     @Test
-    fun escriben_las_secciones_que_informa_el_perfil_y_tiene_la_app() = conBackend(escritura = true, seccionesApp = listOf("alerta", "odontograma", "radiografias")) {
-        assertEquals(emptyList(), backend.seccionesQueEscriben.value, "antes de preguntar, ninguna")
-        assertTrue(backend.soloLectura)
-        api.perfilRespuesta = { perfilConSecciones("odontograma", "alerta", "plan_tratamiento", "deudores") }
-        backend.licenciaDelServidor()
-        assertEquals(listOf("alerta", "odontograma"), backend.seccionesQueEscriben.value)
+    fun con_la_api_de_escritura_escriben_siempre_las_cinco_aunque_el_perfil_no_informe_ninguna() = conBackend(escritura = true) {
+        // Cambio del 2026-12-01 (RF-3, RF-3b): sin habilitación por sección; ni el perfil ni un .env deciden.
+        assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value)
         assertFalse(backend.soloLectura)
-        assertTrue(backend.escribe("alerta"))
-        assertFalse(backend.escribe("plan_tratamiento"), "la web la habilitó pero la app todavía no")
-        // Si la web las apaga, vuelve la solo lectura.
         api.perfilRespuesta = { perfilConSecciones() }
         backend.licenciaDelServidor()
-        assertTrue(backend.soloLectura)
-        // Un perfil que no se pudo leer no cambia lo que se sabía.
-        api.perfilRespuesta = { perfilConSecciones("alerta") }
-        backend.licenciaDelServidor()
-        api.perfilRespuesta = { throw TobbException(0, "red", "sin red") }
-        backend.licenciaDelServidor()
-        assertEquals(listOf("alerta"), backend.seccionesQueEscriben.value)
+        assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value)
+        assertTrue(SECCIONES_ESCRITURA.all { backend.escribe(it) })
+        assertFalse(backend.escribe("deudores"))
     }
 
     @Test
-    fun sin_api_de_escritura_nada_escribe_aunque_la_web_lo_habilite() = conBackend {
+    fun sin_api_de_escritura_nada_escribe() = conBackend {
         api.perfilRespuesta = { perfilConSecciones("alerta") }
         backend.licenciaDelServidor()
         assertEquals(emptyList(), backend.seccionesQueEscriben.value)

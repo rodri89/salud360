@@ -50,8 +50,9 @@ puede depender del código web que le falta a A; producción con aprobación apa
 
 ## Definiciones
 
-- **Sección habilitada para escribir**: una sección que la escritura ya tiene encendida (RF-3). Las demás siguen como en la
-  102 (solo lectura).
+- **Sección habilitada para escribir**: desde el 2026-12-01, **todas** las secciones de odontología, siempre (RF-3); no
+  hay secciones apagadas. Donde esta spec dice «las secciones habilitadas» se lee «todas las secciones», y los casos
+  «sin secciones habilitadas» o «ninguna sección habilitada» ya no ocurren.
 - **Envío**: lo que la app manda a la web por un cambio del médico (alta, cambio o baja de una fila, guardar la alerta o
   el odontograma, subir o borrar una radiografía, crear una consulta), con una **clave propia del dispositivo** que lo
   identifica para no aplicarlo dos veces.
@@ -72,9 +73,13 @@ puede depender del código web que le falta a A; producción con aprobación apa
   eliminar) y radiografías (subir y eliminar).
 - RF-2: EL SISTEMA guarda cada cambio primero en el dispositivo y lo **envía a la web** como envío; la pantalla muestra
   el cambio enseguida con su estado (RF-30).
-- RF-3: EL SISTEMA (la web y la app) enciende la escritura **por sección**: cada sección escribe solo si está habilitada en
-  la web **y** en la app; una sección no habilitada sigue en solo lectura como en la 102. Se encienden de a una, en este
-  orden: alerta, plan de tratamiento, trabajo realizado, odontograma y radiografías. (Decisión del usuario, 2026-11-22)
+- RF-3: EL SISTEMA (la web y la app) escribe **siempre en todas las secciones de odontología**, como pediatría, sin
+  ninguna habilitación por sección ni en el servidor (variable de entorno) ni en la app (lista en el código): no hace falta
+  tocar el `.env`, limpiar la caché ni publicar la app para encender una sección. Una sección que se agregue en el futuro
+  escribe en cuanto existen su pedido en la API y su pantalla. (Decisión del usuario, 2026-12-01; reemplaza la habilitación
+  por sección del 2026-11-22)
+- RF-3b: EL SISTEMA (la API) informa en el perfil del médico las **cinco secciones siempre** como secciones que escriben,
+  para que una app que todavía lea ese dato vea todo habilitado; la app de esta spec no depende de él.
 - RF-4: EL SISTEMA escribe solo sobre pacientes de la cartera del médico, vinculados (102, RF-20 a RF-29c); un paciente no
   vinculado sigue sin datos de odontología y sin escritura, **salvo la creación de su ficha con «Nueva consulta»
   (RF-70 a RF-79)**. (Cambio del 2026-11-30)
@@ -94,8 +99,8 @@ puede depender del código web que le falta a A; producción con aprobación apa
 - RF-11: EL SISTEMA no cierra ni anula consultas de odontología, ni en la web (la web no lo hace) ni en la app: la
   consulta de odontología no ofrece «Guardar y cerrar consulta», «Anular consulta» ni «continuar la consulta en curso».
   (Decisión del usuario, 2026-11-22)
-- RF-12: MIENTRAS ninguna sección esté habilitada, «Nueva consulta» sigue siendo la vista de solo lectura de la 102
-  (RF-54).
+- RF-12: (Sin efecto desde el 2026-12-01: siempre hay secciones que escriben, RF-3; «Nueva consulta» ya no abre la vista
+  de solo lectura de la 102.)
 - RF-13: EL SISTEMA no crea en la web, ni ahora ni después, las consultas de odontología que se crearon solo en el
   dispositivo antes de esta entrega (las cabeceras pendientes que dejó la 101); siguen ocultas (102, RF-53).
 - RF-14: EL SISTEMA lista la consulta creada desde la app junto con las demás consultas de la web del médico (102, RF-41),
@@ -228,7 +233,8 @@ asigna al médico.
   SISTEMA lo conserva en el dispositivo, lo marca «No se pudo enviar: <mensaje de la web>» y ofrece «Reintentar» y
   «Descartar» (descartar lo deja descartado y vuelve a mostrar lo de la web, sin borrar nada de la web).
 - RF-35: SI la falla es transitoria o de permiso que puede cambiar (sin conexión, turnos caído, demasiados pedidos, error
-  del servidor, **sección no habilitada**, licencia vencida, sesión vencida, médico no vinculado o HC no habilitada),
+  del servidor, **la web todavía no acepta cambios desde la app** —un pedido de escritura que el servidor no conoce, por
+  ejemplo la API sin actualizar—, licencia vencida, sesión vencida, médico no vinculado o HC no habilitada),
   ENTONCES EL SISTEMA no lo da por rechazado: lo deja «En espera: <motivo>» y lo vuelve a intentar solo cuando corresponde
   (con esperas crecientes las transitorias; las de permiso, al volver a abrir la HC o iniciar sesión).
 - RF-36: CUANDO un envío se confirma, EL SISTEMA reemplaza lo del dispositivo por lo que devolvió la web (ids de la web,
@@ -278,7 +284,7 @@ asigna al médico.
 
 ### H. Lo que esta spec reemplaza de la 101 y la 102
 
-Mientras una sección está habilitada (RF-3), estos RF valen así (en las no habilitadas, siguen como estaban):
+Desde el 2026-12-01 todas las secciones escriben siempre (RF-3), así que estos RF valen así en todas:
 
 | RF anterior | Decía | Pasa a ser |
 |---|---|---|
@@ -293,6 +299,7 @@ Mientras una sección está habilitada (RF-3), estos RF valen así (en las no ha
 | 102 RF-7 | La API no escribe nada clínico | La API escribe las cinco secciones y las consultas con las reglas de esta spec |
 | 102 RF-59 | Un valor distinto de la web reemplaza lo del dispositivo | No mientras haya un envío pendiente, rechazado o en conflicto de ese dato (RF-38) |
 | 102 RF-71 | La API no cambia nada de lo que la web hace en el navegador | **La web del navegador cambia** su regla de saldo y su pantalla Deudores (RF-63) |
+| 104 RF-3 del 2026-11-22 (decisión 6) | Habilitación por sección en el servidor y en la app, encendidas de a una | Sin habilitación: todas las secciones escriben siempre; el perfil informa las cinco (RF-3, RF-3b); RF-12 sin efecto; «sección no habilitada» ya no existe |
 | 102 RF-24 y RF-26 | Sin ficha con ese DNI en la cartera: no se vincula, no se pide nada y no hay escritura | Con alguna sección habilitada, «Nueva consulta» crea (o asigna) la ficha en la web y vincula (RF-70 a RF-79) |
 | 102 RF-24 y RF-26 (el aviso), **con o sin secciones habilitadas** | Se muestra «No hay una ficha de odontología con el DNI <documento> en tu cartera de la web» arriba de la HC | No se muestra nunca: HC vacía como un paciente sin consultas (RF-79b); los demás motivos de RF-23, RF-25, RF-29c y RF-60 siguen |
 | 102 RF-29b | Nada de los pacientes sale hacia otro servidor | La ficha de un paciente sin ficha se envía a la web de odontología con «Nueva consulta» (RF-71); hacia turnos sigue sin salir nada |
@@ -324,14 +331,15 @@ navegador (RF-63) guardan los saldos con esa misma regla.
 - RNF-6 (riesgo para el plan): el envío diferido de la app (el de pediatría) toma lo pendiente de las especialidades con
   backend; con la escritura de odontología, **no puede empujar las cabeceras de consulta pendientes que dejó la 101**
   (RF-13) ni lo oculto de la 101 (RF-50). El plan define cómo y lo cubre con un test.
-- RNF-7: Los detalles de implementación (esperas crecientes, la forma de la lista de secciones habilitadas, el tope de
-  subida del hosting) los fija el plan.
+- RNF-7: Los detalles de implementación (esperas crecientes, el tope de subida del hosting) los fija el plan.
+- RNF-8: Agregar una sección o una opción nueva no exige tocar el `.env` del servidor, limpiar su caché de configuración ni
+  publicar la app para encenderla (RF-3). (2026-12-01)
 
 ## Dependencias fuera de este repo
 
 - **Laravel de odontología, API** (copia A, rama `salud360-api`, local primero; producción con aprobación aparte): pedidos
   de escritura de la API Salud 360 para las cinco secciones y la creación de consultas, con las reglas de la sección C, la
-  clave de envío (RF-33), el rechazo por cambios más nuevos (RF-40), la habilitación por sección (RF-3), la licencia
+  clave de envío (RF-33), el rechazo por cambios más nuevos (RF-40), el perfil con las cinco secciones (RF-3b), la licencia
   (RF-5) y el recálculo de saldos (RF-23); reglas puras con su test; documentación en `md/API_SALUD360_ODONTOLOGIA.md`;
   prueba por HTTP contra la copia local con limpieza; la **tabla nueva de registro de envíos** (migración aprobada); y la
   medición de los límites de subida del hosting (tamaño máximo de archivo y de pedido) para que entren 50 MB.
@@ -362,7 +370,9 @@ navegador (RF-63) guardan los saldos con esa misma regla.
   ingreso (RF-35).
 - Médico que pierde el vínculo o la HC con envíos pendientes: quedan «En espera: <motivo>» sin perderse (RF-35).
 - Licencia que vence con envíos pendientes: quedan «En espera» hasta que se renueve (RF-5).
-- Sección que el administrador apaga con envíos pendientes: quedan «En espera: sección no habilitada» (RF-35).
+- App nueva publicada contra un servidor que todavía no tiene la escritura (pedido desconocido): los envíos quedan «En
+  espera: la web todavía no acepta cambios desde la app» y salen cuando el servidor se actualiza; nunca se toman como «ya
+  no existe en la web» (RF-35, RF-41).
 - Paciente que sale de la cartera con envíos pendientes: «No se pudo enviar: el paciente ya no está en tu cartera» (RF-34).
 - Radiografía de 50 MB sin señal: queda pendiente si entra en el almacenamiento del dispositivo; si no, el aviso de la 101
   (RF-23b) y no se agrega. Si el servidor no acepta un archivo de ese tamaño, «No se pudo enviar: el servidor no acepta
@@ -454,3 +464,9 @@ Ninguna (Q1 a Q3 del cambio del 2026-11-30 resueltas por el usuario; ver histori
   planificador: en su lugar nada, la HC vacía como la de un paciente sin consultas; RF-79 deja de mostrar «La ficha de
   odontología se crea en la web al enviar la primera consulta» (también es un aviso sobre la ficha); los demás motivos
   siguen. (El pedido citaba la 102 RF-23; el aviso es el de RF-24, RF-23 es el del DNI inválido y sigue.) Total: 55 RF.
+- 2026-12-01 (usuario: «no quiero ir encendiendo asi, porque si el dia de mañana agrego opciones tengo que tocar el env y
+  hacer un clear cache, que se pueda de una»): **se revierte la decisión 6 del 2026-11-22**: sin habilitación por
+  sección; todas las secciones escriben siempre, como pediatría (RF-3 reescrito, RF-3b nuevo, RF-12 sin efecto, RNF-8;
+  definición, RF-35, RNF-7, casos límite, dependencias y tabla H ajustados). Criterio del planificador: el perfil informa
+  siempre las cinco secciones; un pedido de escritura que el servidor no conoce (API sin actualizar) queda en espera y no
+  se toma como fila borrada. Total: 56 RF (RF-12 queda sin efecto pero numerado).
