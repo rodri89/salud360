@@ -163,10 +163,17 @@ asigna al médico.
   aviso de «sin ficha», envía la consulta y lo cargado, y desde ahí el paciente es uno vinculado más: lee de la web y
   escribe en las secciones habilitadas. La próxima cartera trae la ficha como ese mismo paciente (102, RF-27), sin
   duplicarlo.
-- RF-79: MIENTRAS la ficha no esté confirmada, la HC del paciente muestra «La ficha de odontología se crea en la web al
-  enviar la primera consulta» en lugar del aviso de la 102, RF-24, y la consulta nueva es editable en las secciones
-  habilitadas (lo cargado espera, RF-77). Con más de una ficha en la cartera (102, RF-25) o sin secciones habilitadas
-  (RF-12), todo sigue como en la 102.
+- RF-79: MIENTRAS la ficha no esté confirmada, la consulta nueva es editable en las secciones habilitadas (lo cargado
+  espera, RF-77) y la HC muestra la consulta en la lista con su estado de envío (RF-14), sin ningún aviso sobre la ficha
+  (RF-79b). Con más de una ficha en la cartera (102, RF-25) o sin secciones habilitadas (RF-12), todo sigue como en la 102,
+  salvo RF-79b. (Ajustado el 2026-12-01)
+- RF-79b: EL SISTEMA **nunca muestra** el motivo «sin ficha» (102, RF-24: «No hay una ficha de odontología con el DNI
+  <documento> en tu cartera de la web»), ni arriba de la HC ni en la lista de pacientes ni en ningún otro lugar, con o sin
+  secciones habilitadas: un paciente sin ficha se ve como una HC de odontología **vacía**, con el mismo texto de lista vacía
+  que un paciente vinculado sin consultas («Todavía no hay consultas de odontología en la web»), sin aviso de error; si hay
+  alguna sección habilitada, «Nueva consulta» crea la ficha (RF-70) y si no, abre la vista de la 102 (RF-12). Los demás
+  motivos siguen igual: DNI inválido (102, RF-23), varias fichas (102, RF-25), ya no vinculado (102, RF-29c), sin
+  conexión, licencia y los de la lectura (102, RF-60). (Decisión del usuario, 2026-12-01)
 
 ### C. Cómo se escribe cada sección (resultado igual al de la web)
 
@@ -287,6 +294,7 @@ Mientras una sección está habilitada (RF-3), estos RF valen así (en las no ha
 | 102 RF-59 | Un valor distinto de la web reemplaza lo del dispositivo | No mientras haya un envío pendiente, rechazado o en conflicto de ese dato (RF-38) |
 | 102 RF-71 | La API no cambia nada de lo que la web hace en el navegador | **La web del navegador cambia** su regla de saldo y su pantalla Deudores (RF-63) |
 | 102 RF-24 y RF-26 | Sin ficha con ese DNI en la cartera: no se vincula, no se pide nada y no hay escritura | Con alguna sección habilitada, «Nueva consulta» crea (o asigna) la ficha en la web y vincula (RF-70 a RF-79) |
+| 102 RF-24 y RF-26 (el aviso), **con o sin secciones habilitadas** | Se muestra «No hay una ficha de odontología con el DNI <documento> en tu cartera de la web» arriba de la HC | No se muestra nunca: HC vacía como un paciente sin consultas (RF-79b); los demás motivos de RF-23, RF-25, RF-29c y RF-60 siguen |
 | 102 RF-29b | Nada de los pacientes sale hacia otro servidor | La ficha de un paciente sin ficha se envía a la web de odontología con «Nueva consulta» (RF-71); hacia turnos sigue sin salir nada |
 | 102, plan (decisión «sin migraciones en el servidor») | El servidor de odontología no tiene tablas nuevas | **Revocada para la 104**: tabla nueva de registro de envíos (RF-33), migración local primero y producción con aprobación aparte |
 
@@ -441,3 +449,8 @@ Ninguna (Q1 a Q3 del cambio del 2026-11-30 resueltas por el usuario; ver histori
   vacíos (regla de RF-73b). Para el paciente ya vinculado (que nunca llamaba al pedido de ficha), RF-75b nuevo con la
   recomendación del planificador: una vez por paciente y dispositivo, con la primera «Nueva consulta» desde la app, como
   envío previo a la consulta que no la frena, idempotente por clave y sin escribir si no hay nada vacío. Total: 54 RF.
+- 2026-12-01 (usuario: «no muestres el label No hay una ficha de odontologia con el DNI en tu cartera de la web»): el
+  aviso de la 102, RF-24, no se muestra nunca, con o sin secciones habilitadas (RF-79b nuevo; tabla H). Criterio del
+  planificador: en su lugar nada, la HC vacía como la de un paciente sin consultas; RF-79 deja de mostrar «La ficha de
+  odontología se crea en la web al enviar la primera consulta» (también es un aviso sobre la ficha); los demás motivos
+  siguen. (El pedido citaba la 102 RF-23; el aviso es el de RF-24, RF-23 es el del DNI inválido y sigue.) Total: 55 RF.

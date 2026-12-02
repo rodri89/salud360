@@ -797,4 +797,8 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
     Restauración igual (base, disco, `.env`, tokens).
   - Batería: `:core:data:jvmTest --rerun` 3233 / 0; odontología 159; clínica 38; Unit de A 428 / 681; `-Pentorno=dev`
     `:composeApp:compileKotlinWasmJs`, `compileAndroidMain`, `compileKotlinIosSimulatorArm64` ok.
+- T23e hecha (2026-12-01, RF-79b): `OdontologiaBackend.traerConsultas` con `SIN_FICHA` (o con la ficha del paciente nuevo en
+  camino) devuelve ninguna consulta sin motivo: la HC se ve vacía («Todavía no hay consultas de odontología en la web»).
+  `avisoDeLaFicha` solo da texto si la web rechazó la ficha. DNI inválido, varias fichas, ya no vinculado y los de la lectura
+  siguen igual. `core:data` 3234 / 0, odontología 159 / 0; composeApp sin compilar (el devWeb contra producción sigue en :8080).
 - Siguiente: T24 (prueba manual del usuario; sumar el paciente sin ficha y el completado) y T25.

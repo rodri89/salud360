@@ -300,25 +300,45 @@ class OdontologiaBackendTest {
     }
 
     @Test
-    fun sin_ficha_y_con_la_ficha_en_camino_el_aviso_es_el_de_la_ficha_que_se_crea() = conBackend(vincular = false) {
-        // Spec 104 (RF-79): en lugar del aviso de la 102 (RF-24).
+    fun sin_ficha_con_la_ficha_en_camino_o_descartada_no_hay_aviso_y_si_la_web_la_rechazo_si() = conBackend(vincular = false) {
+        // Spec 104 (RF-79b): ni «sin ficha» ni «la ficha se crea…»; el rechazo de la ficha sí se dice.
         val hc = HcRepository(db, mapOf(ODO to backend))
         api.fichas = emptyList()
         cola.guardar(EnvioOdontologia("k0", AccionOdontologia.FICHA, paciente, paciente, null, orden = 1))
-        val e = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
-        assertEquals("La ficha de odontología se crea en la web al enviar la primera consulta", hc.motivoDeLaLectura(ODO, "Odontología", e).texto)
+        hc.traerConsultasRemotas(paciente, medico, ODO)
         cola.actualizar(paciente, "k0") { it.copy(estado = EstadoEnvioOdontologia.Descartado) }
-        val e2 = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
-        assertEquals(TextosVinculoOdontologia.sinFicha("30111222"), hc.motivoDeLaLectura(ODO, "Odontología", e2).texto, "descartada: la 102")
+        hc.traerConsultasRemotas(paciente, medico, ODO)
+        cola.actualizar(paciente, "k0") { it.copy(estado = EstadoEnvioOdontologia.Rechazado("hay más de una ficha")) }
+        val e = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
+        assertEquals("No se pudo crear la ficha de odontología en la web: hay más de una ficha", hc.motivoDeLaLectura(ODO, "Odontología", e).texto)
+        assertEquals(0, api.pedidos.count { it.startsWith("historia") })
     }
 
     @Test
-    fun sin_vinculo_el_motivo_es_el_del_paciente_y_no_se_pide_la_historia() = conBackend(vincular = false) {
+    fun sin_ficha_la_hc_se_ve_vacia_sin_aviso_y_no_se_pide_la_historia() = conBackend(vincular = false) {
+        // Spec 104 (RF-79b): un paciente sin ficha es una HC de odontología vacía, como un paciente sin consultas.
         val hc = HcRepository(db, mapOf(ODO to backend))
         api.fichas = emptyList()
-        val e = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
-        assertEquals(TextosVinculoOdontologia.sinFicha("30111222"), hc.motivoDeLaLectura(ODO, "Odontología", e).texto)
+        hc.traerConsultasRemotas(paciente, medico, ODO)
+        assertTrue(backend.traerConsultas(paciente, medico, forzar = true).isEmpty())
         assertEquals(0, api.pedidos.count { it.startsWith("historia") })
+    }
+
+    @Test
+    fun los_demas_motivos_del_paciente_se_siguen_mostrando() = conBackend(vincular = false) {
+        // Spec 104 (RF-79b): DNI inválido, varias fichas y ya no vinculado, con su texto de la 102.
+        val hc = HcRepository(db, mapOf(ODO to backend))
+        api.fichas = listOf(HcPacienteFicha(id = 1, dni = "30111222"), HcPacienteFicha(id = 2, dni = "30111222"))
+        val varias = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
+        assertEquals("varias_fichas", varias.codigo)
+        assertTrue(hc.motivoDeLaLectura(ODO, "Odontología", varias).texto.isNotBlank())
+        db.pacientesQueries.upsertPaciente(Paciente(id = paciente, dni = "12A", nombre = "Ana", apellido = "Prueba").toRow(2, dirty = false))
+        assertEquals("documento_invalido", assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }.codigo)
+        db.pacientesQueries.upsertPaciente(Paciente(id = paciente, dni = "30111222", nombre = "Ana", apellido = "Prueba").toRow(3, dirty = false))
+        api.fichas = emptyList()
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(paciente, ODO, PacientesHcRepository.EXTRA_VINCULO_DESCARTADO, "1").toRow(3, dirty = false))
+        val ya = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
+        assertEquals(TextosVinculoOdontologia.YA_NO_VINCULADO, hc.motivoDeLaLectura(ODO, "Odontología", ya).texto)
     }
 
     @Test
@@ -453,11 +473,10 @@ class OdontologiaBackendTest {
     }
 
     @Test
-    fun sin_ficha_con_ese_dni_no_pide_la_historia_y_dice_el_motivo() = conBackend(vincular = false) {
+    fun sin_ficha_con_ese_dni_no_pide_la_historia_ni_da_motivo() = conBackend(vincular = false) {
+        // Spec 104 (RF-79b): antes, «No hay una ficha de odontología con el DNI…» (102, RF-24); ahora, nada.
         api.fichas = emptyList()
-        val e = assertFailsWith<TobbException> { backend.traerConsultas(paciente, medico) }
-        assertEquals("sin_ficha", e.codigo)
-        assertEquals(TextosVinculoOdontologia.sinFicha("30111222"), e.message)
+        assertTrue(backend.traerConsultas(paciente, medico).isEmpty())
         assertTrue(api.pedidos.none { it.startsWith("historia") })
     }
 

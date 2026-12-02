@@ -75,7 +75,7 @@ const val DATO_FICHA = "ficha_clave"
 const val MOTIVO_FALTA_LA_FICHA = "falta crear la ficha en la web"
 const val MOTIVO_FICHA_NO_CREADA = "la ficha no se creó en la web"
 
-/** RF-79: el aviso de la HC mientras la ficha no esté confirmada, en lugar del de la 102 (RF-24). */
+/** RF-79 (hasta el 2026-12-01): el aviso mientras la ficha no estaba confirmada. Con RF-79b ya no se muestra. */
 const val TEXTO_FICHA_PENDIENTE = "La ficha de odontología se crea en la web al enviar la primera consulta"
 
 /** El código con el que la lectura avisa que la ficha está en camino (`OdontologiaBackend.traerConsultas`). */
@@ -94,10 +94,13 @@ object IdsFichaPendiente {
 fun fichaVigente(envios: List<EnvioOdontologia>): EnvioOdontologia? =
     envios.firstOrNull { it.accion == AccionOdontologia.FICHA && it.estado != EstadoEnvioOdontologia.Descartado }
 
-/** RF-79: el aviso de la HC según cómo va la ficha. */
-fun avisoDeLaFicha(ficha: EnvioOdontologia): String = when (val s = ficha.estado) {
+/**
+ * El aviso de la HC según cómo va la ficha: solo si la web la rechazó. Mientras se crea no se dice nada (RF-79b, cambio del
+ * 2026-12-01: antes, [TEXTO_FICHA_PENDIENTE]).
+ */
+fun avisoDeLaFicha(ficha: EnvioOdontologia): String? = when (val s = ficha.estado) {
     is EstadoEnvioOdontologia.Rechazado -> "No se pudo crear la ficha de odontología en la web: ${s.motivo}"
-    else -> TEXTO_FICHA_PENDIENTE
+    else -> null
 }
 
 /** La fecha de nacimiento de una ficha de la web; la vacía de la web (`1000-01-01`, `0000-00-00`) no es una fecha. */

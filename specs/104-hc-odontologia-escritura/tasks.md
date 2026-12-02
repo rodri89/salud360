@@ -3,7 +3,7 @@
 Estado: aprobadas (2026-11-22). T23b y T23c (cambio del 2026-11-30, ficha del paciente nuevo) aprobadas el 2026-11-30, con
 Q4 a Q6 resueltas (plan §8). Plan: [plan.md](plan.md).
 
-28 tareas en seis etapas (T23d, cambio del 2026-12-01), ejecutadas **todo seguido** (Q3): E1 a E6 sin parada intermedia entre servidor y app.
+29 tareas en seis etapas (T23d y T23e, cambios del 2026-12-01), ejecutadas **todo seguido** (Q3): E1 a E6 sin parada intermedia entre servidor y app.
 Servidor: copia A (`/Applications/MAMP/htdocs/HCPediatria/public_html/odontologia/odontologia`), rama `salud360-api`,
 commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsuite Unit`. App: rama `hc_odontologia`,
 `./gradlew`. Nada en producción.
@@ -132,7 +132,13 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
     verde, base limpia y `CHECKSUM TABLE` igual antes y después; commit local. En la app, `completar_ficha` sale una vez por
     paciente vinculado antes de su primera consulta creada desde la app, sin frenarla, con la marca en `paciente_extra`
     (`dirty = 0`) al confirmar, descartar o crear la ficha; tests de `:core:data:jvmTest` en verde y el E2E suma el caso.
-- [ ] **T24. Prueba manual.** RF-1 a RF-79, RNF-1
+- [x] **T23e. Sin el aviso «sin ficha».** RF-79, RF-79b (cambio del 2026-12-01) — hecho 2026-12-01: `core:data` 3234 / 0 y odontología 159 / 0; `core:data` compila para web, Android e iOS (composeApp no se compiló para no tocar el devWeb contra producción)
+  - Hecho cuando: el motivo `SIN_FICHA` no produce ningún texto en la HC, en la lista de pacientes ni en otro lugar (con o
+    sin secciones habilitadas); la HC muestra la lista vacía de un paciente sin consultas; tampoco se muestra «La ficha de
+    odontología se crea en la web…»; DNI inválido, varias fichas, ya no vinculado, sin conexión y licencia siguen con su
+    texto; tests del módulo y de `:core:data:jvmTest` en verde (un test por motivo: se muestra / no se muestra) y compilan
+    web, Android e iOS.
+- [ ] **T24. Prueba manual.** RF-1 a RF-79b, RNF-1
   - Hecho cuando: el usuario (o el reviewer) pasó en `devWeb` y en un teléfono: cada sección encendida de a una, sin
     conexión y vuelta, conflicto con dos pestañas, ZIP, saldos iguales en la app, la web y Deudores, y que nada de la 101
     aparece ni sale.
@@ -228,8 +234,10 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
           (bloque 5 y la historia de la web).
 
     **11. Paciente nuevo sin ficha (T23c)** — con alguna sección encendida; DNI inventados que no estén en la base local
-    - [ ] Crear un paciente en la app: la HC dice «La ficha de odontología se crea en la web al enviar la primera consulta»;
-          «Nueva consulta» no pide confirmación: la ficha aparece en la cartera del usuario 3 de la
+    - [ ] (T23e) Crear un paciente en la app: la HC **no** dice «No hay una ficha de odontología…» ni ningún aviso sobre la
+          ficha (tampoco con `./secciones.sh ninguna`, ni en la lista de pacientes); se ve vacía como un paciente sin
+          consultas. Con un DNI inválido sigue el aviso de la 102.
+    - [ ] Con alguna sección encendida, «Nueva consulta» no pide confirmación: la ficha aparece en la cartera del usuario 3 de la
           web, después la consulta y lo cargado; la sección queda editable y la próxima cartera no duplica al paciente.
     - [ ] Lo mismo sin señal: al volver, sale ficha → consulta → cambios; doble toque = una ficha y una consulta.
     - [ ] DNI inválido (por ejemplo `123`): no se ofrece crear; aviso de la 102.

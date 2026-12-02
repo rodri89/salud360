@@ -4,7 +4,6 @@ import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.data.mappers.toModel
 import com.salud360.core.data.odontologia.queHaceNuevaConsulta
 import com.salud360.core.data.odontologia.fichaParaEnviar
-import com.salud360.core.data.odontologia.TEXTO_FICHA_PENDIENTE
 import com.salud360.core.data.odontologia.QueHaceNuevaConsulta
 import com.salud360.core.data.odontologia.MotivoSinVinculo
 import com.salud360.core.data.ahoraMillis
@@ -382,8 +381,8 @@ class HcOdontologiaEscrituraE2ETest {
                 // RF-79: lo cargado se ve y espera; la HC avisa que la ficha se crea.
                 repo.guardarAlerta(paciente, c1.id, AlertaMedica(true, "Alerta inventada de la ficha nueva E2E"))
                 assertEquals(AlertaMedica(true, "Alerta inventada de la ficha nueva E2E"), repo.alerta(paciente))
-                val aviso = runCatching { backend.traerConsultas(paciente, medico, forzar = true) }.exceptionOrNull()
-                assertEquals(TEXTO_FICHA_PENDIENTE, (aviso as? TobbException)?.message)
+                // RF-79b: sin aviso; la HC se ve vacía mientras la ficha está en camino.
+                assertTrue(backend.traerConsultas(paciente, medico, forzar = true).isEmpty())
 
                 // RF-77, RF-78: la ficha, después las consultas y la alerta; el vínculo queda guardado.
                 motor.enviar(paciente)

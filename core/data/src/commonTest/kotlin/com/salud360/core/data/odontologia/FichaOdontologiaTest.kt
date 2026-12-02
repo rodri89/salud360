@@ -134,7 +134,7 @@ class FichaOdontologiaTest {
         assertNull(fichaVigente(listOf(e("k0", AccionOdontologia.FICHA, "p1", 1, estado = EstadoEnvioOdontologia.Descartado))))
         val pendiente = e("k0", AccionOdontologia.FICHA, "p1", 1)
         assertEquals(pendiente, fichaVigente(listOf(pendiente)))
-        assertEquals("La ficha de odontología se crea en la web al enviar la primera consulta", avisoDeLaFicha(pendiente))
+        assertEquals(null, avisoDeLaFicha(pendiente), "RF-79b: mientras se crea, sin aviso")
         assertEquals(
             "No se pudo crear la ficha de odontología en la web: hay más de una ficha",
             avisoDeLaFicha(pendiente.copy(estado = EstadoEnvioOdontologia.Rechazado("hay más de una ficha"))),

@@ -162,8 +162,8 @@ class OdontologiaBackend internal constructor(
 
     /**
      * Vincula y trae la historia del paciente, y devuelve sus consultas de la web del médico. Sin vínculo lanza
-     * [TobbException] con el código del motivo (`documento_invalido`, `sin_ficha`, `varias_fichas`, `ya_no_vinculado`) y su
-     * texto, sin pedir la historia (RF-26); un error de la API sale tal cual, sin reintento propio, salvo `no_corresponde`, que
+     * [TobbException] con el código del motivo (`documento_invalido`, `varias_fichas`, `ya_no_vinculado`) y su texto, sin pedir
+     * la historia (RF-26); sin ficha con ese DNI devuelve ninguna, sin motivo (spec 104, RF-79b); un error de la API sale tal cual, sin reintento propio, salvo `no_corresponde`, que
      * sale con el texto de RF-29c y **no** descarta el vínculo (lo descarta la cartera).
      */
     override suspend fun traerConsultas(pacienteId: Id, medicoId: Id, forzar: Boolean): List<Consulta> = candado.withLock {
@@ -171,10 +171,15 @@ class OdontologiaBackend internal constructor(
             is VinculoPorDni.Vinculado -> v.fichaId
             is VinculoPorDni.NoSePudo -> throw v.error
             is VinculoPorDni.SinVincular -> {
-                // Spec 104 (RF-79): sin ficha y con la del paciente nuevo en camino, su aviso en lugar del de la 102 (RF-24).
+                // Spec 104 (RF-79b, 2026-12-01): sin ficha (o con la del paciente nuevo en camino) no hay aviso: la HC se ve vacía,
+                // como un paciente sin consultas. Solo se dice si la web rechazó la ficha. Los demás motivos, como en la 102.
                 val enCamino = cola?.envios(pacienteId)?.let(::fichaVigente)
                     ?.takeIf { v.motivo == MotivoSinVinculo.SIN_FICHA || v.motivo == MotivoSinVinculo.YA_NO_VINCULADO }
-                if (enCamino != null) throw TobbException(0, CODIGO_FICHA_PENDIENTE, avisoDeLaFicha(enCamino))
+                if (enCamino != null) {
+                    avisoDeLaFicha(enCamino)?.let { throw TobbException(0, CODIGO_FICHA_PENDIENTE, it) }
+                    return@withLock emptyList()
+                }
+                if (v.motivo == MotivoSinVinculo.SIN_FICHA) return@withLock emptyList()
                 throw TobbException(0, codigoDe(v.motivo), v.mensaje)
             }
         }
