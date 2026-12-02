@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.navigation.NavHostController
 import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.sync.HcClinicaEnvio
+import com.salud360.core.data.sync.OdontologiaEnvio
 import com.salud360.core.data.sync.ObservadorDeConexion
 import com.salud360.core.data.sync.SyncEngine
 import com.salud360.core.ui.components.LoadingIndicator
@@ -44,6 +45,7 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
             val auth = koinInject<AuthRepository>()
             val sync = koinInject<SyncEngine>()
             val envioClinica = koinInject<HcClinicaEnvio>()
+            val envioOdontologia = koinInject<OdontologiaEnvio>()
             val conexion = koinInject<ObservadorDeConexion>()
             val limpieza007 = koinInject<LimpiezaCatalogo007>()
             val sesion by auth.sesion.collectAsState()
@@ -63,6 +65,8 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
                     // HC general, y cada vez que vuelva la conexión también. Sin sesión, ninguno de los dos hace nada.
                     envioClinica.observar(conexion)
                     envioClinica.alAbrirOIniciar()
+                    // Spec 104: lo que quedó en la cola de odontología (también lo que esperaba un permiso).
+                    envioOdontologia.alAbrirOIniciar()
                 } else {
                     sync.detener()
                     envioClinica.dejarDeObservar(conexion)

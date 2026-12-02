@@ -21,6 +21,7 @@ import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.repos.ConfigHcApiRemota
 import com.salud360.core.data.repos.ConfigHcRepository
 import com.salud360.core.data.repos.EnfermedadesRepository
+import com.salud360.core.data.repos.EscrituraDelRepositorio
 import com.salud360.core.data.repos.EstrategiaCartera
 import com.salud360.core.data.repos.HcBackends
 import com.salud360.core.data.repos.HcClinicaBackend
@@ -82,6 +83,8 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single { SyncEngine(get(), get(), get(), get<Settings>().idDelDispositivo()) }
     // Spec 007 (T5): la vigencia de los catálogos del administrador (en Settings, sin migración) y su limpieza única.
     single { VigenciaDelCatalogo(get<Settings>().comoAlmacenDeTexto()) }
+    // Spec 104: la cola de envíos de odontología del dispositivo (en `paciente_extra`, dirty = 0).
+    single { com.salud360.core.data.odontologia.ColaOdontologia(get()) }
     single { LimpiezaCatalogo007(get(), get<Settings>().comoAlmacenDeTexto(), get()) }
     // Clientes de las historias clínicas que ya tienen API propia (`salud360.entorno.*.hc.<codigo>`).
     // Las que no están configuradas siguen guardando solo en el dispositivo, sin cambiar nada.
@@ -107,7 +110,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
                     "pediatria" -> codigo to HcPediatriaBackend(get(), cliente)
                     CodigosHc.GENERAL -> codigo to HcClinicaBackend(get(), cliente, get<PacientesHcRepository>(), turnos = get())
                     // Spec 102: odontología, de solo lectura (sin URL en el entorno, no se registra y queda como en la 101).
-                    OdontologiaRepository.ESPECIALIDAD -> codigo to OdontologiaBackend(get(), cliente, get<PacientesHcRepository>())
+                    OdontologiaRepository.ESPECIALIDAD -> codigo to OdontologiaBackend(get(), cliente, get<PacientesHcRepository>(), cola = get())
                     else -> null
                 }
             }.toMap(),
@@ -173,12 +176,28 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
     // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
+    // Spec 104: el motor de envío de odontología (cola propia; `HcApiSync` no la atiende). Sin URL de odontología no manda nada.
+    single {
+        val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD] as? OdontologiaBackend
+        val pacientes = get<PacientesHcRepository>()
+        com.salud360.core.data.sync.OdontologiaEnvio(
+            get(), get(), backend?.escritura,
+            fichaDe = { p -> pacientes.fichaConocida(p, OdontologiaRepository.ESPECIALIDAD) },
+            archivos = getOrNull<ArchivoStore>(),
+        )
+    }
     single {
         val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
+        val envio = lazy { get<com.salud360.core.data.sync.OdontologiaEnvio>() }
         OdontologiaRepository(
             get(), get(),
-            lecturaDeLaWeb = backend?.soloLectura == true,
+            // Spec 104: con backend (URL en el entorno) se lee de la web, escriba alguna sección o no.
+            lecturaDeLaWeb = backend != null,
             bajarDeLaWeb = backend?.let { b -> { archivo -> b.bajarArchivo("", archivo) } },
+            // Spec 104: las secciones que escriben (la app y la web) encolan su envío; sin backend, como la 101.
+            escritura = (backend as? OdontologiaBackend)?.let { b ->
+                EscrituraDelRepositorio(get(), escribe = b::escribe, dispositivo = get<Settings>().idDelDispositivo(), avisar = { p -> envio.value.avisarCambio(p) })
+            },
         )
     }
     // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen.

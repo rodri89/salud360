@@ -40,6 +40,7 @@ import kotlinx.datetime.LocalDate
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -193,7 +194,8 @@ class OdontologiaSinEnvioTest {
     /** La API de odontología falsa: cartera de una ficha con el DNI del paciente y su historia; anota cada pedido. */
     private class OdontologiaFalsa : OdontologiaApi {
         val pedidos = mutableListOf<String>()
-        override suspend fun perfil(): PerfilOdontologiaDto { pedidos += "perfil"; return PerfilOdontologiaDto() }
+        var perfil = PerfilOdontologiaDto()
+        override suspend fun perfil(): PerfilOdontologiaDto { pedidos += "perfil"; return perfil }
         override suspend fun pagina(desde: Int, limite: Int): PaginaCartera {
             pedidos += "pagina"
             return PaginaCartera(listOf(HcPacienteFicha(id = 7, nombre = "Ana", apellido = "Prueba", dni = DNI, sexo = "F", telefono = "111")), false)
@@ -303,6 +305,55 @@ class OdontologiaSinEnvioTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Spec 104 (RNF-6, RF-13, RF-50): con la escritura encendida, lo de la 101 sigue sin salir por ningún lado
+    // ------------------------------------------------------------------
+
+    @Test
+    fun con_la_escritura_encendida_nada_de_la_101_sale_ni_entra_en_la_cola() = conBase { db, archivos ->
+        val consultas = cargarDeTodo(db, archivos)
+        val api = OdontologiaFalsa().apply {
+            perfil = PerfilOdontologiaDto(
+                licencia = com.salud360.core.data.network.hc.HcLicenciaPropia(vence = "2027-01-31", avisoDesde = "2027-01-01"),
+                seccionesEscritura = com.salud360.core.data.odontologia.SECCIONES_ESCRITURA,
+            )
+        }
+        db.pacientesQueries.upsertPaciente(Paciente(id = paciente, dni = DNI, nombre = "Ana", apellido = "Prueba").toRow(1, dirty = false))
+        val pacientes = PacientesHcRepository(
+            db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(api))), emptyMap(),
+            estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI),
+        )
+        val cola = com.salud360.core.data.odontologia.ColaOdontologia(db)
+        val escritura = EscrituraOdontologiaQueNoSeLlama()
+        val odontologia = OdontologiaBackend(db, api, pacientes, escritura = escritura, cola = cola)
+        odontologia.licenciaDelServidor()
+        assertFalse(odontologia.soloLectura, "las cinco secciones escriben")
+        assertTrue(odontologia.envioPropio)
+        odontologia.traerPacientes(medicoA)
+        odontologia.traerConsultas(paciente, medicoA)
+
+        val hq = db.historiaClinicaQueries
+        val suciasAntes = hq.consultasDirty().lista { it.id }.toSet()
+        assertEquals(consultas.toSet(), suciasAntes, "las cabeceras de la 101 siguen dirty, como estaban")
+        val pediatria = BackendQueNoSeLlama()
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        try {
+            val sync = HcApiSync(db, mapOf(pediatria.especialidad to pediatria, OdontologiaRepository.ESPECIALIDAD to odontologia), archivos, scope)
+            sync.empujarTodo()
+            withTimeout(30_000) { while (job.children.any { it.isActive }) delay(20) }
+        } finally {
+            scope.cancel()
+        }
+        assertEquals(emptyList(), escritura.llamadas, "HcApiSync no escribe en la web de odontología")
+        assertEquals(emptyList(), pediatria.llamadas)
+        assertEquals(suciasAntes, hq.consultasDirty().lista { it.id }.toSet(), "ni toca las cabeceras")
+        assertTrue(hq.registrosDirty().lista { it.id }.isEmpty())
+        assertTrue(cola.pacientesConEnvios().isEmpty(), "nada de la 101 entra en la cola de envío")
+        val cambios = SyncAdapters.todos(db).flatMap { it.dirty() }.filter { it.tabla != "consultas" }
+        assertTrue(cambios.isEmpty(), "SyncEngine mandaría: ${cambios.map { "${it.tabla}/${it.registroId}" }}")
     }
 
     private companion object {

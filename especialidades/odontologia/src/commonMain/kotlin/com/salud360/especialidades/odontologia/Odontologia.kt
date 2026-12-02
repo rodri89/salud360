@@ -1,6 +1,8 @@
 package com.salud360.especialidades.odontologia
 
 import com.salud360.core.data.odontologia.TextosOdontologia as T
+import com.salud360.core.data.repos.HcBackends
+import com.salud360.core.data.repos.OdontologiaBackend
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.model.especialidad.EspecialidadDefinition
 import com.salud360.core.model.especialidad.SeccionDef
@@ -61,4 +63,10 @@ private val renderers: Map<String, SeccionRenderer> = mapOf(
 val odontologiaContribution = EspecialidadContribution(
     odontologia, renderers,
     vistaSinConsulta = { pacienteId, alVolver -> VistaSoloLecturaOdontologia(pacienteId, alVolver) },
+    // Spec 104: la cabecera (envíos que faltan) y «Nueva consulta» con las secciones que escriben.
+    escritura = {
+        EscrituraDeLaHcOdontologia(
+            get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD] as? OdontologiaBackend, get(), get(), get(), get(),
+        )
+    },
 )

@@ -86,11 +86,19 @@ class HcApiClient(
      * Llama a la API y devuelve el objeto JSON. Si responde `ok: false` o un error HTTP lanza [TobbException]
      * con su código, que es lo que permite distinguir "falta vincular al médico" de "se cayó la red".
      */
-    suspend fun pedir(metodo: HttpMethod, ruta: String, params: Map<String, Any?> = emptyMap(), cuerpo: String? = null): JsonObject {
+    suspend fun pedir(
+        metodo: HttpMethod,
+        ruta: String,
+        params: Map<String, Any?> = emptyMap(),
+        cuerpo: String? = null,
+        /** Encabezados propios del pedido (la clave de envío de odontología, spec 104). */
+        encabezados: Map<String, String> = emptyMap(),
+    ): JsonObject {
         val r = try {
             http.request(base + ruta.trimStart('/')) {
                 method = metodo
                 auth(this)
+                encabezados.forEach { (k, v) -> header(k, v) }
                 accept(ContentType.Application.Json)
                 params.forEach { (k, v) -> if (v != null) parameter(k, v) }
                 if (cuerpo != null) { contentType(ContentType.Application.Json); setBody(cuerpo) }
@@ -142,17 +150,21 @@ class HcApiClient(
         nombre: String,
         mime: String,
         bytes: ByteArray,
+        /** Nombre del campo del archivo: `archivo` en la HC general, `imagen` en odontología (como la web, spec 104). */
+        campoArchivo: String = "archivo",
+        encabezados: Map<String, String> = emptyMap(),
     ): JsonObject {
         val r = try {
             http.post(base + ruta.trimStart('/')) {
                 auth(this)
+                encabezados.forEach { (k, v) -> header(k, v) }
                 accept(ContentType.Application.Json)
                 timeout { requestTimeoutMillis = ESPERA_ARCHIVO_MS }
                 setBody(
                     MultiPartFormDataContent(
                         formData {
                             campos.forEach { (k, v) -> append(k, v) }
-                            append("archivo", bytes, Headers.build {
+                            append(campoArchivo, bytes, Headers.build {
                                 append(HttpHeaders.ContentType, mime)
                                 append(HttpHeaders.ContentDisposition, "filename=\"$nombre\"")
                             })
@@ -194,10 +206,13 @@ class HcApiClient(
     }
 
     suspend fun get(ruta: String, params: Map<String, Any?> = emptyMap()): JsonObject = pedir(HttpMethod.Get, ruta, params)
-    suspend fun post(ruta: String, cuerpo: String? = null): JsonObject = pedir(HttpMethod.Post, ruta, emptyMap(), cuerpo)
-    suspend fun put(ruta: String, cuerpo: String? = null): JsonObject = pedir(HttpMethod.Put, ruta, emptyMap(), cuerpo)
+    suspend fun post(ruta: String, cuerpo: String? = null, encabezados: Map<String, String> = emptyMap()): JsonObject =
+        pedir(HttpMethod.Post, ruta, emptyMap(), cuerpo, encabezados)
+    suspend fun put(ruta: String, cuerpo: String? = null, encabezados: Map<String, String> = emptyMap()): JsonObject =
+        pedir(HttpMethod.Put, ruta, emptyMap(), cuerpo, encabezados)
     /** `DELETE`; con [cuerpo] lleva un JSON, igual que un `POST` (la baja de una consulta de la HC general manda `clave` y `dispositivo`). */
-    suspend fun delete(ruta: String, cuerpo: String? = null): JsonObject = pedir(HttpMethod.Delete, ruta, emptyMap(), cuerpo)
+    suspend fun delete(ruta: String, cuerpo: String? = null, encabezados: Map<String, String> = emptyMap()): JsonObject =
+        pedir(HttpMethod.Delete, ruta, emptyMap(), cuerpo, encabezados)
 
     /**
      * POST auth/salir: le pide a la HC que olvide [token] (RF-59). Va por parámetro y no es el de [token]: cuando

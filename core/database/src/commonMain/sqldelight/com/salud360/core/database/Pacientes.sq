@@ -96,6 +96,9 @@ extrasDePaciente: SELECT * FROM paciente_extra WHERE paciente_id = ? AND especia
 upsertPacienteExtra: INSERT OR REPLACE INTO paciente_extra VALUES ?;
 pacienteExtrasDirty: SELECT * FROM paciente_extra WHERE dirty = 1;
 limpiarPacienteExtra: UPDATE paciente_extra SET dirty = 0 WHERE paciente_id = ? AND especialidad = ? AND clave = ?;
+-- Spec 104 (cola de envíos de odontología, en paciente_extra con dirty = 0): sin cambio de esquema.
+extrasConPrefijo: SELECT * FROM paciente_extra WHERE especialidad = ? AND clave LIKE ? AND deleted = 0;
+borrarPacienteExtra: DELETE FROM paciente_extra WHERE paciente_id = ? AND especialidad = ? AND clave = ?;
 
 CREATE TABLE medico_paciente (
     medico_id TEXT NOT NULL,

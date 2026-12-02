@@ -101,6 +101,19 @@ class MotivosOdontologiaTest {
     }
 
     @Test
+    fun la_creada_desde_la_app_se_lista_primero_con_falta_enviar_hasta_que_la_web_la_confirme() {
+        // Spec 104 (RF-14): la `odp-c…` del dispositivo, junto con las de la web; la de otro médico no.
+        val consultas = listOf(
+            c("odw-c43", LocalDate(2026, 11, 22)),
+            c("odp-cabc", LocalDate(2026, 11, 22), remoto = ""),
+            c("odp-cotro", LocalDate(2026, 11, 22), medicoId = "otro", remoto = ""),
+        )
+        val filas = listaDeConsultasDeOdontologia(consultas, medico, vinculado)
+        assertEquals(listOf("odp-cabc", "odw-c43"), filas.map { it.consulta.id })
+        assertEquals(listOf(listOf("Falta enviar"), emptyList()), filas.map { it.etiquetas })
+    }
+
+    @Test
     fun la_que_ya_no_figura_lleva_su_marca_y_sigue_en_la_lista() {
         val extras = vinculado + PacienteExtra("p1", "odontologia", "odo_ausente_odw-c36", "2026-11-20")
         val filas = listaDeConsultasDeOdontologia(listOf(c("odw-c36", LocalDate(2025, 10, 14))), medico, extras)

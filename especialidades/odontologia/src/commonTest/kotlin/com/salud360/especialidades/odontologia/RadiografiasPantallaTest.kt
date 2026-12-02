@@ -1,6 +1,7 @@
 package com.salud360.especialidades.odontologia
 
 import com.salud360.core.data.odontologia.TextosOdontologia as T
+import com.salud360.core.data.odontologia.megasComoLaWeb
 import com.salud360.core.data.repos.Radiografia
 import com.salud360.core.model.hc.Archivo
 import com.salud360.features.hc.platform.ArchivoElegido
@@ -35,12 +36,14 @@ class RadiografiasPantallaTest {
         val filas = inicial.toMutableList()
         val subidas = mutableListOf<Triple<String, String, String>>()
         var fallar = false
+        var rechazo: String? = null
         var alta = 1_000L
         var espera: CompletableDeferred<Unit>? = null
         override suspend fun leer() = filas.toList()
         override suspend fun agregar(titulo: String, descripcion: String, nombre: String, bytes: ByteArray, fecha: LocalDate): Result<Radiografia> {
             espera?.await()
             if (fallar) return Result.failure(IllegalStateException("cuota llena (simulado)"))
+            rechazo?.let { return Result.failure(IllegalArgumentException(it)) }
             subidas += Triple(titulo, descripcion, nombre)
             val id = "r$alta"
             val nueva = Radiografia(id, titulo, descripcion, alta++, Archivo("a-$id", "p1", "c1", id, "odo_radiografias", nombre, "image/jpeg", bytes.size.toLong()))
@@ -256,5 +259,71 @@ class RadiografiasPantallaTest {
         assertEquals(listOf("vieja"), estado.radiografias.map { it.id })
         datos.espera!!.complete(Unit); runCurrent()
         assertEquals(2, estado.radiografias.size)
+    }
+
+    // ---------- Spec 104 (T21, RF-26): con la web, también ZIP/RAR hasta 50 MB y los textos de la web ----------
+
+    private val zip = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 1, 2, 3)
+
+    private fun TestScope.estadoConLaWeb(datos: DatosFalsos): Pair<EstadoRadiografias, AvisosBreves> {
+        val avisos = AvisosBreves(this)
+        val estado = EstadoRadiografias(this, datos, hoy = { hoy }, avisos, conLaWeb = true)
+        estado.recargar()
+        runCurrent()
+        return estado to avisos
+    }
+
+    @Test
+    fun con_la_web_un_zip_se_sube() = runTest {
+        val datos = DatosFalsos()
+        val (estado, avisos) = estadoConLaWeb(datos)
+        estado.elegir(ArchivoElegido("estudio.zip", zip))
+        estado.subir(); runCurrent()
+        assertEquals(listOf(Triple("", "", "estudio.zip")), datos.subidas)
+        assertEquals(AvisoBreve(T.RADIOGRAFIA_SUBIDA, esError = false), avisos.actual)
+    }
+
+    @Test
+    fun con_la_web_los_avisos_son_los_de_la_web_en_su_orden() = runTest {
+        val datos = DatosFalsos()
+        val (estado, avisos) = estadoConLaWeb(datos)
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve("Debe seleccionar un archivo", esError = true), avisos.actual)
+        estado.elegir(ArchivoElegido("IMG_0001.HEIC", heic))
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve("El archivo debe ser JPG, JPEG, PNG, ZIP o RAR. Extensión recibida: heic", esError = true), avisos.actual)
+        val grande = ByteArray(53_477_376).also { zip.copyInto(it) }
+        estado.elegir(ArchivoElegido("grande.rar", grande))
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve("El archivo no puede ser mayor a 50MB. Tamaño actual: ${megasComoLaWeb(53_477_376)}MB", esError = true), avisos.actual)
+        estado.elegir(ArchivoElegido("falso.zip", "%PDF-1.4".encodeToByteArray()))
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve("El archivo ZIP o RAR no es válido", esError = true), avisos.actual)
+        assertTrue(datos.subidas.isEmpty())
+    }
+
+    @Test
+    fun con_la_web_el_rechazo_del_repositorio_se_muestra_con_su_texto_y_si_no_entra_en_el_dispositivo_el_aviso_de_la_101() = runTest {
+        val datos = DatosFalsos().apply { rechazo = "El archivo ZIP o RAR no es válido" }
+        val (estado, avisos) = estadoConLaWeb(datos)
+        estado.elegir(ArchivoElegido("estudio.zip", zip))
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve("El archivo ZIP o RAR no es válido", esError = true), avisos.actual)
+        datos.rechazo = null
+        datos.fallar = true
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve(T.ERROR_GUARDAR_RADIOGRAFIA, esError = true), avisos.actual, "RF-23b: no entra en el dispositivo, no se agrega")
+        assertTrue(estado.radiografias.isEmpty())
+        assertEquals("estudio.zip", estado.elegida?.nombre)
+    }
+
+    @Test
+    fun sin_la_web_un_zip_se_sigue_rechazando_como_la_101() = runTest {
+        val datos = DatosFalsos()
+        val (estado, avisos) = estado(datos)
+        estado.elegir(ArchivoElegido("estudio.zip", zip))
+        estado.subir(); runCurrent()
+        assertEquals(AvisoBreve("Error: El archivo debe ser JPG, JPEG o PNG. Extensión recibida: zip", esError = true), avisos.actual)
+        assertTrue(datos.subidas.isEmpty())
     }
 }

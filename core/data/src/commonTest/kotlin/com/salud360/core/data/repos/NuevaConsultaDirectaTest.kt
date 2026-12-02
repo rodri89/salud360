@@ -6,6 +6,7 @@ import com.salud360.core.data.repos.AlLlegarConNuevaConsulta.ELEGIR_TIPO
 import com.salud360.core.data.repos.AlLlegarConNuevaConsulta.ESPERAR
 import com.salud360.core.data.repos.AlLlegarConNuevaConsulta.NADA
 import kotlin.test.Test
+import kotlinx.coroutines.async
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -60,5 +61,30 @@ class NuevaConsultaDirectaTest {
         assertFalse(nuevaConsultaAbreVista(tieneVista = false, leeDeLaWeb = true, soloLecturaConLaWeb = false))
         assertFalse(nuevaConsultaAbreVista(tieneVista = true, leeDeLaWeb = true, soloLecturaConLaWeb = false))
         assertFalse(nuevaConsultaAbreVista(tieneVista = false, leeDeLaWeb = false, soloLecturaConLaWeb = false))
+    }
+
+    // ---------- Spec 104 (RF-10 a RF-12) ----------
+
+    @Test
+    fun conAlgunaSeccionQueEscribeCreaLaConsultaPropiaYNoAbreLaVista() {
+        assertEquals(AlLlegarConNuevaConsulta.CREAR_PROPIA, alLlegarConNuevaConsulta(false, false, 1, conVistaSinConsulta = true, creaPropia = true), "no hace falta esperar a la base")
+        assertEquals(AlLlegarConNuevaConsulta.CREAR_PROPIA, alLlegarConNuevaConsulta(true, true, 1, conVistaSinConsulta = true, creaPropia = true), "no hay «continuar en curso»")
+        assertEquals(AlLlegarConNuevaConsulta.ABRIR_VISTA, alLlegarConNuevaConsulta(true, false, 1, conVistaSinConsulta = true, creaPropia = false), "sin secciones, la vista de la 102")
+    }
+
+    @Test
+    fun unDobleToqueCreaUnaSola() = kotlinx.coroutines.test.runTest {
+        val una = UnaALaVez()
+        var creadas = 0
+        val espera = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val primera = async { una.correr { espera.await(); ++creadas } }
+        testScheduler.runCurrent()
+        assertTrue(una.ocupada)
+        assertEquals(null, una.correr { ++creadas }, "el segundo toque no hace nada")
+        espera.complete(Unit)
+        assertEquals(1, primera.await())
+        assertEquals(1, creadas)
+        assertEquals(false, una.ocupada)
+        assertEquals(2, una.correr { ++creadas }, "después se puede crear otra")
     }
 }

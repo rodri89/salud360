@@ -21,6 +21,8 @@ data class PerfilOdontologiaDto(
     val hc: String = "",
     @SerialName("medico_id_tobb") val medicoIdTobb: Long = 0,
     val licencia: HcLicenciaPropia? = null,
+    /** Spec 104 (RF-3): las secciones que escriben en la web; vacía (o un servidor viejo, sin el campo) = todo en solo lectura. */
+    @SerialName("secciones_escritura") val seccionesEscritura: List<String> = emptyList(),
 )
 
 @Serializable
@@ -50,6 +52,8 @@ data class AlertaWebDto(
     @SerialName("consulta_id") val consultaId: Long? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    /** Spec 104 (RF-40): la marca con la que la app escribe; si no coincide, la web tiene cambios más nuevos. */
+    val version: String? = null,
 )
 
 /**
@@ -66,6 +70,8 @@ data class OdontogramaWebDto(
     @SerialName("consulta_id") val consultaId: Long? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    /** Spec 104 (RF-40). */
+    val version: String? = null,
 )
 
 /** Una fila de `plan_tratamiento` (orden de la web: fecha descendente). */

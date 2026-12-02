@@ -122,6 +122,9 @@ fun HistoriaClinicaScreen(
     // Spec 102 (RF-54): la vista sin consulta de odontología con la lectura de la web; no se guarda en la ruta (no crea nada).
     val vistaSinConsulta = vm.vistaSinConsulta
     var enVistaSinConsulta by remember { mutableStateOf(false) }
+    // Spec 104 (RF-10 a RF-12): con alguna sección que escribe, «Nueva consulta» crea una consulta; sin ninguna, la vista de la 102.
+    val escritura by vm.estadoDeEscritura.collectAsState()
+    val creandoConsulta by vm.creandoConsulta.collectAsState()
     val color = Salud360Colors.especialidad(especialidad)
     AvisoSeccionesDesconocidas(resuelta)
 
@@ -132,8 +135,9 @@ fun HistoriaClinicaScreen(
         if (!iniciarNueva) return@LaunchedEffect
         val definicion = resuelta?.definicion
         if (definicion == null) return@LaunchedEffect onNuevaConsultaAtendida()
-        when (alLlegarConNuevaConsulta(consultasLeidas != null, consultas.any { it.estado == EstadoConsulta.ABIERTA }, definicion.tiposConsulta.size, vistaSinConsulta != null)) {
+        when (alLlegarConNuevaConsulta(consultasLeidas != null, consultas.any { it.estado == EstadoConsulta.ABIERTA }, definicion.tiposConsulta.size, vistaSinConsulta != null, creaPropia = vm.escribeAlgunaAhora())) {
             AlLlegarConNuevaConsulta.ESPERAR -> return@LaunchedEffect
+            AlLlegarConNuevaConsulta.CREAR_PROPIA -> vm.nuevaConsultaPropia(onAbrirConsulta) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
             AlLlegarConNuevaConsulta.ABRIR_VISTA -> enVistaSinConsulta = true
             AlLlegarConNuevaConsulta.ELEGIR_TIPO -> elegirTipo = true
             AlLlegarConNuevaConsulta.CREAR_DEL_UNICO_TIPO -> vm.nuevaConsulta(definicion.tiposConsulta.first().codigo, onAbrirConsulta)
@@ -233,8 +237,9 @@ fun HistoriaClinicaScreen(
                     }
                 }
             } else if (!elegirTipo && !iniciarNueva && tipos.isNotEmpty()) {
-                PillButton("Nueva consulta", icon = Icons.Default.Add, modifier = if (lectura != null) Modifier.heightIn(min = 48.dp) else Modifier, onClick = {
-                    if (vistaSinConsulta != null) enVistaSinConsulta = true
+                PillButton("Nueva consulta", icon = Icons.Default.Add, modifier = if (lectura != null) Modifier.heightIn(min = 48.dp) else Modifier, enabled = !creandoConsulta, onClick = {
+                    if (escritura.escribeAlguna) vm.nuevaConsultaPropia(onAbrirConsulta) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
+                    else if (vistaSinConsulta != null) enVistaSinConsulta = true
                     else if (tipos.size == 1) vm.nuevaConsulta(tipos.first().codigo, onAbrirConsulta) else elegirTipo = true
                 })
             }

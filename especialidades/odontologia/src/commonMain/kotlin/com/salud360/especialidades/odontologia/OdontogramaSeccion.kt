@@ -1,5 +1,6 @@
 package com.salud360.especialidades.odontologia
 
+import com.salud360.core.data.odontologia.AccionOdontologia
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +54,7 @@ import com.salud360.core.data.odontologia.TextosOdontologia as T
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.model.especialidad.SeccionDef
 import com.salud360.core.ui.components.SectionCard
+import com.salud360.core.ui.components.StatusChip
 import com.salud360.core.ui.components.TextAreaField
 import com.salud360.core.ui.components.TextField
 import com.salud360.features.hc.SeccionContext
@@ -80,7 +82,7 @@ private val BORDE = Color(0xFF616161)
  * Sin leyenda (RF-41).
  */
 @Composable
-fun OdontogramaSeccion(s: SeccionDef, ctx: SeccionContext) = OdontogramaSeccion(s, rememberEntorno(ctx))
+fun OdontogramaSeccion(s: SeccionDef, ctx: SeccionContext) = OdontogramaSeccion(s, rememberEntorno(ctx, "odontograma"))
 
 /** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
 @Composable
@@ -88,7 +90,7 @@ internal fun OdontogramaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
-    val estado = remember(ctx.pacienteId, ctx.consultaId) {
+    val estado = remember(ctx.pacienteId, ctx.consultaId, ctx.soloLectura) {
         EstadoOdontograma(
             scope = ctx.scope,
             ahora = ::ahoraMillis,
@@ -104,10 +106,13 @@ internal fun OdontogramaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val odontograma = estado.odontograma
 
     Column {
-        SectionCard(s.titulo, initiallyExpanded = false) {
+        SectionCard(s.titulo, initiallyExpanded = false, trailing = ctx.etiqueta?.let { e -> { StatusChip(e, MaterialTheme.colorScheme.onSurfaceVariant, pequeno = true) } }) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
             LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
             MarcaDeLaWeb(ausencias.marcaDeOdontograma)
+            // Spec 104 (RF-30): el estado del envío del odontograma.
+            val envios = rememberEnvios(ctx.pacienteId)
+            EnvioDelDato(EnvioDeDato(ctx, datoDeLaAccion(envios, AccionOdontologia.ODONTOGRAMA), envios) { estado.recargar(); ausencias.recargar() })
             // Spec 102 (RF-50): con la lectura de la web los campos son de solo lectura y los gestos no hacen nada.
             TextField(
                 T.TIEMPO_ESTIMADO, odontograma.tiempoEstimado, estado::escribirTiempoEstimado,

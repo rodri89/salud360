@@ -424,4 +424,59 @@ class TrabajoRealizadoTest {
         estado.recargar(); runCurrent()
         assertEquals(listOf("a", "b"), estado.filas.map { it.trabajo.id })
     }
+
+    // ---------- Spec 104 (T20): con la web, montos de hasta 2 decimales en centavos y el monto sin tocar exacto ----------
+
+    private fun TestScope.estadoConLaWeb(datos: DatosFalsos): Pair<EstadoTrabajos, AvisosBreves> {
+        val avisos = AvisosBreves(this)
+        val estado = EstadoTrabajos(this, datos, hoy = { hoy }, avisos, conDecimales = true)
+        estado.recargar()
+        runCurrent()
+        return estado to avisos
+    }
+
+    @Test
+    fun con_la_web_el_alta_acepta_2_decimales_y_los_manda_en_centavos() = runTest {
+        val datos = DatosFalsos()
+        val (estado) = estadoConLaWeb(datos)
+        estado.escribir("Consulta")
+        estado.escribirDebe("1500,5")
+        estado.escribirHaber("0,25")
+        assertEquals(150025L, estado.saldoMostrado, "debe − haber mientras se escribe, en centavos")
+        estado.escribirDebe("1500,555")
+        assertEquals("1500,5", estado.debe, "tres decimales no se aceptan")
+        estado.agregar()
+        runCurrent()
+        assertEquals(150050L, datos.filas.single().debe)
+        assertEquals(25L, datos.filas.single().haber)
+    }
+
+    @Test
+    fun con_la_web_la_edicion_muestra_2_decimales_y_un_monto_sin_tocar_vuelve_exacto() = runTest {
+        val datos = DatosFalsos(listOf(fila("odw-t26", "2025-10-14", debe = 150050, haber = -25050, alta = 26)))
+        val (estado) = estadoConLaWeb(datos)
+        estado.abrirEdicion(datos.filas.single())
+        assertEquals("1500,50", estado.edicion!!.debe)
+        assertEquals("-250,50", estado.edicion!!.haber)
+        estado.escribirEdicion("Texto nuevo")
+        estado.escribirDebeEdicion("1600")
+        estado.guardarEdicion()
+        runCurrent()
+        val editada = datos.ediciones.single()
+        assertEquals(160000L, editada.debe)
+        assertEquals(-25050L, editada.haber, "el haber negativo de la web, sin tocar, vuelve exacto")
+    }
+
+    @Test
+    fun sin_la_web_los_montos_siguen_enteros_como_la_101() = runTest {
+        val datos = DatosFalsos()
+        val (estado) = estado(datos)
+        estado.escribir("x")
+        estado.escribirDebe("1500,5")
+        assertEquals("", estado.debe)
+        estado.escribirDebe("1500")
+        estado.agregar()
+        runCurrent()
+        assertEquals(1500L, datos.filas.single().debe)
+    }
 }

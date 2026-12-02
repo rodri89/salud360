@@ -44,6 +44,7 @@ import com.salud360.core.data.repos.hoy
 import com.salud360.core.model.especialidad.SeccionDef
 import com.salud360.core.ui.components.ConfirmDialog
 import com.salud360.core.ui.components.SectionCard
+import com.salud360.core.ui.components.StatusChip
 import com.salud360.core.ui.components.TextAreaField
 import com.salud360.core.ui.components.TextField
 import com.salud360.features.hc.SeccionContext
@@ -65,7 +66,7 @@ private const val CAMARA = "Cámara"
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RadiografiasSeccion(s: SeccionDef, ctx: SeccionContext) = RadiografiasSeccion(s, rememberEntorno(ctx))
+fun RadiografiasSeccion(s: SeccionDef, ctx: SeccionContext) = RadiografiasSeccion(s, rememberEntorno(ctx, "radiografias"))
 
 /** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
 @Composable
@@ -74,20 +75,21 @@ internal fun RadiografiasSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val archivos = koinInject<ArchivoStore>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
-    val estado = remember(ctx.pacienteId, ctx.consultaId) {
+    val estado = remember(ctx.pacienteId, ctx.consultaId, ctx.soloLectura) {
         EstadoRadiografias(
             ctx.scope, DatosRadiografiasDelRepositorio(repo, archivos, ctx.pacienteId, ctx.consultaId), ::hoy, avisos,
-            soloLectura = ctx.soloLectura,
+            soloLectura = ctx.soloLectura, conLaWeb = ctx.conLaWeb,
         )
     }
     val ausencias = rememberAusencias(ctx, repo)
-    val desdeArchivos = rememberSelectorDeImagen(OrigenImagen.ARCHIVOS, estado::elegir)
+    // Spec 104 (RF-26): con la web, el selector de archivos suma ZIP/RAR (la galería y la cámara siguen con imágenes).
+    val desdeArchivos = rememberSelectorDeImagen(OrigenImagen.ARCHIVOS, estado::elegir, conComprimidos = estado.conLaWeb)
     val desdeGaleria = rememberSelectorDeImagen(OrigenImagen.GALERIA, estado::elegir)
     val desdeCamara = rememberSelectorDeImagen(OrigenImagen.CAMARA, estado::elegir)
     val abrirConElVisor = rememberAbrirArchivo()
 
     Column {
-        SectionCard(s.titulo, initiallyExpanded = false) {
+        SectionCard(s.titulo, initiallyExpanded = false, trailing = ctx.etiqueta?.let { e -> { StatusChip(e, MaterialTheme.colorScheme.onSurfaceVariant, pequeno = true) } }) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
             LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
             // Spec 102 (RF-50): con la lectura de la web no se sube nada; la galería se ve.
@@ -110,7 +112,8 @@ internal fun RadiografiasSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
             if (estado.radiografias.isEmpty()) {
                 Text(T.SIN_RADIOGRAFIAS, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                estado.radiografias.forEach { Tarjeta(it, estado, ausencias.marcaDeFila(it.id), abrirConElVisor) }
+                val envios = rememberEnvios(ctx.pacienteId)
+                estado.radiografias.forEach { Tarjeta(it, estado, ausencias.marcaDeFila(it.id), abrirConElVisor, EnvioDeDato(ctx, it.id, envios) { estado.recargar(); ausencias.recargar() }) }
             }
         }
         AvisoBreveVista(avisos.actual)
@@ -146,6 +149,7 @@ private fun Tarjeta(
     estado: EstadoRadiografias,
     marca: String?,
     abrirConElVisor: suspend (String, String, ByteArray) -> ResultadoDeAbrir,
+    envio: EnvioDeDato,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
         when {
@@ -182,6 +186,8 @@ private fun Tarjeta(
             if (radiografia.descripcion.isNotBlank()) Text(radiografia.descripcion, style = MaterialTheme.typography.bodyMedium)
             Text(fechaHoraDeRadiografia(radiografia), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             MarcaDeLaWeb(marca)
+            // Spec 104 (RF-30): el estado del envío de la radiografía (su alta o su baja).
+            EnvioDelDato(envio)
         }
         if (!estado.soloLectura) IconButton(onClick = { estado.pedirBaja(radiografia) }) {
             Icon(Icons.Default.Delete, contentDescription = "Eliminar radiografía", tint = MaterialTheme.colorScheme.error)

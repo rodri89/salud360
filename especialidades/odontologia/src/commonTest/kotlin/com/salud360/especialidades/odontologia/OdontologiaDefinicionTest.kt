@@ -83,4 +83,11 @@ class OdontologiaDefinicionTest {
         assertTrue(def.fichaExtra.isEmpty())
         assertSame(odontologia, def)
     }
+
+    @Test
+    fun aporta_su_escritura_para_la_cabecera_y_nueva_consulta() {
+        // Spec 104 (RF-10, RF-30, RF-51): la arma `hcFeatureModule` con lo registrado; la vista de la 102 sigue para cuando no escribe ninguna.
+        kotlin.test.assertNotNull(odontologiaContribution.escritura)
+        kotlin.test.assertNotNull(odontologiaContribution.vistaSinConsulta)
+    }
 }

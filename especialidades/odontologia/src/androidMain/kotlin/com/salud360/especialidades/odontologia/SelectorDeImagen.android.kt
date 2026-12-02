@@ -30,14 +30,16 @@ import kotlin.time.Clock
  * en el dispositivo, la opción no aparece.
  */
 @Composable
-actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit): (() -> Unit)? {
+actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit, conComprimidos: Boolean): (() -> Unit)? {
     val context = LocalContext.current
     val elegida by rememberUpdatedState(alElegir)
     val alVolver: (Uri?) -> Unit = { uri -> uri?.let { leerImagen(context, it) }?.let(elegida) }
     return when (origen) {
         OrigenImagen.ARCHIVOS -> {
             val selector = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), alVolver)
-            val abrir: () -> Unit = { selector.launch(TIPOS_IMAGEN.toTypedArray()) }
+            // Spec 104: con la web, también ZIP/RAR (Android suele informar el RAR como `application/octet-stream`; la validación decide).
+            val tipos = if (conComprimidos) tiposDeRadiografia(true) + "application/octet-stream" else TIPOS_IMAGEN
+            val abrir: () -> Unit = { selector.launch(tipos.toTypedArray()) }
             abrir
         }
         OrigenImagen.GALERIA -> {

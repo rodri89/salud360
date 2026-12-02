@@ -70,8 +70,9 @@ class HcBackendsSoloLecturaTest {
                 "pediatria" -> Terna(soloLectura = false, envioPropio = false, administraLicencia = true)
                 // Spec 005: lee y escribe (T23), envía por su cuenta y no administra licencias desde la app (RF-5, RF-66).
                 CodigosHc.GENERAL -> Terna(soloLectura = false, envioPropio = true, administraLicencia = false)
-                // Spec 102: de solo lectura, sin envío propio y sin licencias desde el panel (D1, D5).
-                "odontologia" -> Terna(soloLectura = true, envioPropio = false, administraLicencia = false)
+                // Spec 104: envía por su cuenta (`OdontologiaEnvio`, D1; así `HcApiSync` no la toca) y sin licencias desde el panel (D5);
+                // de solo lectura mientras la web no informe ninguna sección que escriba (recién armada, todavía no preguntó).
+                "odontologia" -> Terna(soloLectura = true, envioPropio = true, administraLicencia = false)
                 else -> fail("el backend de '$codigo' no tiene decidido qué declara: agregarlo acá con su soloLectura, su envioPropio y su administraLicencia")
             }
             assertEquals(esperada, Terna(backend.soloLectura, backend.envioPropio, backend.administraLicencia), "lo que declara '$codigo'")

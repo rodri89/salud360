@@ -54,4 +54,14 @@ class SelectorDeImagenTest {
         assertEquals("foto.jpg", nombreDeFotoComoJpeg(null))
         assertEquals("foto.jpg", nombreDeFotoComoJpeg("  "))
     }
+
+    @Test
+    fun con_la_web_el_selector_suma_zip_y_rar_y_sin_ella_solo_imagenes() {
+        // Spec 104 (RF-26): el selector de archivos suma ZIP/RAR solo cuando la sección escribe en la web.
+        assertEquals(listOf("image/jpeg", "image/png"), tiposDeRadiografia(conComprimidos = false))
+        val conComprimidos = tiposDeRadiografia(conComprimidos = true)
+        kotlin.test.assertTrue(conComprimidos.containsAll(listOf("image/jpeg", "image/png", "application/zip", "application/vnd.rar")))
+        assertEquals("rar", nombreConExtension("estudio", "application/vnd.rar").substringAfterLast('.'))
+        assertEquals("estudio.zip", nombreConExtension("estudio", "application/zip"))
+    }
 }

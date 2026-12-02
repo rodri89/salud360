@@ -36,6 +36,12 @@ import com.salud360.core.data.odontologia.TrabajoConSaldo
 import com.salud360.core.data.odontologia.TrabajoPlan
 import com.salud360.core.data.odontologia.TrabajoRealizado
 import com.salud360.core.data.odontologia.aceptarMonto
+import com.salud360.core.data.odontologia.aceptarMontoDeEntrada
+import com.salud360.core.data.odontologia.saldoDeEntrada
+import com.salud360.core.data.odontologia.textoInicialDeMonto
+import com.salud360.core.data.odontologia.valorDeEdicion
+import com.salud360.core.data.odontologia.valorDeEntrada
+import com.salud360.core.data.odontologia.validarRadiografiaParaEnviar
 import com.salud360.core.data.odontologia.aplicarEdicionPlan
 import com.salud360.core.data.odontologia.aplicarEdicionTrabajo
 import com.salud360.core.data.odontologia.avisosAlAgregarTrabajo
@@ -510,8 +516,9 @@ class DatosTrabajosDelRepositorio(private val repo: OdontologiaRepository, priva
     override suspend fun agregar(fecha: LocalDate, texto: String, debe: Long, haber: Long) =
         repo.agregarTrabajoRealizado(pacienteId, consultaId, fecha, texto, debe, haber)
     override suspend fun eliminar(id: Id) = repo.eliminarTrabajoRealizado(id)
+    // Spec 104 (RF-25): con la web, la consulta de referencia pasa a la consulta desde la que se edita.
     override suspend fun editar(id: Id, fecha: LocalDate, texto: String, debe: Long, haber: Long) =
-        repo.editarTrabajoRealizado(id, fecha, texto, debe, haber)
+        repo.editarTrabajoRealizado(id, fecha, texto, debe, haber, consultaId = consultaId)
 }
 
 /**
@@ -529,6 +536,11 @@ class EstadoTrabajos(
      * autoguarda. Por defecto `false` (la 101, editable).
      */
     val soloLectura: Boolean = false,
+    /**
+     * Spec 104 (RF-24, RF-52): la HC se lee de la web: los montos tienen hasta 2 decimales, se muestran con coma y viajan en
+     * centavos, como las filas de la web. Sin la web (la 101), enteros.
+     */
+    val conDecimales: Boolean = false,
 ) {
     private var trabajos by mutableStateOf(emptyList<TrabajoRealizado>())
 
@@ -574,18 +586,18 @@ class EstadoTrabajos(
     /** RF-61 y RF-67: si el monto no se acepta, queda el anterior y «Saldo» no cambia. */
     fun escribirDebe(nuevo: String) {
         if (soloLectura) return
-        val aceptado = aceptarMonto(nuevo, debe)
+        val aceptado = aceptarMontoDeEntrada(nuevo, debe, conDecimales)
         if (aceptado == debe) return
         debe = aceptado
-        saldoMostrado = saldoMientrasSeEscribe(debe, haber)
+        saldoMostrado = saldoDeEntrada(debe, haber, conDecimales)
     }
 
     fun escribirHaber(nuevo: String) {
         if (soloLectura) return
-        val aceptado = aceptarMonto(nuevo, haber)
+        val aceptado = aceptarMontoDeEntrada(nuevo, haber, conDecimales)
         if (aceptado == haber) return
         haber = aceptado
-        saldoMostrado = saldoMientrasSeEscribe(debe, haber)
+        saldoMostrado = saldoDeEntrada(debe, haber, conDecimales)
     }
 
     /** RF-62 a RF-63: valida en el orden de RF-62c; agrega también con debe y haber en 0; la fecha queda como estaba. */
@@ -601,7 +613,7 @@ class EstadoTrabajos(
         val conDebe = debe
         val conHaber = haber
         intentar(TextosOdontologia.ERROR_AGREGAR_TRABAJO) {
-            val nuevo = datos.agregar(enFecha, conTexto, valorDeMonto(conDebe), valorDeMonto(conHaber))
+            val nuevo = datos.agregar(enFecha, conTexto, valorDeEntrada(conDebe, conDecimales), valorDeEntrada(conHaber, conDecimales))
             trabajos = trabajos + nuevo
             if (texto == conTexto) texto = ""
             if (debe == conDebe) debe = ""
@@ -645,7 +657,9 @@ class EstadoTrabajos(
     fun abrirEdicion(trabajo: TrabajoRealizado) {
         if (soloLectura) return
         if (edicion == null) acciones.empezarEdicion()
-        edicion = EdicionTrabajo(trabajo, trabajo.fecha, trabajo.texto, trabajo.debe.toString(), trabajo.haber.toString())
+        edicion = EdicionTrabajo(
+            trabajo, trabajo.fecha, trabajo.texto, textoInicialDeMonto(trabajo.debe, conDecimales), textoInicialDeMonto(trabajo.haber, conDecimales),
+        )
     }
 
     fun cambiarFechaEdicion(fecha: LocalDate?) {
@@ -661,12 +675,12 @@ class EstadoTrabajos(
     /** RF-69d: las reglas de montos del alta (RF-61). */
     fun escribirDebeEdicion(nuevo: String) {
         if (soloLectura) return
-        edicion = edicion?.let { it.copy(debe = aceptarMonto(nuevo, it.debe)) }
+        edicion = edicion?.let { it.copy(debe = aceptarMontoDeEntrada(nuevo, it.debe, conDecimales)) }
     }
 
     fun escribirHaberEdicion(nuevo: String) {
         if (soloLectura) return
-        edicion = edicion?.let { it.copy(haber = aceptarMonto(nuevo, it.haber)) }
+        edicion = edicion?.let { it.copy(haber = aceptarMontoDeEntrada(nuevo, it.haber, conDecimales)) }
     }
 
     /** RF-76: cerrar sin «Guardar» no cambia nada. */
@@ -683,8 +697,9 @@ class EstadoTrabajos(
             return
         }
         val fecha = abierta.fecha ?: return
-        val debeNuevo = valorDeMonto(abierta.debe)
-        val haberNuevo = valorDeMonto(abierta.haber)
+        // RF-24b: un monto sin tocar vuelve exacto (el repositorio lo manda como vino de la web).
+        val debeNuevo = valorDeEdicion(abierta.debe, abierta.trabajo.debe, conDecimales)
+        val haberNuevo = valorDeEdicion(abierta.haber, abierta.trabajo.haber, conDecimales)
         guardandoEdicion = true
         acciones.lanzar {
             try {
@@ -797,6 +812,11 @@ class EstadoRadiografias(
      * autoguarda. Por defecto `false` (la 101, editable).
      */
     val soloLectura: Boolean = false,
+    /**
+     * Spec 104 (RF-26): la sección escribe en la web: también ZIP/RAR hasta 50 MB, con el orden y los textos de la web. Sin la
+     * web (la 101), solo imágenes con sus textos.
+     */
+    val conLaWeb: Boolean = false,
 ) {
     var radiografias by mutableStateOf(emptyList<Radiografia>())
         private set
@@ -842,7 +862,8 @@ class EstadoRadiografias(
         if (soloLectura) return
         if (subiendo) return
         val imagen = elegida
-        validarRadiografia(imagen?.nombre, imagen?.bytes)?.let {
+        val problema = if (conLaWeb) validarRadiografiaParaEnviar(imagen?.nombre, imagen?.bytes, titulo, descripcion) else validarRadiografia(imagen?.nombre, imagen?.bytes)
+        problema?.let {
             avisos.mostrar(it, esError = true)
             return
         }
@@ -860,7 +881,11 @@ class EstadoRadiografias(
                         if (elegida === imagen) elegida = null
                         avisos.mostrar(TextosOdontologia.RADIOGRAFIA_SUBIDA)
                     }
-                    .onFailure { avisos.mostrar(TextosOdontologia.ERROR_GUARDAR_RADIOGRAFIA, esError = true) }
+                    // Spec 104: el rechazo de la validación de la web llega con su texto; si no entra en el dispositivo, el de la 101 (RF-23b).
+                    .onFailure { e ->
+                        val texto = (e as? IllegalArgumentException)?.message?.takeIf { conLaWeb } ?: TextosOdontologia.ERROR_GUARDAR_RADIOGRAFIA
+                        avisos.mostrar(texto, esError = true)
+                    }
             } finally {
                 subiendo = false
             }

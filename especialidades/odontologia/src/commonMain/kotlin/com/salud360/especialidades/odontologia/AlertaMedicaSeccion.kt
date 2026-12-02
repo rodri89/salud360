@@ -1,6 +1,11 @@
 package com.salud360.especialidades.odontologia
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.salud360.core.data.odontologia.AccionOdontologia
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -15,6 +20,7 @@ import com.salud360.core.data.odontologia.TextosOdontologia as T
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.model.especialidad.SeccionDef
 import com.salud360.core.ui.components.SectionCard
+import com.salud360.core.ui.components.StatusChip
 import com.salud360.core.ui.components.SiNoField
 import com.salud360.core.ui.components.TextAreaField
 import com.salud360.features.hc.SeccionContext
@@ -27,7 +33,7 @@ import org.koin.compose.koinInject
  * de la consulta, así el guardado sigue aunque se cierre la tarjeta. La alerta solo se ve acá (RF-14).
  */
 @Composable
-fun AlertaMedicaSeccion(s: SeccionDef, ctx: SeccionContext) = AlertaMedicaSeccion(s, rememberEntorno(ctx))
+fun AlertaMedicaSeccion(s: SeccionDef, ctx: SeccionContext) = AlertaMedicaSeccion(s, rememberEntorno(ctx, "alerta"))
 
 /** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
 @Composable
@@ -35,7 +41,7 @@ internal fun AlertaMedicaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
-    val estado = remember(ctx.pacienteId, ctx.consultaId) {
+    val estado = remember(ctx.pacienteId, ctx.consultaId, ctx.soloLectura) {
         EstadoAlerta(
             scope = ctx.scope,
             ahora = ::ahoraMillis,
@@ -55,8 +61,13 @@ internal fun AlertaMedicaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
         SectionCard(
             s.titulo,
             initiallyExpanded = false,
-            trailing = if (estado.conAlerta) {
-                { Icon(Icons.Default.Warning, contentDescription = "Alerta médica activa", tint = MaterialTheme.colorScheme.error) }
+            trailing = if (estado.conAlerta || ctx.etiqueta != null) {
+                {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ctx.etiqueta?.let { StatusChip(it, MaterialTheme.colorScheme.onSurfaceVariant, pequeno = true) }
+                        if (estado.conAlerta) Icon(Icons.Default.Warning, contentDescription = "Alerta médica activa", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
             } else {
                 null
             },
@@ -64,6 +75,11 @@ internal fun AlertaMedicaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
             LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
             MarcaDeLaWeb(ausencias.marcaDeAlerta)
+            // Spec 104 (RF-30): el estado del envío de la alerta.
+            val envios = rememberEnvios(ctx.pacienteId)
+            EnvioDelDato(EnvioDeDato(ctx, datoDeLaAccion(envios, AccionOdontologia.ALERTA), envios) { estado.recargar(); ausencias.recargar() })
+            // Spec 104 (RF-75b): si la web rechazó completar la ficha del paciente, acá con «Reintentar» y «Descartar».
+            CompletadoDeLaFicha(ctx, envios)
             // Spec 102 (RF-50): con la lectura de la web, se ve pero no se elige ni se escribe.
             SiNoField(T.ALERTA, estado.alerta.alerta, estado::elegir, enabled = !estado.soloLectura)
             if (estado.conAlerta) {

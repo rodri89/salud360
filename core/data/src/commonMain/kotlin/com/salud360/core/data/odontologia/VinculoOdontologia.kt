@@ -99,7 +99,8 @@ fun completarConFicha(p: Paciente, f: HcPacienteFicha): Paciente {
         nombre = p.nombre.o(f.nombre),
         apellido = p.apellido.o(f.apellido),
         sexo = p.sexo ?: f.sexo?.trim()?.uppercase()?.let { s -> Sexo.entries.firstOrNull { it.name == s } },
-        fechaNacimiento = p.fechaNacimiento ?: f.fechaNacimiento?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+        // La fecha vacía de la web (`1000-01-01`) no es una fecha: no completa nada (spec 104).
+        fechaNacimiento = p.fechaNacimiento ?: fechaDeLaFicha(f.fechaNacimiento),
         telefono = p.telefono.o(f.telefono),
         mail = p.mail.o(f.mail),
         domicilio = p.domicilio.o(f.domicilio),

@@ -5,6 +5,9 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 registros de personas): el repo es público.
 
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+- Spec 104 (transversal, aditivo): `features/hc` tiene `EscrituraDeLaHc` (cabecera con envíos pendientes y «Nueva consulta»
+  que crea), aportada por `EspecialidadContribution.escritura`; `HcApiClient` acepta `encabezados` y `campoArchivo` opcionales;
+  `Pacientes.sq` suma `extrasConPrefijo` y `borrarPacienteExtra` (sin cambio de esquema). Falta T24 (usuario) y producción (plan §9).
 - Ficha del paciente (2026-11-22, transversal, sin spec): al abrirla se leen solo las HC que el médico ve, en paralelo
   (`HcRepository.traerConsultasDeLaFicha`, `repos/LecturaDeLaFicha.kt`) y cada error se muestra nombrando la HC. Arregla la
   causa **probable, no demostrada** de «la primera vez no aparecen las consultas previas» (antes: todas las HC con API, una

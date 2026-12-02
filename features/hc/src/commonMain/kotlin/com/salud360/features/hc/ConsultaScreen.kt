@@ -1,5 +1,6 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.odontologia.textoDePendientes
 import com.salud360.core.data.odontologia.marcasDeConsultaDeOdontologia
 import com.salud360.core.ui.components.EmptyState
 import com.salud360.core.data.hcgeneral.TEXTO_CONSULTA_OCULTA
@@ -184,15 +185,21 @@ fun ConsultaScreen(
                 }
                 // Una HC cuyas secciones se editan también en lectura (odontología) muestra el indicador de guardado (RF-8c); si pasó
                 // entera a solo lectura con la web (spec 102, RF-50b), el candado con «Solo lectura» en cualquier consulta.
-                if (cabeceraDeConsulta(soloLectura, def.seccionesEditablesEnLectura, soloLecturaConLaWeb) == CabeceraDeConsulta.CANDADO) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    StatusChip(
-                        etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb, siempreSoloLectura = soloLecturaConLaWeb),
-                        Color.White,
+                // Spec 104 (RF-30, RF-51): con alguna sección que escribe, en lugar del candado, cuántos envíos faltan del paciente.
+                when (cabeceraDeConsulta(soloLectura, def.seccionesEditablesEnLectura, soloLecturaConLaWeb, ui.escritura.escribeAlguna)) {
+                    CabeceraDeConsulta.CANDADO -> {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
+                        Spacer(Modifier.width(6.dp))
+                        StatusChip(
+                            etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb, siempreSoloLectura = soloLecturaConLaWeb),
+                            Color.White,
+                        )
+                    }
+                    CabeceraDeConsulta.PENDIENTES_DE_ENVIO -> StatusChip(
+                        if (falloLocal) "Error al guardar" else textoDePendientes(ui.escritura.pendientes), Color.White,
                     )
-                } else {
-                    StatusChip(if (falloLocal) "Error al guardar" else guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
+                    CabeceraDeConsulta.INDICADOR_DE_GUARDADO ->
+                        StatusChip(if (falloLocal) "Error al guardar" else guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -208,7 +215,7 @@ fun ConsultaScreen(
         }
 
         // Spec 102 (RF-50b): el aviso de que la HC se consulta y la carga se hace en la web.
-        def.avisoSoloLecturaConLaWeb?.takeIf { soloLecturaConLaWeb }?.let { aviso ->
+        def.avisoSoloLecturaConLaWeb?.takeIf { soloLecturaConLaWeb && !ui.escritura.escribeAlguna }?.let { aviso ->
             Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 

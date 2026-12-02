@@ -29,7 +29,9 @@ import platform.UIKit.UIImagePickerControllerOriginalImage
 import platform.UIKit.UIImagePickerControllerSourceType
 import platform.UIKit.UINavigationControllerDelegateProtocol
 import platform.UIKit.UIViewController
+import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeJPEG
+import platform.UniformTypeIdentifiers.UTTypeZIP
 import platform.UniformTypeIdentifiers.UTTypePNG
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
@@ -47,30 +49,34 @@ import kotlin.time.Clock
  * el controlador que tenga la pantalla arriba.
  */
 @Composable
-actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit): (() -> Unit)? {
+actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit, conComprimidos: Boolean): (() -> Unit)? {
     if (origen == OrigenImagen.CAMARA && !UIImagePickerController.isSourceTypeAvailable(UIImagePickerControllerSourceType.UIImagePickerControllerSourceTypeCamera)) {
         return null
     }
     val controlador = LocalUIViewController.current
     val elegida by rememberUpdatedState(alElegir)
     // Los delegados de UIKit son referencias débiles: el presentador los retiene mientras la pantalla esté.
-    val presentador = remember(origen) { PresentadorDeSelector(origen) { elegida(it) } }
+    val presentador = remember(origen, conComprimidos) { PresentadorDeSelector(origen, conComprimidos) { elegida(it) } }
     return { presentador.abrir(arribaDe(controlador)) }
 }
+
+/** Spec 104: con la web, también ZIP y RAR (el RAR no tiene tipo del sistema: por extensión). */
+private fun tiposDeArchivos(conComprimidos: Boolean): List<UTType> =
+    listOf(UTTypeJPEG, UTTypePNG) + if (conComprimidos) listOfNotNull(UTTypeZIP, UTType.typeWithFilenameExtension("rar")) else emptyList()
 
 internal fun arribaDe(controlador: UIViewController): UIViewController {
     var actual = controlador
     while (true) actual = actual.presentedViewController ?: return actual
 }
 
-private class PresentadorDeSelector(private val origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit) {
+private class PresentadorDeSelector(private val origen: OrigenImagen, private val conComprimidos: Boolean, alElegir: (ArchivoElegido) -> Unit) {
     private val delegadoArchivos = DelegadoArchivos(alElegir)
     private val delegadoFotos = DelegadoFotos(alElegir)
     private val delegadoCamara = DelegadoCamara(alElegir)
 
     fun abrir(desde: UIViewController) {
         val selector: UIViewController = when (origen) {
-            OrigenImagen.ARCHIVOS -> UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeJPEG, UTTypePNG), asCopy = true).also {
+            OrigenImagen.ARCHIVOS -> UIDocumentPickerViewController(forOpeningContentTypes = tiposDeArchivos(conComprimidos), asCopy = true).also {
                 it.delegate = delegadoArchivos
                 it.allowsMultipleSelection = false
             }

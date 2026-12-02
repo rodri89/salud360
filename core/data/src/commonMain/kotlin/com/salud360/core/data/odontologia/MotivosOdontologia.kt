@@ -17,7 +17,9 @@ import com.salud360.core.model.pacientes.PacienteExtra
 // Puro: lo usan `OdontologiaBackend.motivoDeLaLectura`, la cartera (`PacientesHcRepository`) y la historia clínica.
 
 /** Los códigos propios de la API de odontología y del vínculo del paciente (`OdontologiaBackend.traerConsultas`). */
-private val CODIGOS_DEL_PACIENTE = setOf("documento_invalido", "sin_ficha", "varias_fichas", "ya_no_vinculado", OdontologiaBackend.CODIGO_NO_CORRESPONDE)
+private val CODIGOS_DEL_PACIENTE = setOf(
+    "documento_invalido", "sin_ficha", "varias_fichas", "ya_no_vinculado", OdontologiaBackend.CODIGO_NO_CORRESPONDE, CODIGO_FICHA_PENDIENTE,
+)
 
 /**
  * RF-60: por qué no se pudo leer la HC de odontología, nombrándola. Los del paciente (RF-23 a RF-25, RF-29c) ya vienen con su
@@ -50,6 +52,9 @@ fun motivoDeLaCartera(especialidad: String, nombreHc: String, e: TobbException):
 const val ETIQUETA_DE_LA_WEB = "De la web"
 const val ETIQUETA_EN_CURSO = "En curso"
 
+/** Spec 104 (RF-14): la consulta creada desde la app mientras su alta no esté confirmada. */
+const val TEXTO_FALTA_ENVIAR_CONSULTA = "Falta enviar"
+
 /** Debajo del motivo de RF-60: lo del dispositivo sigue oculto (RF-52), lo que se ve es lo traído de la web. */
 const val TEXTO_BAJO_EL_MOTIVO = "Lo ya traído de la web se sigue viendo."
 
@@ -63,16 +68,25 @@ data class FilaDeConsultaWeb(val consulta: Consulta, val fecha: String, val etiq
  */
 fun listaDeConsultasDeOdontologia(consultas: List<Consulta>, medicoSesionId: Id, extras: List<PacienteExtra>): List<FilaDeConsultaWeb> {
     val deOdontologia = extras.filter { it.especialidad == OdontologiaRepository.ESPECIALIDAD }
-    if (deOdontologia.none { it.clave == PacientesHcRepository.EXTRA_HC_PACIENTE_ID && it.valor.isNotBlank() }) return emptyList()
+    // Spec 104 (RF-79): también mientras la ficha del paciente nuevo está en camino (sus consultas `odp-c…`).
+    if (deOdontologia.none { it.clave == PacientesHcRepository.EXTRA_HC_PACIENTE_ID && it.valor.isNotBlank() } && fichaVigente(enviosDeExtras(deOdontologia)) == null) {
+        return emptyList()
+    }
     val ausentes = deOdontologia.filter { it.clave.startsWith(OdontologiaBackend.PREFIJO_MARCA) }
         .map { it.clave.removePrefix(OdontologiaBackend.PREFIJO_MARCA) }.toSet()
+    // Spec 104 (RF-14): también la creada desde la app (`odp-c…`) mientras espera su alta, primero a igual fecha y con «Falta enviar».
     return consultas
-        .filter { esDeLaWebOdontologia(it.id) && it.medicoId == medicoSesionId && it.estado != EstadoConsulta.ANULADA }
-        .sortedWith(compareByDescending<Consulta> { it.fecha }.thenByDescending { remotoIdDeLaWeb(it.id) ?: 0L })
+        .filter { (esDeLaWebOdontologia(it.id) || esPropioOdontologia(it.id)) && it.medicoId == medicoSesionId && it.estado != EstadoConsulta.ANULADA }
+        .sortedWith(
+            compareByDescending<Consulta> { it.fecha }.thenByDescending { esPropioOdontologia(it.id) }.thenByDescending { remotoIdDeLaWeb(it.id) ?: 0L },
+        )
         .map { c ->
             FilaDeConsultaWeb(
                 c, fechaParaMostrar(c.fecha),
-                listOfNotNull(ETIQUETA_EN_CURSO.takeIf { c.estado == EstadoConsulta.ABIERTA }, YA_NO_FIGURA_EN_LA_WEB.takeIf { c.id in ausentes }),
+                listOfNotNull(
+                    TEXTO_FALTA_ENVIAR_CONSULTA.takeIf { esPropioOdontologia(c.id) },
+                    ETIQUETA_EN_CURSO.takeIf { c.estado == EstadoConsulta.ABIERTA }, YA_NO_FIGURA_EN_LA_WEB.takeIf { c.id in ausentes },
+                ),
             )
         }
 }

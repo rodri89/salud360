@@ -447,3 +447,354 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   «Sin consultas registradas», y las de la otra HC aparecen igual. Si con esto el problema sigue, la causa es otra: anotar
   plataforma, tiempos y los pedidos de la pestaña Red.
 
+## Spec 104 (escritura de la HC de odontología hacia la web)
+- Spec, plan y 25 tareas aprobados el 2026-11-22 (Q1 sincronizar A con B, Q2 pedir al hosting si no deja 50 MB, Q3 todo
+  seguido). `_tail_unused.txt` borrado (estaba vacío).
+- T1 hecha (2026-11-22, sin push):
+  - `main` de A: commit local `1b7c5b4` «sincronizar con producción» (sobre `fb6bdbb`), 16 archivos de B: `MedicoController`,
+    `PacienteController`, `AppServiceProvider`, las 5 migraciones de 2025-10, 9 vistas (`deudores` nueva) y `routes/web.php`.
+    Las otras ~40 vistas de B solo difieren por CRLF y no cambian (`text=auto`). Afuera: `.env`, `vendor`, `storage`,
+    `bootstrap/cache`, **todo `public/`** (en A la carpeta pública está fuera del repo, en `odontologia/public`: los assets
+    de B, 68 MB de `img` y `vendor`, no se versionan) y el `.gitignore` de B (más viejo; queda el de A). `config/` es igual.
+  - `salud360-api` rebasada encima, **sin conflictos** (ningún archivo de la API se cruza con la sincronización);
+    `config/salud360.php`, `Kernel.php` y `routes/api.php` idénticos a antes. Hashes nuevos de la 102: `d3430ec` (auth),
+    `29d4a32` (licencia), `39e3a44` (cartera), `b3d40a8` (historia), `ab57678` (radiografías/licencias admin), `7651d4a`
+    (límite por médico), `283b115` (límite por IP); los viejos (`690d2ca` … `51c0f68`) quedan en la rama local
+    `respaldo/salud360-api-antes-104`. Unit 249 tests / 384 aserciones OK.
+  - `main` local y `origin/main` de A siguen divergiendo (ahora 2 y 1): **no se resolvió**.
+  - Curl local: perfil sin token 401 `sin_token`; con token de prueba (user 73) sin vínculo 403 `medico_no_vinculado`;
+    con vínculo temporal (user 3 `medico_id_tobb` 43 → 0) 403 `licencia_vencida` (la licencia local del user 3 vence
+    2026-09-30 y está `activo` 0: para un perfil 200 hay que renovarla en la prueba). Token borrado, `AUTO_INCREMENT` de
+    `salud360_tokens` vuelto a 52, `CHECKSUM` de `users` igual. Web de A 200 (`/login`).
+  - `migrate:status` (solo lectura): las 26 migraciones corridas, ninguna pendiente; la base no tiene migraciones sin archivo.
+  - Límites del PHP que sirve A (MAMP, PHP 7.4.33, `conf/php.ini`): `upload_max_filesize` 128M, `post_max_size` 128M,
+    `memory_limit` 128M, `max_execution_time` 30, `max_input_time` 60, `max_file_uploads` 20 (medido con un archivo temporal
+    en `odontologia/public`, borrado). Dejan 50 MB. **Producción: se mide aparte** (con aprobación; si no deja 50 MB, Q2).
+  - Ojo: `main` (local y `origin/main`) ya versiona dos imágenes en `public/radiografias/` (`1764693076_…png`,
+    `1764693918_…png`); no están en la tabla `radiografias` local. Revisar si son datos reales (decide el usuario).
+- T2 hecha (2026-11-22): commit local `7a35f5f` en `salud360-api`. `SaldosReglas` (`recalcular` → `id => saldo` por fecha
+  y después id, desde 0, en centavos enteros sin bcmath; `cambios` = solo lo distinto de lo guardado; `saldoFinal` para
+  Deudores) y `MontosReglas::validar($valor, $sinTocar)` (nuevo: ≥ 0, ≤ 2 decimales, ≤ 8 enteros, vacío = 0, sale con 2
+  decimales; sin tocar: exacto como vino, solo número y ≤ 8 enteros). Los montos se leen con `HistoriaReglas::monto`.
+  Unit 280 tests / 424 aserciones OK (antes 249/384).
+- T3 hecha (2026-11-22): commit local `59dc0a6` en `salud360-api`. Migración
+  `2026_11_22_000000_create_salud360_envios_table.php` (`id`, `user_id`, `clave` 120, `tipo` 40, `paciente_id`,
+  `respuesta` text JSON `{status, cuerpo}`, timestamps; único `(user_id, clave)`, índice `paciente_id`; utf8mb4).
+  `EnviosReglas` (clave `odo:<dispositivo>:<id local>:<acción>` ≤ 120, acción en minúsculas; `decidir`: aplicar / repetir
+  la respuesta guardada / rechazar si la clave es de otro tipo o paciente; solo se guarda un 2xx) y `EnviosService::aplicar`
+  (escritura + registro en una transacción con `lockForUpdate`; si otro pedido con la misma clave gana, 23000 → se deshace
+  y se devuelve la del ganador; clave de otro envío → 422 `validacion`). Unit 301 tests / 454 aserciones OK.
+  - Probada en una base descartable (`hc_odontologia_t3_descartable`: migrar, `migrate:status`, rollback, borrada) y
+    corrida **sola con `--path`** en `hc_odontologia` (batch 17; `migrate:status` sin pendientes). Servicio probado con un
+    script contra la base local (repetida = misma respuesta sin reescribir; otro tipo = 422; otro médico = otro envío;
+    rechazo y excepción no quedan); filas borradas y `AUTO_INCREMENT` de `salud360_envios` en 1.
+  - Ojo para las fotos de la base: `CHECKSUM TABLE odontogramas` **no es estable** en MySQL 5.7 (columnas JSON; da otro
+    valor en cada lectura sin cambios). Usar `MD5(GROUP_CONCAT(CONCAT_WS('|', …, CAST(cuadrados AS CHAR), CAST(circulos AS
+    CHAR), …) ORDER BY id))` (hoy 2 filas, `3e78831b…`). Las otras 21 tablas dieron igual antes y después; `migrations`
+    cambia solo por la fila nueva.
+- T4 hecha (2026-11-22): commit local `e516bc9`. `config('salud360.secciones_escritura')` = `SALUD360_SECCIONES_ESCRITURA`
+  (texto; sin configurar, ninguna); `EscrituraReglas::secciones` la lee en el orden de RF-3 (alerta, plan_tratamiento,
+  trabajo_realizado, odontograma, radiografias; desconocidas y repetidas afuera). `auth/perfil` suma
+  `perfil.secciones_escritura`; `historia` suma `version` a `alerta` y `odontograma` (`updated_at`, o `created_at`; null sin
+  marcas). `versionVigente` compara para RF-40. Texto de `403 seccion_no_habilitada` con el nombre de la sección
+  (`mensajeNoHabilitada`). Campos agregados: la app ignora lo desconocido (`ignoreUnknownKeys`). Licencia vencida: la sigue
+  frenando el middleware (403 `licencia_vencida`, probado).
+- T5 hecha (2026-11-22): commit local `519a8cf`. `POST api/salud360/consultas` (`EscrituraController::crearConsulta`,
+  cuerpo `paciente_id`, clave en `X-Salud360-Clave`, tipo de envío `consulta_alta`): 422 `validacion` sin clave o sin
+  paciente; 403 `seccion_no_habilitada` sin ninguna sección; 403 `no_corresponde` fuera de la cartera; 201
+  `{ok, consulta}` (como `ConsultasReglas::paraLaApp`). Fila tipo 5, `activo` 1, `es_foto` 0, edad 0, `edad_mostrar` ''; no
+  retoma una en curso ni escribe `medico_infos`. La cartera pasó a `Salud360Controller` (con `FUERA_DE_CARTERA`); CORS acepta
+  `X-Salud360-Clave`. Unit 333 tests / 493 aserciones.
+- Prueba HTTP de T4 y T5 (2026-11-22), contra la copia local: token de prueba (user 73, nombre «Salud360 104 T4T5 prueba»),
+  user 3 con `medico_id_tobb` 43 y licencia id 1 vigente (2027-12-31, `activo` 1), secciones por una línea temporal en el
+  `.env` de A (copia 600 y `cmp` al restaurar). Resultados: perfil `[]` sin configurar y `[alerta, odontograma]` con
+  « odontograma,Alerta,deudores »; versión en la historia (p1 alerta y odontograma, p3 solo odontograma); alta 201, misma
+  clave = misma respuesta sin otra fila, JSON y formulario; licencia vencida y sin vínculo, 403 sin filas;
+  `CHECKSUM medico_infos` igual. Limpieza: consultas por el id de la respuesta guardada y envíos por clave
+  (`odo:pruebaT5:%`), `AUTO_INCREMENT` de `consultas` 45 y `salud360_envios` 1, token borrado y `AUTO_INCREMENT` de
+  `salud360_tokens` 52, user 3 y licencia restaurados exactos (`updated_at` incluido). Foto de la base (método de T3 +
+  `AUTO_INCREMENT` de todas las tablas + tokens de turnos) igual antes y después.
+- Ojo: la licencia local del user 3 hoy está vencida (`activo` 0, vence 2026-09-30, `updated_at` 2026-11-22 13:21:40):
+  para probar hay que ponerla vigente y restaurarla.
+- T6 hecha (2026-11-22): commit local `7b75ead`. `PUT pacientes/{id}/alerta` (`alerta` si/no, `alerta_descripcion` → null
+  si vacía, `consulta_id` pasa a ser la de referencia) y `PUT pacientes/{id}/odontograma` (`cuadrados`/`circulos` objeto o
+  texto JSON, reemplazo entero con `json_encode` como el cast de la web; `tiempo_estimado`/`plan_tratamiento` vacíos = '';
+  `consulta_id` solo en la creación). Ambos con `version` (la leída; null si no había) y `forzar` («Enviar igual»):
+  `409 conflicto` con `version` y el dato actual. Toda escritura exige `consulta_id` de una consulta listada del médico y
+  el paciente (422 si no). Formateadores `HistoriaReglas::alerta/odontograma` (la historia sale idéntica, comparada por
+  `cmp` contra la de antes). Ojo: un objeto vacío `{}` se guarda como `[]` (como la web) y la historia lo devuelve null.
+- T7 hecha (2026-11-22): commit local `f280ae5`. `POST pacientes/{id}/plan` (fecha de la app, sin completar), `PUT plan/{id}`
+  con un solo campo (`fecha`/`completado`/`trabajo_realizar`; tipos de envío `plan_fecha`/`plan_completado`/`plan_texto`),
+  `DELETE plan/{id}` físico. Fila inexistente: `404 no_encontrado` «Ese trabajo ya no existe en la web», salvo el reintento
+  de un envío aplicado (`EnviosService::pacienteDelEnvio`), que repite su respuesta. `HistoriaReglas::plan`.
+- T8 hecha (2026-11-22): commit local `08e2d15`. `POST pacientes/{id}/trabajos`, `PUT trabajos/{id}` (cuatro campos +
+  `consulta_id` que pasa a la de la edición + `debe_sin_tocar`/`haber_sin_tocar`), `DELETE trabajos/{id}`; tras cada uno
+  `SaldosReglas::cambios` se guarda (con `updated_at`, como el `save` de la web) y la respuesta trae `saldos: [{id, saldo}]`
+  de todas las filas por fecha e id. Montos inválidos: 422 «Debe: …» / «Haber: …». `HistoriaReglas::trabajo`. Unit 386 /
+  583.
+- Prueba HTTP de T6–T8 (2026-11-22): pacientes sin datos reales en cada sección (p2 sin alerta ni odontograma para T6; p3 sin
+  plan ni trabajos para T7–T8; no se tocó ninguna fila real). Mismo método que T4/T5 (token «Salud360 104 T6T8 prueba»,
+  user 3 y licencia restaurados exactos, `.env` por copia y `cmp`, `AUTO_INCREMENT` de todas las tablas guardados antes y
+  vueltos a poner); filas por paciente/id, envíos por clave, la consulta auxiliar de T8 por id. Foto (CHECKSUM + hash de
+  `odontogramas` + `AUTO_INCREMENT` + tokens) igual antes y después en las tres; `medico_infos` igual; historia de p1–p3
+  idéntica a la de antes de los cambios. T8: alta con fecha anterior reordenó los saldos (C 500.25, A 1500.25, B 1200.25),
+  edición movió A al final, haber −250.50 sin tocar aceptado exacto, borrado recalculó; saldos de la respuesta = los de la base.
+- Trampas de zsh en los scripts de prueba: `${k:+-H "…"}` pasa un solo argumento (usar arrays); `$K:a…` aplica el
+  modificador `:a` (usar `${K}`).
+- T9 hecha (2026-11-22): commit local `ec33545`. `POST pacientes/{id}/radiografias` (multipart `imagen`, `titulo`,
+  `descripcion`, `consulta_id`) con `RadiografiaSubidaReglas`: orden y textos de B (título/descripción con el Validator de
+  Laravel, mensajes en inglés como B; «Debe seleccionar un archivo»; extensión; 10 MB / 50 MB con `round(MB, 2)`; contenido
+  por **firma** JPEG/PNG o ZIP/RAR, con «MIME type: …» como B). Guarda como B: `<primera carpeta pública>/radiografias/
+  <time>_<uniqid>.<ext original>` (en la copia local, `odontologia/public/radiografias`). `DELETE radiografias/{id}` borra
+  fila y archivo (el archivo después de la transacción). Si la escritura no queda, el archivo se borra. Límite del PHP:
+  `UPLOAD_ERR_INI_SIZE` y `PostTooLargeException` (en `app/Exceptions/Handler.php`, solo `api/salud360/*`) → `413
+  archivo_muy_grande` «El servidor no acepta archivos de ese tamaño». 404 propio «Esa radiografía ya no existe en la web».
+  `ubicar()` pasó a `Salud360Controller`. Probado con JPG, PNG, ZIP de 45 MB, imagen de 11 MB, ZIP de 51,5 MB, txt, jpg y
+  zip falsos, título de 256 y 140 MB (413); MD5 del archivo subido = el original; base y carpeta (MD5 de cada archivo)
+  iguales antes y después.
+- T10 hecha (2026-11-22): commit local `71d0e06`: `md/API_SALUD360_ODONTOLOGIA.md` con la sección «Escritura del médico»,
+  códigos nuevos, qué escribe y qué no, la migración con `--path` y `SALUD360_SECCIONES_ESCRITURA`. Pasada de punta a punta
+  (consulta, alerta con conflicto y versión vigente, odontograma forzado, plan, trabajos con fecha anterior, monto inválido,
+  radiografía JPG/ZIP inválido/borrado, sección apagada, licencia vencida, mismas claves dos veces): 29/29; conteos, CHECKSUM,
+  hash de `odontogramas`, `AUTO_INCREMENT`, tokens y archivos iguales antes y después. Grep del código de la API: `medico_infos`
+  solo en comentarios; DDL solo en la migración aprobada; borrados solo de `plan_tratamiento`, `plan_tratamiento_pagos` y
+  `radiografias` (+ los archivos).
+- T11 hecha (2026-11-22): commit local `eb67a7f` en la rama **`saldos-por-fecha`** de A (sobre `1b7c5b4`, «sincronizar con
+  producción»). `MedicoController`: guardar/actualizar/eliminar `PlanTratamientoPago` recalculan y guardan todos los saldos
+  del paciente por fecha e id (en transacción; solo se guardan las filas que cambian) y `listarDeudores` toma la última fila
+  por fecha e id. **La regla está copiada** en el controlador (`saldosPorFechaEId`, `ultimaFilaPorPaciente` y ayudantes de
+  montos, iguales a `SaldosReglas` + `HistoriaReglas::monto`) para no depender de `salud360-api` y subir un solo archivo;
+  al unir las ramas queda duplicada (aceptado). Test `SaldosPorFechaWebTest` (3). Probado con un script que llama a los
+  métodos como el user 3 (no hay sesión de navegador: la contraseña es de producción), deshecho por id y `AUTO_INCREMENT`;
+  los saldos dieron **idénticos** a la API con el mismo caso (C 500.25, A 1500.25, B 1200.25 → … → B −300.00, A 500.00) y
+  Deudores pasó de la fila de id más alto a la última por fecha (1200.25 en vez de 500.25). Base igual antes y después.
+  **A producción se sube solo `app/Http/Controllers/MedicoController.php` de la rama `saldos-por-fecha`** (hoy el de B es
+  igual al de `main` de A: verificarlo de nuevo antes de subir), con aprobación aparte. La pantalla carga el trabajo
+  realizado ordenado por fecha e id (`cargarPlanTratamientoPago`, ya era así); tras agregar con fecha anterior, la tabla
+  muestra los saldos nuevos de las otras filas recién al recargar (como hoy).
+- Estado de A: `salud360-api` (T2–T10, sin push), `saldos-por-fecha` (T11), `main` con «sincronizar con producción»;
+  rama local `respaldo/salud360-api-antes-104`. Con T11 cierra la parte del servidor y la web de la 104.
+- T12 hecha (2026-11-22, sin commit): `odontologia/EscrituraOdontologia.kt` (puro). `SECCIONES_ESCRITURA` y
+  `seccionesQueEscriben(app, servidor)`; `AccionOdontologia` (códigos = tipos de envío del servidor, con su sección); ids
+  `odp-c/p/t/r` (`IdsOdontologiaPropios`, `esPropioOdontologia`); `claveDeEnvio(dispositivo, idLocal, accion, secuencia?)`
+  → `odo:<disp>:<id>[.<n>]:<acción>` ≤ 120 (acorta el dispositivo); `EnvioOdontologia` y `EstadoEnvioOdontologia`
+  (Pendiente, Enviando, EnEspera(motivo, porPermiso), Rechazado, Conflicto(version), Descartado; serializables) — propio, no
+  el `EstadoEnvio` compartido de la HC general (no tiene «Enviando» ni conflicto); `clasificarErrorOdontologia`; textos
+  `MOTIVO_*` de la spec; `estadoVisible`, `pendientesDelPaciente`, `seDejaPisar`; `sumarALaCola` (junta solo lo que nunca
+  salió: reemplaza alerta/odontograma/campo del plan/fila del trabajo, suma cambios a un alta `odp-` sin salir, la baja de un
+  `odp-` sin salir saca todo sin mandar nada); `planDeEnvio(envios, conPermisos)` (orden de carga, el alta de la consulta
+  antes que lo que cuelga de ella, bloqueados «falta crear la consulta» / «la consulta no se creó en la web»);
+  `datosDeAlerta`; `odontogramaParaLaWeb` (las 52 piezas, inversa de `odontogramaDeLaWeb`); montos
+  `aceptarMontoConDecimales` (8 enteros, 2 decimales, coma o punto), `centavosDeEntrada`, `montoParaLaWeb`,
+  `montoParaEnviar` (sin tocar = el original exacto); `validarRadiografiaParaEnviar` (orden y textos de B, ZIP/RAR 50 MB,
+  firmas). `EscrituraOdontologiaTest` 28 (rojo: 369 errores sin la implementación; un test esperaba que saliera un alta en
+  espera de permiso y se corrigió: sale solo con `conPermisos`).
+- T13 hecha (2026-11-22, sin commit): `odontologia/ColaOdontologia.kt`: un envío por fila de `paciente_extra`
+  (`odontologia`, clave `odo_envio_<clave>`, JSON), `dirty = 0`; `envios`/`observar`/`envio`/`guardar`/`actualizar`/
+  `quitar`/`pacientesConEnvios`/`sumar` (en transacción con `sumarALaCola`); una fila ilegible se saltea. Dos consultas nuevas
+  en `Pacientes.sq` (compartido, aditivo, **sin cambio de esquema**): `extrasConPrefijo` y `borrarPacienteExtra`. Revisado que
+  ningún lector de `paciente_extra` confunde las filas nuevas (todos buscan claves o prefijos propios). `ColaOdontologiaTest` 6
+  (rojo: 26 errores), incluido reabrir la base y que lo de la 101 (`registro_clinico`, sigue `dirty`) y la ficha de la 102 no
+  cambian.
+- T14 hecha (2026-11-22, sin commit): `network/hc/OdontologiaEscrituraApi.kt` (interfaz + `OdontologiaEscrituraApiRemota`):
+  los 11 pedidos de T5–T9 con `X-Salud360-Clave`, `CambioDelPlan`, `TrabajoEscritoDto`/`BajaConSaldosDto`/`SaldoWebDto`,
+  `tipoDeRadiografia`; radiografía multipart con el campo `imagen`. Cambio compartido mínimo en `HcApiClient` (aditivo, con
+  valores por defecto: pediatría y HC general igual): `encabezados` en `pedir`/`post`/`put`/`delete` y `subir`, y
+  `campoArchivo` en `subir` (por defecto `archivo`). `version` agregado a `AlertaWebDto` y `OdontogramaWebDto` (102,
+  aditivo). `OdontologiaEscrituraApiTest` 12 (rojo: 38 errores; servidor `HttpServer` local): cada pedido, clave, cuerpo JSON,
+  multipart, y 409/413 (también en HTML)/422/403/404/red mapeados con `clasificarErrorOdontologia`.
+- Batería tras T12–T14: `./gradlew :core:data:jvmTest --rerun` 3155 tests, 0 fallas; `:core:data:compileKotlinWasmJs
+  --rerun` ok. Nada de esto está conectado todavía (ni `DataModule` ni la pantalla): eso es T15–T17.
+- T15 hecha (2026-11-22, sin commit): `sync/OdontologiaEnvio.kt`. `avisarCambio(paciente)` solo programa (4 s después del
+  último cambio, cada cambio vuelve a contar); `enviar(paciente, conPermisos)` con candado (uno a la vez), en el orden de
+  `planDeEnvio`, releyendo cada envío (pudo repuntarse), corta en la primera falla; transitorias → reintento 15 s / 1 min /
+  5 min / cada 5 min (misma clave); permiso → solo con `alAbrirLaHc` / `alAbrirOIniciar`; `reintentar`, `enviarIgual`
+  (`forzar`), `descartar`. Confirmación en **una transacción** con `cola.quitar`: consulta `odp-c` → `odw-c` (la vieja
+  `deleted = 1`) y repunta registros, archivos y la cola; plan/trabajo/radiografía `odp-` → `odw-` (y los envíos siguientes de
+  ese dato); alerta/odontograma con su versión, y la versión nueva pasa a lo que sigue en la cola del mismo dato; saldos de
+  todas las filas que devolvió la web; bajas como `deleted = 1` (la radiografía borra la copia del archivo). Sin API no
+  manda; sin ficha, «En espera» (permiso). Los armadores de filas de la web (`filaDeAlertaWeb`, `filaDeOdontogramaWeb`,
+  `filaDePlanWeb`, `filaDeTrabajoWeb`, `filaDeRadiografiaWeb`, internos en `OdontologiaBackend.kt`) salieron de `aplicar` y
+  los usan la lectura y el motor (misma salida). `OdontologiaEnvioTest` 15 con `runTest` (reloj virtual, sin dormir).
+- T16 hecha (2026-11-22, sin commit): `OdontologiaBackend` con `escritura` (API de escritura), `cola` y `seccionesDeLaApp`
+  (`SECCIONES_ESCRITURA_APP`, hoy las cinco: **antes de publicar dejar solo las probadas**, plan §7). `seccionesQueEscriben`
+  (StateFlow) = perfil (`secciones_escritura`, campo nuevo de `PerfilOdontologiaDto`) ∩ app, actualizado en cada
+  `licenciaDelServidor` (un perfil que falla no lo cambia; sin API de escritura, ninguna); `escribe(seccion)`; `soloLectura`
+  = ninguna sección escribe (dinámico; el booleano compartido es uno solo, por sección decide `escribe`); `envioPropio =
+  true`. La lectura (`aplicar`) no pisa un dato con envío pendiente, enviando, en espera, rechazado o en conflicto
+  (`seDejaPisar`), sí lo descartado; guarda `version` (`CAMPO_VERSION`). `DataModule`: `lecturaDeLaWeb = backend != null` (ya no
+  `soloLectura`), `ColaOdontologia` registrada. Tests: `OdontologiaBackendTest` +4 (33), `HcBackendsSoloLecturaTest` (odontología
+  `true/true/false`), `OdontologiaSinEnvioTest` +1 (7: con las cinco secciones encendidas, `HcApiSync.empujarTodo` no escribe ni
+  toca las cabeceras dirty de la 101 y nada de la 101 entra en la cola).
+- T17 hecha (2026-11-22, sin commit): `OdontologiaRepository(escritura = EscrituraDelRepositorio(cola, escribe, dispositivo,
+  avisar, secuencia))`. En las secciones que escriben (con la lectura de la web): alerta (sin elegir no se manda; versión
+  leída) y odontograma (entero, consulta de la creación) sobre `odw-alerta-/odontograma-<ficha>`; plan y trabajo con altas
+  `odp-p/odp-t` (con `CAMPO_FICHA`), cambios y bajas de lo de la web (solo lo visible); **trabajo realizado en centavos** en
+  esas secciones (debe/haber `Long` = centavos; la pantalla de T18+ tiene que pasarlos así); edición con `consultaId` opcional
+  (RF-25) y montos sin tocar exactos (comparando con `debe_web`/`haber_web`); radiografías `odp-r` + archivo `odp-f` validadas
+  con las reglas de B (ZIP/RAR); `nuevaConsulta(paciente, medico, fecha)` → `odp-c` cerrada + `CONSULTA_ALTA` (sin ninguna
+  sección que escriba, falla). Cada cambio: `cola.sumar` + `avisar`. Las que no escriben siguen como la 102 (falla); sin URL,
+  como la 101. `visibleEnLectura` acepta `odp-`. `DataModule` registra `OdontologiaEnvio` (con `fichaConocida` y
+  `ArchivoStore`) y arma la escritura del repositorio solo con backend; `App.kt` llama a `alAbrirOIniciar()` con la sesión
+  (compartido, una línea). `OdontologiaRepositoryEscrituraTest` 10.
+- Batería tras T15–T17: `:core:data:jvmTest --rerun` 3185 / 0 fallas (incluye pediatría y HC general);
+  `:especialidades:odontologia:jvmTest --rerun` 149; `:especialidades:clinica:jvmTest --rerun` 38;
+  `:core:data:compileKotlinWasmJs --rerun` y `-Pentorno=dev :composeApp:compileKotlinWasmJs --rerun` ok.
+- T18 hecha (2026-11-22, sin commit; prueba en devWeb pendiente): reglas puras en `odontologia/EscrituraEnPantalla.kt`
+  (`EstadoDeEscrituraHc`, `estadoDeEscrituraHc`, `textoDePendientes` «Todo enviado a la web» / «N cambios sin enviar»,
+  `seccionEnSoloLectura`, `etiquetaDeSeccion` «Solo lectura» por tarjeta cuando otra escribe, `estadoDeLaAccion`) y en
+  `hcgeneral/SoloLecturaDeLaWeb.kt` (`CabeceraDeConsulta.PENDIENTES_DE_ENVIO` con `escribeAlguna`; `edicionConLaWeb`: odontología
+  con la web nunca cierra, reabre ni anula, RF-11). `features/hc` (compartido, aditivo): interfaz `EscrituraDeLaHc` (observar,
+  nuevaConsulta, alAbrir) en `EspecialidadRegistry` + `EspecialidadContribution.escritura: Scope.() -> EscrituraDeLaHc`
+  (`HcModule` la arma); `ConsultaViewModel` recibe el registry (último parámetro, opcional) y `ConsultaUi.escritura`;
+  `ConsultaScreen`: la cabecera muestra los envíos que faltan en lugar del candado y no muestra el aviso de solo lectura si
+  escribe alguna sección. Módulo: `EscrituraDeLaHcOdontologia`, `rememberSeccionesQueEscriben`, `rememberEnvios`,
+  `EstadoDeEnvioVista`; `rememberEntorno(ctx, seccion)` decide por sección y pone la etiqueta; los estados se rearman si cambia
+  qué escribe; la alerta y el odontograma muestran el estado de su envío. Sin secciones: la 102 igual (test); sin URL: la 101.
+- T19 hecha (2026-11-22, sin commit; prueba en devWeb pendiente): `AlLlegarConNuevaConsulta.CREAR_PROPIA` (`creaPropia`),
+  `UnaALaVez` (doble toque = una), `listaDeConsultasDeOdontologia` lista la `odp-c` del médico primero con «Falta enviar»
+  (RF-14). `HistoriaClinicaViewModel`: `estadoDeEscritura`, `creandoConsulta`, `nuevaConsultaPropia`, `escribeAlgunaAhora` y
+  `alAbrir` al abrir la HC; `HistoriaClinicaScreen`: con alguna sección que escribe, «Nueva consulta» crea (botón quieto mientras
+  crea), si no, la vista de la 102. Sin «continuar» (la `odp-c` es cerrada) ni cerrar/anular (`edicionConLaWeb`).
+- T20 hecha (2026-11-22, sin commit; prueba en devWeb pendiente): montos de pantalla en `EscrituraEnPantalla.kt`
+  (`aceptarMontoDeEntrada`, `valorDeEntrada`, `saldoDeEntrada`, `textoInicialDeMonto`, `valorDeEdicion`: sin tocar = el original
+  exacto, también negativo). `EstadoTrabajos(conDecimales)` (= la HC se lee de la web, `EntornoDeSeccion.conLaWeb`): 2 decimales
+  con coma, centavos al repositorio, edición con la consulta desde la que se edita (RF-25), teclado decimal; sin la web, enteros
+  (la 101). Plan y trabajo muestran el estado de envío de cada fila; el plan ya cambiaba cada campo por separado.
+- Batería tras T18–T20: `:core:data:jvmTest --rerun` 3197 / 0; `:especialidades:odontologia:jvmTest --rerun` 153 / 0;
+  `:especialidades:clinica:jvmTest --rerun` 38 / 0; `-Pentorno=dev` `:features:hc:compileKotlinJvm`, `:composeApp:compileKotlinWasmJs`,
+  `compileAndroidMain`, `compileKotlinIosSimulatorArm64` (cada uno `--rerun`) ok.
+- T21 hecha (2026-11-22, sin commit; prueba en devWeb pendiente): `EstadoRadiografias(conLaWeb)` valida con
+  `validarRadiografiaParaEnviar` (textos y orden de B, ZIP/RAR hasta 50 MB) y muestra el texto del rechazo de validación del
+  repositorio; si no entra en el dispositivo, el aviso de la 101 (RF-23b). `rememberSelectorDeImagen(..., conComprimidos)`:
+  `tiposDeRadiografia` (+ `.zip`/`.rar` en web, + `application/octet-stream` en Android, `UTTypeZIP` + rar por extensión en
+  iOS); galería y cámara siguen con imágenes. Cada radiografía muestra su estado. El odontograma ya escribía (T16/T17).
+- T22 hecha (2026-11-22, sin commit; prueba en devWeb pendiente): `AccionDeEnvio`, `accionesDeEnvio` (rechazo → Reintentar /
+  Descartar; conflicto → Ver lo de la web / Enviar igual), `clavesDeLaAccion` (Reintentar lo bloqueado por una consulta no creada
+  reintenta también su alta, RF-16), `ocultaAlDescartar` en `EscrituraEnPantalla.kt`; `OdontologiaEnvio.descartar` deja inactiva
+  (sin dirty) la fila `odp-` cuya alta se descarta. Módulo: `EnvioDeDato`/`EnvioDelDato` (estado + botones) en las cinco
+  secciones; Descartar y Ver lo de la web descartan y releen la web (`traerConsultas(forzar = true)`, con el médico de la
+  consulta en `EntornoDeSeccion.medicoId`) y recargan la sección. Sin confirmación al descartar (la spec no la pide). RF-41: el
+  404 llega como rechazo con el texto de la web («Ese trabajo ya no existe en la web») y Reintentar/Descartar; la fila queda con
+  la marca «Ya no figura en la web» de la 102 (no se borra).
+- Batería tras T21–T22: `:core:data:jvmTest --rerun` 3202 / 0; `:especialidades:odontologia:jvmTest --rerun` 159 / 0;
+  `:especialidades:clinica:jvmTest --rerun` 38 / 0; `-Pentorno=dev` `:features:hc:compileKotlinJvm`, `:composeApp:compileKotlinWasmJs`,
+  `compileAndroidMain`, `compileKotlinIosSimulatorArm64` (cada uno `--rerun`) ok.
+- RF-41 corregido (2026-11-22, a pedido del usuario): `Rechazado(motivo, yaNoExiste)` (404 / `no_encontrado`). Al
+  descartarlo (`ocultaAlDescartar` → `OdontologiaEnvio.descartar`) o al releer sin la fila (`OdontologiaBackend.marcar`) la fila
+  queda inactiva (sin borrarse, sin dirty), sin la marca «Ya no figura en la web», y su envío pasa a descartado.
+- T23 hecha (2026-11-22, sin commit): `HcOdontologiaEscrituraE2ETest` (repos, jvmTest; se saltea sin propiedades). Recorre
+  con el motor real: consulta (y la misma clave dos veces = una), alerta, plan (alta, completado, fecha, texto, baja), trabajos
+  (fecha anterior con saldos 500.25/1500.25, respuesta perdida reintentada con la misma clave sin duplicar, edición, bajas),
+  odontograma con conflicto y «Enviar igual», radiografías PNG y ZIP inventadas (bytes iguales al bajar) y sus bajas, sección
+  `radiografias` apagada en el `.env` → «En espera: sección no habilitada» hasta reintentar con permisos.
+- Cómo correr `HcOdontologiaEscrituraE2ETest` (solo copia local, nunca producción; scripts en `/tmp/odo-t23/`, se pierden):
+  1. Fotos antes: `/tmp/odo_snap.sh`, `/tmp/odo_disco.sh`, conteo + `CHECKSUM` de `tobb.salud360_tokens` (`AUTO_INCREMENT` 52).
+  2. Copia 600 del `.env` de A (`odontologia/odontologia/.env`). `preparar.sql`: respaldo en la base aparte
+     `salud360_t23_respaldo` (user 3, licencia, DNI del paciente 3, su odontograma, `AUTO_INCREMENT` de todas las tablas);
+     user 3 `medico_id_tobb` 43, licencia vigente, paciente 3 (sin alerta, plan ni trabajos) con un DNI inventado. Después,
+     **aparte** (el `my()` con `grep -v` devuelve 1 y corta un `&&`): agregar al `.env` la línea
+     `SALUD360_SECCIONES_ESCRITURA=` con las cinco y comprobarla con `auth/perfil`.
+  3. Token del médico (user 73) con `/tmp/s360_tokens.php` en un archivo 600.
+  4. `./gradlew :core:data:jvmTest --rerun --no-configuration-cache --tests '*HcOdontologiaEscrituraE2ETest*'` con `.odontologia`,
+     `.token` (`$(cat archivo)`), `.dni`, `.escritura=si` y `.env=<ruta del .env de A>` (propiedades nuevas en
+     `core/data/build.gradle.kts`).
+  5. `restaurar.sh`: borra lo creado por id ≥ `AUTO_INCREMENT` guardado (y envíos por clave `odo:e2e104%`), vuelve el
+     odontograma, user 3, licencia y DNI (con `updated_at`) y los `AUTO_INCREMENT`; `.env` desde la copia + `cmp`; borrar la base
+     de respaldo, los tokens por `nombre` (+ `AUTO_INCREMENT` 52) y el archivo del token. 6. Fotos después y `diff`.
+- Corrida del 2026-11-22: el 1.º intento cortó en la precondición (faltaba la línea del `.env` por el `&&`; no escribió nada);
+  el 2.º falló en el paso del odontograma (clave inventada con formato inválido, 422) después de escribir: se restauró y
+  la base quedó igual a la foto; el 3.º, verde (20 envíos registrados, ninguno duplicado). Al final: base (CHECKSUM + hash de
+  `odontogramas` + `AUTO_INCREMENT`), disco, `.env` y tokens iguales a los de antes.
+- Batería: `:core:data:jvmTest --rerun` 3205 / 0; `:especialidades:odontologia:jvmTest --rerun` 159 / 0.
+- T24 preparada (2026-11-22): lista única en `specs/104-hc-odontologia-escritura/tasks.md` (T24, **pendiente del
+  usuario**). Scripts fuera del repo en `/tmp/salud360-104-prueba/` (**no se corrieron**; se pierden al reiniciar): `preparar.sh`
+  (escenario de la 102 con «Paciente Prueba» DNI 99000999, respaldo en la base `salud360_104_respaldo`, copia 600 del `.env`
+  en `env.original`, ninguna sección), `secciones.sh <lista>` (línea `SALUD360_SECCIONES_ESCRITURA` desde la copia; la app la
+  lee al iniciar sesión), `web-saldos.sh poner|sacar` (el `MedicoController` de `saldos-por-fecha` sin cambiar de rama),
+  `escenarios-extra.sql` (conflicto desde la web, fila borrada, licencia vencida, fuera de cartera, envíos), `restaurar.sh`
+  (filas nuevas por id, `salud360_envios`, archivos subidos desde la app, `.env`, `MedicoController`, y compara base, disco,
+  `.env` y git), PNG, ZIP y RAR inventados, `LEEME.txt`.
+- T25 parcial (falta T24): lista de producción en `plan.md` §9 (no ejecutada): verificar MD5 de producción contra `283b115`
+  (y `MedicoController` = `main` de A, b2a9ad34…) → migración `salud360_envios` sola con `--path` → 16 archivos de código de
+  `git diff --name-status 283b115 salud360-api` (tests y `md/` no) → `MedicoController.php` de `saldos-por-fecha` (fd6a49f0…)
+  → `SALUD360_SECCIONES_ESCRITURA=alerta` + `config:cache` → medir límites de subida (Q2) → app con
+  `SECCIONES_ESCRITURA_APP = listOf("alerta")` y la línea `salud360.entorno.release.hc.odontologia` (hoy no existe) → sumar
+  secciones de a una (RF-3).
+- Spec 104 — propuesta para AGENTS.md (no escrita, decide el usuario): «Odontología escribe en la web por sección (spec 104):
+  cola propia `ColaOdontologia` en `paciente_extra` (`odo_envio_*`, dirty 0) y motor `OdontologiaEnvio` (no `HcApiSync` ni
+  `SyncEngine`); qué escribe = `SECCIONES_ESCRITURA_APP` ∩ `secciones_escritura` del perfil; `features/hc` lo ve por
+  `EscrituraDeLaHc` (`EspecialidadContribution.escritura`). Nunca enviar desde el autoguardado.»
+- 2026-11-30: verificado por el usuario que la API de la 104 **no está en producción** (las rutas de escritura dan 404).
+- T23b hecha (2026-11-30): commit local `eed4626` en `salud360-api` (sin push). Esquema REAL local: `pacientes` (int unsigned
+  `id`; NOT NULL sin default: `nombre`, `apellido`, `dni` int, `telefono`, `domicilio`, `mail`, `fecha_nacimiento` **date**,
+  `obra_social`, `numero_afiliado`, `obra_social_plan`, `obra_social_foto`, `sexo`, `nombre_familiar`, `telefono_familiar`,
+  `cantidad_hermanos` int, `localidad`, `activo` int; `created_at`/`updated_at` NULL) y `medico_pacientes` (bigint `id`;
+  `medico_user_id`, `paciente_id`, `activo` int NOT NULL sin default; timestamps NULL); coinciden con la migración de A. Sin
+  índice único por DNI; `sql_mode` estricto (`NO_ZERO_DATE`). En la base, `sexo` es `M`/`F`. B (`altaPaciente`) usa
+  `strtoupper` (no pasa a mayúscula letras con tilde: «MARíA») y no pone en mayúsculas `obra_social` ni `telefono`.
+  - `FichaPacienteReglas` (`datos`, `problema`, `decidir`, `filaNueva`, `esVacio`, `camposACompletar`, `decidirEnvio`,
+    `mensajeAmbigua`) + `FichaPacienteService` (`GET_LOCK('s360_odo_dni_<dni>')`, transacción de `EnviosService`, tipo `ficha`;
+    la clave se decide por DNI y se registra la ficha resultante: `EnviosService::aplicar` suma `$decidir` opcional y
+    `paciente_id` en el resultado) + `POST pacientes` (`EscrituraController::crearFicha`) + doc. Respuesta `201 creada` /
+    `200 asignada` (con `completados`) / `200 existente`, ficha como `CarteraReglas::ficha`; `409 paciente_ambiguo`,
+    `422 dni_invalido`/`validacion`, `403 seccion_no_habilitada`, `503 ocupado`. Una asignación desactivada se reactiva.
+  - Tests: `Salud360FichaPacienteReglasTest` 32 (rojo: 32 errores sin la clase; verde); suite Unit 427 / 677.
+  - Curl (scripts en `/tmp/odo-t23b/`, se pierden): 22/22 — crear (fila con el formato de B), misma clave = misma respuesta
+    y una ficha/asignación, misma clave con otro DNI 422, existente sin tocarla, de otro médico con vacíos (completa solo
+    vacíos; no pisa nombre/domicilio/afiliado ni DNI; misma clave no reescribe), asignación desactivada reactivada, dos fichas
+    409 sin escribir, DNI 99999/letras/corto 422, sin apellido 422, clave inválida 422, sin secciones 403. Restaurado: filas
+    por id (≥ `AUTO_INCREMENT`) y envíos por clave (`odo:t23b%`), `AUTO_INCREMENT`, user 3 y licencia con `updated_at`,
+    `.env` (`cmp`), token borrado (+ `AUTO_INCREMENT` 52). Conteos y `CHECKSUM` de `pacientes`, `medico_pacientes`,
+    `medico_infos`, `consultas` iguales; foto completa (método de T3) y disco iguales.
+  - Los scripts `/tmp/odo_snap.sh`, `/tmp/odo_disco.sh` y `/tmp/s360_tokens.php` se habían borrado (reinicio): rehechos
+    iguales. La primera preparación corrió sin foto previa: se restauró exacto (user 3 y licencia vueltos a sus valores y
+    `updated_at`) y se preparó de nuevo con la foto.
+  - Producción (plan §9) suma `FichaPacienteService.php` y `FichaPacienteReglas.php` (y el test, que no se sube).
+- Fecha `1000-01-01` de la cartera (decisión 2026-11-30, lo mínimo): **solo en la app**. `fechaDeLaFicha` (`FichaOdontologia.kt`)
+  trata `1000-01-01`/`0000-00-00` como vacía y `completarConFicha` ya no la pone como fecha del paciente (nunca pisaba la de
+  turnos). `CarteraReglas::ficha` de A no se tocó (sin commit en A).
+- T23c hecha (2026-11-30, sin commit): `FichaOdontologia.kt` (puro: `QueHaceNuevaConsulta`/`queHaceNuevaConsulta` —vinculado →
+  consulta; `SIN_FICHA`, `YA_NO_VINCULADO` o sin poder preguntar → ficha + consulta; DNI inválido, varias fichas o sin secciones
+  → la vista de la 102—, `fichaParaEnviar`, `DATO_FICHA`, `IdsFichaPendiente` `odp-alerta-<p>`/`odp-odontograma-<p>`,
+  `fichaVigente`, `avisoDeLaFicha`, `TEXTO_FICHA_PENDIENTE`, `CODIGO_FICHA_PENDIENTE`, motivos «falta crear la ficha» / «la ficha no
+  se creó»). `AccionOdontologia.FICHA` (`ficha`); `planDeEnvio`: la consulta con `DATO_FICHA` espera su ficha (que sale antes) y lo
+  que cuelga de ella hereda el motivo; `clavesDeLaAccion`: Reintentar va a ficha + alta + dato, Descartar a toda la cadena;
+  `paciente_ambiguo` = rechazo. `ColaOdontologia`: `filaDeEnvio`/`enviosDeExtras` (top-level). API `crearFicha` (`POST pacientes`).
+  Motor: la ficha primera (los datos del paciente al enviar); al confirmar, en la transacción: vínculo (`hc_paciente_id`, dirty 0,
+  borra el descartado), alerta/odontograma provisorios → ids de la ficha y `ficha` en las filas `odp-` vacías. Repositorio:
+  `nuevaConsulta(crearFicha)` (una ficha por paciente), lectura y escritura con la ficha en camino (filas `odp-` sin número). Backend:
+  sin ficha y con la ficha en camino, `ficha_pendiente` con el aviso de RF-79 (o «No se pudo crear la ficha…: <motivo>»). Lista de
+  consultas: también con la ficha en camino. Módulo: `EscrituraDeLaHcOdontologia.nuevaConsulta` decide con `vinculoPorDni` (recibe
+  `PacientesHcRepository`); `features/hc` (aditivo): `nuevaConsultaPropia(onAbierta, onSinCrear)` abre la vista de la 102 si no se crea.
+  - Tests: `FichaOdontologiaTest` 11, `OdontologiaEnvioTest` +4, `OdontologiaRepositoryEscrituraTest` +2, `OdontologiaBackendTest` +1,
+    `OdontologiaEscrituraApiTest` +1; `EscrituraOdontologiaTest` suma `ficha` a la lista de códigos.
+  - E2E `creaLaFichaDelPacienteNuevoConNuevaConsulta` (propiedad nueva `salud360.test.hc.odontologia.dni.nuevo`, DNI inventado sin
+    ficha), corrido UNA vez, verde: ficha 1 sola con dos «Nueva consulta», aviso de RF-79, ficha creada (PRUEBA / FICHA NUEVA E2E,
+    1990-05-10, asignada al user 3), vínculo guardado dirty 0, 2 consultas y la alerta, misma clave = misma ficha. Restaurado como en
+    T23b (`/tmp/odo-t23c/`, borra también `consultas` y `alerta_medica` ≥ AUTO_INCREMENT): base (foto de T3), disco, `.env`, tokens
+    iguales.
+  - Batería: `:core:data:jvmTest --rerun` 3225 / 0; odontología 159 / 0; clínica 38 / 0; `-Pentorno=dev` `:features:hc:compileKotlinJvm`,
+    `:composeApp:compileKotlinWasmJs`, `compileAndroidMain`, `compileKotlinIosSimulatorArm64` ok. El `devWeb` contra producción
+    (PID 72351, :8080) siguió andando (200); ojo: el `Entornos.kt` generado quedó con `dev` por la compilación (el bundle servido no
+    cambió; al reiniciar ese `devWeb` se regenera con release).
+- T23d hecha (2026-12-01; RF-75 cambia: la ficha ya en la cartera también se completa solo en lo vacío; RF-75b nuevo):
+  - Servidor: commit local `4155fed` en `salud360-api` (sin push): `FichaPacienteReglas::completaVacios` (asignar y existente),
+    `FichaPacienteService::completar` (sin `UPDATE` si no hay vacíos), `existente` devuelve `completados`; doc. Unit 428 / 681.
+    Curl 6/6 (`/tmp/odo-t23d/`): en la cartera con vacíos completa solo esos y no agrega asignación, misma clave no reescribe, ficha
+    completa sin `UPDATE` (`updated_at` igual). Restaurado: base (foto de T3), `CHECKSUM` de pacientes/medico_pacientes/medico_infos/
+    consultas, disco, `.env`, tokens iguales.
+  - App (sin commit hasta el commit de la spec): `AccionOdontologia.COMPLETAR_FICHA` (`completar_ficha`, el mismo `POST pacientes`),
+    `EXTRA_FICHA_COMPLETADA` (`odo_ficha_completada`, `paciente_extra`, dirty 0) y `completarFichaAntes` en `FichaOdontologia.kt`.
+    `nuevaConsulta` de un paciente vinculado sin la marca ni otro completado en la cola lo encola antes de la consulta, que no lo
+    espera. Motor: lo manda con los datos del paciente; un rechazo no corta lo demás; al confirmar o descartar (y al confirmar una
+    ficha creada) deja la marca; no cambia nada del paciente. UI: si se rechaza, «Ficha del paciente en la web» con Reintentar /
+    Descartar en la tarjeta de la alerta (`CompletadoDeLaFicha`; decisión propia: no es de ninguna sección).
+  - Tests: `FichaOdontologiaTest` +2, `OdontologiaEnvioTest` +3, `OdontologiaRepositoryEscrituraTest` +2 (y una existente con la marca),
+    `EscrituraOdontologiaTest` (código `completar_ficha`). E2E `completaLaFichaDelPacienteVinculadoUnaVez` (propiedad
+    `salud360.test.hc.odontologia.dni.completar`; ficha de prueba DNI 99000402 preparada por SQL) + la ficha nueva verifica la marca;
+    corrido una vez (3 tests, verde; `/tmp/odo-t23d-e2e/`): telefono y fecha completados, nombre sin tocar, 8 envíos sin duplicar.
+    Restauración igual (base, disco, `.env`, tokens).
+  - Batería: `:core:data:jvmTest --rerun` 3233 / 0; odontología 159; clínica 38; Unit de A 428 / 681; `-Pentorno=dev`
+    `:composeApp:compileKotlinWasmJs`, `compileAndroidMain`, `compileKotlinIosSimulatorArm64` ok.
+- Siguiente: T24 (prueba manual del usuario; sumar el paciente sin ficha y el completado) y T25.

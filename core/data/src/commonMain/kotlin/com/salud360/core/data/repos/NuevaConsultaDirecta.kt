@@ -16,6 +16,9 @@ enum class AlLlegarConNuevaConsulta {
 
     /** Spec 102 (RF-54): la HC aporta una vista sin consulta (odontología con la lectura de la web): se abre y no se crea nada. */
     ABRIR_VISTA,
+
+    /** Spec 104: crea la consulta propia de la HC que escribe en la web (odontología con alguna sección habilitada). */
+    CREAR_PROPIA,
 }
 
 /**
@@ -29,7 +32,10 @@ fun alLlegarConNuevaConsulta(
     tiposDeConsulta: Int,
     /** Spec 102: «Nueva consulta» abre la vista sin consulta ([nuevaConsultaAbreVista]); no hace falta esperar a la base. */
     conVistaSinConsulta: Boolean = false,
+    /** Spec 104 (RF-10): escribe alguna sección: se crea siempre una consulta nueva propia, sin «continuar» (no hay en curso). */
+    creaPropia: Boolean = false,
 ): AlLlegarConNuevaConsulta = when {
+    creaPropia -> AlLlegarConNuevaConsulta.CREAR_PROPIA
     conVistaSinConsulta -> AlLlegarConNuevaConsulta.ABRIR_VISTA
     !consultasCargadas -> AlLlegarConNuevaConsulta.ESPERAR
     hayAbierta || tiposDeConsulta <= 0 -> AlLlegarConNuevaConsulta.NADA
@@ -44,3 +50,22 @@ fun alLlegarConNuevaConsulta(
  */
 fun nuevaConsultaAbreVista(tieneVista: Boolean, leeDeLaWeb: Boolean, soloLecturaConLaWeb: Boolean): Boolean =
     tieneVista && leeDeLaWeb && soloLecturaConLaWeb
+
+/**
+ * Spec 104 (RF-10b): un solo pedido a la vez; lo que llega mientras tanto (un doble toque en «Nueva consulta») no hace nada.
+ * Pensado para la pantalla (un hilo): [correr] devuelve null si ya hay uno en curso.
+ */
+class UnaALaVez {
+    var ocupada: Boolean = false
+        private set
+
+    suspend fun <T> correr(bloque: suspend () -> T): T? {
+        if (ocupada) return null
+        ocupada = true
+        try {
+            return bloque()
+        } finally {
+            ocupada = false
+        }
+    }
+}

@@ -5,4 +5,4 @@ import com.salud360.features.hc.platform.ArchivoElegido
 
 /** JVM (solo para tests): sin selector. */
 @Composable
-actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit): (() -> Unit)? = null
+actual fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit, conComprimidos: Boolean): (() -> Unit)? = null

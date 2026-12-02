@@ -1,5 +1,8 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.fichaVigente
+import com.salud360.core.data.odontologia.avisoDeLaFicha
+import com.salud360.core.data.odontologia.CODIGO_FICHA_PENDIENTE
 import com.salud360.core.data.odontologia.motivoDeOdontologia
 import com.salud360.core.data.hcgeneral.MotivoHc
 import co.touchlab.kermit.Logger
@@ -11,6 +14,24 @@ import com.salud360.core.data.network.TobbException
 import com.salud360.core.data.network.hc.HcApiClient
 import com.salud360.core.data.network.hc.HcLicenciaRequest
 import com.salud360.core.data.network.hc.HistoriaOdontologiaDto
+import com.salud360.core.data.network.hc.OdontologiaEscrituraApi
+import com.salud360.core.data.network.hc.OdontologiaEscrituraApiRemota
+import com.salud360.core.data.odontologia.ColaOdontologia
+import com.salud360.core.data.odontologia.EnvioOdontologia
+import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA_APP
+import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
+import com.salud360.core.data.odontologia.seDejaPisar
+import com.salud360.core.data.odontologia.yaNoExisteEnLaWeb
+import com.salud360.core.data.odontologia.seccionesQueEscriben
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import com.salud360.core.data.network.hc.AlertaWebDto
+import com.salud360.core.data.network.hc.OdontogramaWebDto
+import com.salud360.core.data.network.hc.PlanWebDto
+import com.salud360.core.data.network.hc.TrabajoWebDto
+import com.salud360.core.data.network.hc.RadiografiaWebDto
+import com.salud360.core.data.network.hc.tipoDeRadiografia
 import com.salud360.core.data.network.hc.LicenciaOdontologiaDto
 import com.salud360.core.data.network.hc.LicenciasOdontologiaApi
 import com.salud360.core.data.network.hc.LicenciasOdontologiaApiRemota
@@ -59,8 +80,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonNull
 
 /**
- * La HC de odontología leída de la web (spec 102), **de solo lectura**: [soloLectura] `true`, así que `HcApiSync` no le manda
- * nada; no envía por su cuenta ni administra licencias desde el panel (D5).
+ * La HC de odontología leída de la web (spec 102) y, por sección, escrita (spec 104): [soloLectura] mientras ninguna sección
+ * escriba ([seccionesQueEscriben]); la escritura la manda su cola propia (`OdontologiaEnvio`, [envioPropio]), así que
+ * `HcApiSync` nunca le manda nada; no administra licencias desde el panel (D5).
  *
  * [traerConsultas] vincula al paciente por DNI si todavía no lo está (`PacientesHcRepository.vinculoPorDni`, RF-21 a RF-26) y
  * trae en un solo pedido su historia (`pacientes/{id}/historia`, RF-10): las cinco secciones, que son del paciente, y las
@@ -80,16 +102,36 @@ class OdontologiaBackend internal constructor(
     private val ahora: () -> Long = ::ahoraMillis,
     /** Las licencias del panel del administrador (T13, D5); sin ella, leerlas o guardarlas falla. */
     private val licencias: LicenciasOdontologiaApi? = null,
+    /** Spec 104: la API de escritura; sin ella ninguna sección escribe, aunque la web lo habilite. */
+    val escritura: OdontologiaEscrituraApi? = null,
+    /** Spec 104 (RF-38): la cola de envíos, para que la lectura no pise lo que tiene un envío pendiente, rechazado o en conflicto. */
+    private val cola: ColaOdontologia? = null,
+    /** Spec 104 (RF-3): las secciones que esta versión de la app sabe escribir. */
+    private val seccionesDeLaApp: List<String> = SECCIONES_ESCRITURA_APP,
 ) : HcBackend, Refrescable {
-    constructor(db: Salud360Db, cliente: HcApiClient, pacientes: PacientesHcRepository) :
-        this(db, OdontologiaApiRemota(cliente), pacientes, licencias = LicenciasOdontologiaApiRemota(cliente))
+    constructor(db: Salud360Db, cliente: HcApiClient, pacientes: PacientesHcRepository, cola: ColaOdontologia? = null) :
+        this(
+            db, OdontologiaApiRemota(cliente), pacientes, licencias = LicenciasOdontologiaApiRemota(cliente),
+            escritura = OdontologiaEscrituraApiRemota(cliente), cola = cola,
+        )
 
     override val especialidad: String = ESPECIALIDAD
 
-    /** Spec 102 (D1, RF-50): solo lee; la escritura es una spec posterior. */
-    override val soloLectura: Boolean = true
+    private val secciones = MutableStateFlow<List<String>>(emptyList())
 
-    override val envioPropio: Boolean = false
+    /**
+     * Spec 104 (RF-3): las secciones que escriben, las que informa la web en `auth/perfil` (`secciones_escritura`) **y** tiene la
+     * app, en el orden de RF-3. Se actualiza cada vez que se lee el perfil ([licenciaDelServidor]); hasta entonces, ninguna.
+     */
+    val seccionesQueEscriben: StateFlow<List<String>> = secciones.asStateFlow()
+
+    fun escribe(seccion: String): Boolean = seccion in secciones.value
+
+    /** Spec 104: de solo lectura (como la 102) mientras ninguna sección escriba. */
+    override val soloLectura: Boolean get() = secciones.value.isEmpty()
+
+    /** Spec 104 (D1): envía por su cola propia (`OdontologiaEnvio`); `HcApiSync` no la atiende y lo de la 101 nunca sale (RNF-6). */
+    override val envioPropio: Boolean = true
 
     /** D5: el panel guarda las licencias de odontología aparte, en memoria; la tabla `licencia` es de pediatría. */
     override val administraLicencia: Boolean = false
@@ -109,6 +151,9 @@ class OdontologiaBackend internal constructor(
     private val candado = Mutex()
     private val ultimaLectura = mutableMapOf<String, Long>()
 
+    /** Los envíos del paciente que se está leyendo (con el [candado] tomado). */
+    private var envios: List<EnvioOdontologia> = emptyList()
+
     // ------------------------------------------------------------------
     // Lectura
     // ------------------------------------------------------------------
@@ -125,7 +170,13 @@ class OdontologiaBackend internal constructor(
         val ficha = when (val v = pacientes.vinculoPorDni(pacienteId, especialidad)) {
             is VinculoPorDni.Vinculado -> v.fichaId
             is VinculoPorDni.NoSePudo -> throw v.error
-            is VinculoPorDni.SinVincular -> throw TobbException(0, codigoDe(v.motivo), v.mensaje)
+            is VinculoPorDni.SinVincular -> {
+                // Spec 104 (RF-79): sin ficha y con la del paciente nuevo en camino, su aviso en lugar del de la 102 (RF-24).
+                val enCamino = cola?.envios(pacienteId)?.let(::fichaVigente)
+                    ?.takeIf { v.motivo == MotivoSinVinculo.SIN_FICHA || v.motivo == MotivoSinVinculo.YA_NO_VINCULADO }
+                if (enCamino != null) throw TobbException(0, CODIGO_FICHA_PENDIENTE, avisoDeLaFicha(enCamino))
+                throw TobbException(0, codigoDe(v.motivo), v.mensaje)
+            }
         }
         val clave = "$pacienteId|$medicoId"
         val ultima = ultimaLectura[clave]
@@ -198,6 +249,7 @@ class OdontologiaBackend internal constructor(
             log.w { "no se pudo preguntar por la licencia de odontología: ${e::class.simpleName}" }
             return EstadoLicenciaRemoto.SinDato
         }
+        secciones.value = if (escritura == null) emptyList() else seccionesQueEscriben(seccionesDeLaApp, perfil.seccionesEscritura)
         val licencia = perfil.licencia?.takeIf { it.vence.isNotBlank() } ?: return EstadoLicenciaRemoto.SinDato
         return EstadoLicenciaRemoto.Vigente(licencia.vence, licencia.avisoDesde, licencia.porVencer)
     }
@@ -233,8 +285,8 @@ class OdontologiaBackend internal constructor(
     private suspend fun aplicar(pacienteId: Id, medicoId: Id, ficha: Long, h: HistoriaOdontologiaDto) {
         val sello = ahora()
         val presentes = mutableSetOf<Id>()
-        val refDe = { c: Long? -> c?.let { IdsOdontologiaWeb.consulta(it) } }
-        val conFicha = { campos: Map<String, String> -> campos + (CAMPO_FICHA to ficha.toString()) }
+        // Spec 104 (RF-38): lo que tiene un envío pendiente, rechazado o en conflicto se sigue viendo como está en el dispositivo.
+        envios = cola?.envios(pacienteId).orEmpty()
 
         for (c in h.consultas) {
             val leida = consultaWebLeida(c.id, c.estado, c.activo, c.fecha, c.creada)
@@ -251,68 +303,36 @@ class OdontologiaBackend internal constructor(
         }
 
         h.alerta?.let { a ->
-            val id = IdsOdontologiaWeb.alerta(ficha)
-            presentes += id
-            guardar(
-                RegistroClinico(
-                    id, pacienteId, refDe(a.consultaId), especialidad, TIPO_ALERTA,
-                    campos = conFicha(mapOf(CAMPO_ALERTA to a.alerta, CAMPO_DESCRIPCION to a.alertaDescripcion)), remotoId = a.id.toString(),
-                ),
-                sello,
-            )
+            presentes += IdsOdontologiaWeb.alerta(ficha)
+            guardar(filaDeAlertaWeb(pacienteId, ficha, a), sello)
         }
         h.odontograma?.let { o ->
-            val id = IdsOdontologiaWeb.odontograma(ficha)
-            presentes += id
-            val campos = odontogramaDeLaWeb(o.cuadrados, o.circulos, o.tiempoEstimado, o.planTratamiento).aCampos()
-            guardar(
-                RegistroClinico(id, pacienteId, refDe(o.consultaId), especialidad, TIPO_ODONTOGRAMA, campos = conFicha(campos), remotoId = o.id.toString()),
-                sello,
-            )
+            presentes += IdsOdontologiaWeb.odontograma(ficha)
+            guardar(filaDeOdontogramaWeb(pacienteId, ficha, o), sello)
         }
         for (p in h.planTratamiento) {
-            val id = IdsOdontologiaWeb.plan(p.id)
-            presentes += id
-            val fecha = diaDeLaWeb(p.fecha)
-            if (fecha == null) {
+            presentes += IdsOdontologiaWeb.plan(p.id)
+            val fila = filaDePlanWeb(pacienteId, ficha, p)
+            if (fila == null) {
                 log.w { "el plan ${p.id} de la web no tiene fecha: no se guarda" }
                 continue
             }
-            val campos = mapOf(CAMPO_TRABAJO to p.trabajoRealizar, CAMPO_COMPLETADO to if (p.completado) "1" else "0", CAMPO_ALTA to p.id.toString())
-            guardar(RegistroClinico(id, pacienteId, refDe(p.consultaId), especialidad, TIPO_PLAN, fecha, conFicha(campos), remotoId = p.id.toString()), sello)
+            guardar(fila, sello)
         }
         for (t in h.trabajoRealizado) {
-            val id = IdsOdontologiaWeb.trabajo(t.id)
-            presentes += id
-            val fila = trabajoRealizadoDeLaWeb(t.id, t.fecha, t.trabajoRealizado, t.debe, t.haber)
+            presentes += IdsOdontologiaWeb.trabajo(t.id)
+            val fila = filaDeTrabajoWeb(pacienteId, ficha, t)
             if (fila == null) {
                 log.w { "el trabajo realizado ${t.id} de la web no se entiende (fecha o montos): no se guarda" }
                 continue
             }
-            val campos = mapOf(
-                CAMPO_TRABAJO to t.trabajoRealizado, CAMPO_DEBE_CENTAVOS to fila.debe.toString(), CAMPO_HABER_CENTAVOS to fila.haber.toString(),
-                CAMPO_DEBE_WEB to t.debe, CAMPO_HABER_WEB to t.haber, CAMPO_SALDO_WEB to t.saldo, CAMPO_ALTA to t.id.toString(),
-            )
-            guardar(RegistroClinico(id, pacienteId, refDe(t.consultaId), especialidad, TIPO_TRABAJO, fila.fecha, conFicha(campos), remotoId = t.id.toString()), sello)
+            guardar(fila, sello)
         }
         for (r in h.radiografias) {
-            val id = IdsOdontologiaWeb.radiografia(r.id)
-            presentes += id
-            val creada = utcAArgentina(r.createdAt)
-            val campos = mapOf(
-                CAMPO_TITULO to r.titulo, CAMPO_DESCRIPCION to r.descripcion, CAMPO_NOMBRE_ORIGINAL to r.nombreOriginal,
-                CAMPO_ES_IMAGEN to if (r.esImagen) "1" else "0", CAMPO_CREADA to (creada?.toString() ?: ""),
-                CAMPO_ALTA to (instanteDeLaWeb(r.createdAt) ?: 0L).toString(),
-            )
-            val registro = RegistroClinico(id, pacienteId, refDe(r.consultaId), especialidad, TIPO_RADIOGRAFIA, creada?.date, conFicha(campos), remotoId = r.id.toString())
+            presentes += IdsOdontologiaWeb.radiografia(r.id)
+            val (registro, archivo) = filaDeRadiografiaWeb(pacienteId, ficha, r)
             if (!guardar(registro, sello)) continue
-            guardarArchivo(
-                Archivo(
-                    IdsOdontologiaWeb.archivoRadiografia(r.id), pacienteId, refDe(r.consultaId), id, SECCION_RADIOGRAFIAS,
-                    r.nombreOriginal, tipoDeArchivo(r.nombreOriginal), subido = true, remotoId = r.id.toString(),
-                ),
-                sello,
-            )
+            guardarArchivo(archivo, sello)
         }
         marcar(pacienteId, medicoId, ficha, presentes, sello)
     }
@@ -323,6 +343,7 @@ class OdontologiaBackend internal constructor(
      * no se pudo escribir.
      */
     private suspend fun guardar(web: RegistroClinico, sello: Long): Boolean {
+        if (!seDejaPisar(web.id, envios)) return false
         val fila = hq.registroPorId(web.id).uno { it }
         val actual = fila?.toModel()
         if (actual != null && (actual.pacienteId != web.pacienteId || fila.dirty != 0L)) return false
@@ -364,9 +385,18 @@ class OdontologiaBackend internal constructor(
                 .filter { it.dirty == 0L && esDeLaWebOdontologia(it.id) && it.medico_id == medicoId }
                 .forEach { add(it.id) }
         }
+        // Spec 104 (RF-41): la fila que no vino y cuyo envío la web rechazó porque ya no existe deja de verse (inactiva, sin
+        // borrarse) sin marca, y ese envío deja de estar pendiente.
+        val yaNoExisten = (traido - presentes).filter { id -> envios.any { it.datoId == id && yaNoExisteEnLaWeb(it) } }.toSet()
+        for (id in yaNoExisten) {
+            hq.registroPorId(id).uno { it.toModel() }?.takeIf { it.activo }?.let { hq.upsertRegistro(it.copy(activo = false).toRow(sello, dirty = false)) }
+            envios.filter { it.datoId == id && yaNoExisteEnLaWeb(it) }.forEach { e ->
+                cola?.actualizar(pacienteId, e.clave) { it.copy(estado = EstadoEnvioOdontologia.Descartado) }
+            }
+        }
         val marcadas = marcasAusentes(pacienteId)
         val hoy = hoyEnArgentina(sello).toString()
-        (traido - presentes - marcadas.keys).sorted().forEach {
+        (traido - presentes - marcadas.keys - yaNoExisten).sorted().forEach {
             pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, PREFIJO_MARCA + it, hoy).toRow(sello, dirty = false))
         }
         (marcadas.keys intersect presentes).sorted().forEach {
@@ -379,15 +409,6 @@ class OdontologiaBackend internal constructor(
             .filter { esDeLaWebOdontologia(it.id) && it.medicoId == medicoId }
 
     private fun codigoDe(motivo: MotivoSinVinculo): String = motivo.name.lowercase()
-
-    /** ZIP y RAR con su tipo (la radiografía de la web no es solo imagen, RF-46). */
-    private fun tipoDeArchivo(nombre: String): String = when (nombre.substringAfterLast('.', "").lowercase()) {
-        "jpg", "jpeg" -> "image/jpeg"
-        "png" -> "image/png"
-        "zip" -> "application/zip"
-        "rar" -> "application/vnd.rar"
-        else -> "application/octet-stream"
-    }
 
     // ------------------------------------------------------------------
     // Envío: no existe (RF-50)
@@ -426,6 +447,9 @@ class OdontologiaBackend internal constructor(
         const val CAMPO_ES_IMAGEN = "es_imagen"
         const val CAMPO_CREADA = "creada"
 
+        /** Spec 104 (RF-40): la versión de la alerta y del odontograma en la web, la que se devuelve al escribir. */
+        const val CAMPO_VERSION = "version"
+
         const val PREFIJO_MARCA = "odo_ausente_"
         const val CODIGO_NO_CORRESPONDE = "no_corresponde"
         const val CODIGO_LICENCIA_VENCIDA = "licencia_vencida"
@@ -433,4 +457,74 @@ class OdontologiaBackend internal constructor(
         private const val CAMPO_PIEZAS = com.salud360.core.data.odontologia.CAMPO_PIEZAS
         private const val PIEZAS_VACIAS = "{}"
     }
+}
+
+// ---------- Las filas de la web como se guardan en el dispositivo (spec 102; spec 104 las usa al confirmar un envío) ----------
+
+private val ESPECIALIDAD_ODO = OdontologiaRepository.ESPECIALIDAD
+
+private fun refDeConsulta(c: Long?): Id? = c?.let { IdsOdontologiaWeb.consulta(it) }
+
+private fun Map<String, String>.conFicha(ficha: Long): Map<String, String> = this + (OdontologiaBackend.CAMPO_FICHA to ficha.toString())
+
+/** La alerta de la web (una por ficha), con su versión si vino (spec 104, RF-40). */
+internal fun filaDeAlertaWeb(pacienteId: Id, ficha: Long, a: AlertaWebDto): RegistroClinico {
+    val campos = mapOf(CAMPO_ALERTA to a.alerta, CAMPO_DESCRIPCION to a.alertaDescripcion) +
+        listOfNotNull(a.version?.let { OdontologiaBackend.CAMPO_VERSION to it })
+    return RegistroClinico(
+        IdsOdontologiaWeb.alerta(ficha), pacienteId, refDeConsulta(a.consultaId), ESPECIALIDAD_ODO, TIPO_ALERTA,
+        campos = campos.conFicha(ficha), remotoId = a.id.toString(),
+    )
+}
+
+/** El odontograma de la web (uno por ficha), pasado al modelo de la 101, con su versión si vino. */
+internal fun filaDeOdontogramaWeb(pacienteId: Id, ficha: Long, o: OdontogramaWebDto): RegistroClinico {
+    val campos = odontogramaDeLaWeb(o.cuadrados, o.circulos, o.tiempoEstimado, o.planTratamiento).aCampos() +
+        listOfNotNull(o.version?.let { OdontologiaBackend.CAMPO_VERSION to it })
+    return RegistroClinico(
+        IdsOdontologiaWeb.odontograma(ficha), pacienteId, refDeConsulta(o.consultaId), ESPECIALIDAD_ODO, TIPO_ODONTOGRAMA,
+        campos = campos.conFicha(ficha), remotoId = o.id.toString(),
+    )
+}
+
+/** Una fila del plan de la web; null sin fecha (no se guarda). */
+internal fun filaDePlanWeb(pacienteId: Id, ficha: Long, p: PlanWebDto): RegistroClinico? {
+    val fecha = diaDeLaWeb(p.fecha) ?: return null
+    val campos = mapOf(CAMPO_TRABAJO to p.trabajoRealizar, CAMPO_COMPLETADO to if (p.completado) "1" else "0", CAMPO_ALTA to p.id.toString())
+    return RegistroClinico(
+        IdsOdontologiaWeb.plan(p.id), pacienteId, refDeConsulta(p.consultaId), ESPECIALIDAD_ODO, TIPO_PLAN, fecha, campos.conFicha(ficha),
+        remotoId = p.id.toString(),
+    )
+}
+
+/** Una fila del trabajo realizado de la web, con los montos en centavos y como vinieron; null si no se entiende. */
+internal fun filaDeTrabajoWeb(pacienteId: Id, ficha: Long, t: TrabajoWebDto): RegistroClinico? {
+    val fila = trabajoRealizadoDeLaWeb(t.id, t.fecha, t.trabajoRealizado, t.debe, t.haber) ?: return null
+    val campos = mapOf(
+        CAMPO_TRABAJO to t.trabajoRealizado,
+        OdontologiaBackend.CAMPO_DEBE_CENTAVOS to fila.debe.toString(), OdontologiaBackend.CAMPO_HABER_CENTAVOS to fila.haber.toString(),
+        OdontologiaBackend.CAMPO_DEBE_WEB to t.debe, OdontologiaBackend.CAMPO_HABER_WEB to t.haber, OdontologiaBackend.CAMPO_SALDO_WEB to t.saldo,
+        CAMPO_ALTA to t.id.toString(),
+    )
+    return RegistroClinico(
+        IdsOdontologiaWeb.trabajo(t.id), pacienteId, refDeConsulta(t.consultaId), ESPECIALIDAD_ODO, TIPO_TRABAJO, fila.fecha, campos.conFicha(ficha),
+        remotoId = t.id.toString(),
+    )
+}
+
+/** Una radiografía de la web: su registro y la fila de su archivo (sin bytes: se bajan a pedido). */
+internal fun filaDeRadiografiaWeb(pacienteId: Id, ficha: Long, r: RadiografiaWebDto): Pair<RegistroClinico, Archivo> {
+    val id = IdsOdontologiaWeb.radiografia(r.id)
+    val creada = utcAArgentina(r.createdAt)
+    val campos = mapOf(
+        CAMPO_TITULO to r.titulo, CAMPO_DESCRIPCION to r.descripcion, OdontologiaBackend.CAMPO_NOMBRE_ORIGINAL to r.nombreOriginal,
+        OdontologiaBackend.CAMPO_ES_IMAGEN to if (r.esImagen) "1" else "0", OdontologiaBackend.CAMPO_CREADA to (creada?.toString() ?: ""),
+        CAMPO_ALTA to (instanteDeLaWeb(r.createdAt) ?: 0L).toString(),
+    )
+    val registro = RegistroClinico(id, pacienteId, refDeConsulta(r.consultaId), ESPECIALIDAD_ODO, TIPO_RADIOGRAFIA, creada?.date, campos.conFicha(ficha), remotoId = r.id.toString())
+    val archivo = Archivo(
+        IdsOdontologiaWeb.archivoRadiografia(r.id), pacienteId, refDeConsulta(r.consultaId), id, SECCION_RADIOGRAFIAS,
+        r.nombreOriginal, tipoDeRadiografia(r.nombreOriginal), subido = true, remotoId = r.id.toString(),
+    )
+    return registro to archivo
 }

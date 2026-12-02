@@ -11,19 +11,30 @@ enum class OrigenImagen { ARCHIVOS, GALERIA, CAMARA }
 /** Tipos que se ofrecen en el selector (RF-20): JPG/JPEG y PNG. La validación de RF-22 va igual al subir. */
 internal val TIPOS_IMAGEN = listOf("image/jpeg", "image/png")
 
+/** Spec 104 (RF-26): los tipos de ZIP y RAR que informan los sistemas (el RAR no tiene uno solo). */
+internal val TIPOS_COMPRIMIDO = listOf("application/zip", "application/x-zip-compressed", "application/vnd.rar", "application/x-rar-compressed", "application/x-rar")
+
+/** Los tipos del selector de archivos: con la web ([conComprimidos]) suma ZIP/RAR; la validación va igual al subir. */
+fun tiposDeRadiografia(conComprimidos: Boolean): List<String> = if (conComprimidos) TIPOS_IMAGEN + TIPOS_COMPRIMIDO else TIPOS_IMAGEN
+
 /**
  * Selector de imagen de la plataforma para [origen], o `null` si no lo tiene (RF-28, RF-29): archivos en web, Android e iOS;
  * galería en Android e iOS; cámara en Android e iOS solo si el dispositivo tiene una (en web, JVM o el simulador, `null`).
  * Devuelve la función que abre el selector.
  */
 @Composable
-expect fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit): (() -> Unit)?
+expect fun rememberSelectorDeImagen(origen: OrigenImagen, alElegir: (ArchivoElegido) -> Unit, conComprimidos: Boolean = false): (() -> Unit)?
 
 private val EXTENSION_POR_TIPO = mapOf(
     "image/jpeg" to "jpg",
     "image/png" to "png",
     "image/heic" to "heic",
     "image/heif" to "heif",
+    "application/zip" to "zip",
+    "application/x-zip-compressed" to "zip",
+    "application/vnd.rar" to "rar",
+    "application/x-rar-compressed" to "rar",
+    "application/x-rar" to "rar",
 )
 
 /**

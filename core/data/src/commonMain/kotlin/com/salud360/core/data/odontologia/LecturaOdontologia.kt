@@ -50,8 +50,12 @@ fun remotoIdDeLaWeb(id: Id): Long? {
     return resto.drop(1).toLongOrNull()
 }
 
-/** RF-52 y RF-53: mientras rija la lectura, solo se ve lo traído de la web; lo del dispositivo queda oculto, sin borrarse. */
-fun visibleEnLectura(id: Id, lecturaActiva: Boolean = LECTURA_ACTIVA): Boolean = !lecturaActiva || esDeLaWebOdontologia(id)
+/**
+ * RF-52 y RF-53: mientras rija la lectura, solo se ve lo traído de la web; lo del dispositivo queda oculto, sin borrarse. Spec 104
+ * (RF-50): también lo creado en el dispositivo para la web (`odp-`), que todavía espera su confirmación.
+ */
+fun visibleEnLectura(id: Id, lecturaActiva: Boolean = LECTURA_ACTIVA): Boolean =
+    !lecturaActiva || esDeLaWebOdontologia(id) || esPropioOdontologia(id)
 
 // ---------- Consultas de la web (RF-41) ----------
 

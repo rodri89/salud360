@@ -20,7 +20,12 @@ import com.salud360.core.data.network.hc.PerfilOdontologiaDto
 import com.salud360.core.data.network.hc.PlanWebDto
 import com.salud360.core.data.network.hc.RadiografiaWebDto
 import com.salud360.core.data.network.hc.TrabajoWebDto
+import com.salud360.core.data.odontologia.AccionOdontologia
 import com.salud360.core.data.odontologia.Cara
+import com.salud360.core.data.odontologia.ColaOdontologia
+import com.salud360.core.data.odontologia.EnvioOdontologia
+import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
+import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
 import com.salud360.core.data.odontologia.ColorCara
 import com.salud360.core.data.odontologia.TextosVinculoOdontologia
 import com.salud360.core.data.odontologia.odontogramaDesdeCampos
@@ -122,9 +127,15 @@ class OdontologiaBackendTest {
         ),
     )
 
-    private class Contexto(val db: Salud360Db, val driver: SqlDriver, val api: ApiFalsa, val backend: OdontologiaBackend, val reloj: LongArray)
+    private class Contexto(val db: Salud360Db, val driver: SqlDriver, val api: ApiFalsa, val backend: OdontologiaBackend, val reloj: LongArray, val cola: ColaOdontologia)
 
-    private fun conBackend(vincular: Boolean = true, bloque: suspend Contexto.() -> Unit) {
+    private fun conBackend(
+        vincular: Boolean = true,
+        /** Spec 104: con la API de escritura (y la cola) y las secciones que escriben en la app. */
+        escritura: Boolean = false,
+        seccionesApp: List<String> = SECCIONES_ESCRITURA,
+        bloque: suspend Contexto.() -> Unit,
+    ) {
         val archivo = File.createTempFile("salud360-odo-backend", ".db").also { it.delete() }
         try {
             runBlocking {
@@ -144,7 +155,10 @@ class OdontologiaBackendTest {
                         esperar = {}, estrategias = mapOf(ODO to EstrategiaCartera.POR_DNI),
                     )
                     val reloj = longArrayOf(1_795_200_000_000L)
-                    Contexto(db, driver, api, OdontologiaBackend(db, api, pacientes, ahora = { reloj[0] }), reloj).bloque()
+                    val cola = ColaOdontologia(db) { reloj[0] }
+                    val backend = if (!escritura) OdontologiaBackend(db, api, pacientes, ahora = { reloj[0] }, cola = cola)
+                    else OdontologiaBackend(db, api, pacientes, ahora = { reloj[0] }, escritura = EscrituraOdontologiaQueNoSeLlama(), cola = cola, seccionesDeLaApp = seccionesApp)
+                    Contexto(db, driver, api, backend, reloj, cola).bloque()
                 } finally {
                     driver.close()
                 }
@@ -172,10 +186,11 @@ class OdontologiaBackendTest {
     // ---------- Lo que declara ----------
 
     @Test
-    fun es_de_solo_lectura_no_envia_ni_administra_licencias_y_se_puede_actualizar() = conBackend {
+    fun sin_secciones_que_escriban_es_de_solo_lectura_envia_por_su_cuenta_no_administra_licencias_y_se_puede_actualizar() = conBackend {
         assertEquals(ODO, backend.especialidad)
         assertTrue(backend.soloLectura)
-        assertFalse(backend.envioPropio)
+        // Spec 104 (D1): la cola propia (`OdontologiaEnvio`); `HcApiSync` no la atiende, así no salen las cabeceras ni lo dirty de la 101.
+        assertTrue(backend.envioPropio)
         assertFalse(backend.administraLicencia)
         assertTrue(backend is Refrescable)
     }
@@ -282,6 +297,19 @@ class OdontologiaBackendTest {
             "Historia clínica de Odontología: turnosonlinebb no está disponible. Intentá de nuevo en un momento.",
             hc.motivoDeLaLectura(ODO, "Odontología", caido).texto,
         )
+    }
+
+    @Test
+    fun sin_ficha_y_con_la_ficha_en_camino_el_aviso_es_el_de_la_ficha_que_se_crea() = conBackend(vincular = false) {
+        // Spec 104 (RF-79): en lugar del aviso de la 102 (RF-24).
+        val hc = HcRepository(db, mapOf(ODO to backend))
+        api.fichas = emptyList()
+        cola.guardar(EnvioOdontologia("k0", AccionOdontologia.FICHA, paciente, paciente, null, orden = 1))
+        val e = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
+        assertEquals("La ficha de odontología se crea en la web al enviar la primera consulta", hc.motivoDeLaLectura(ODO, "Odontología", e).texto)
+        cola.actualizar(paciente, "k0") { it.copy(estado = EstadoEnvioOdontologia.Descartado) }
+        val e2 = assertFailsWith<TobbException> { hc.traerConsultasRemotas(paciente, medico, ODO) }
+        assertEquals(TextosVinculoOdontologia.sinFicha("30111222"), hc.motivoDeLaLectura(ODO, "Odontología", e2).texto, "descartada: la 102")
     }
 
     @Test
@@ -539,6 +567,99 @@ class OdontologiaBackendTest {
         assertEquals(1, backend.traerPacientes(medico))
         assertEquals(listOf("pagina"), api.pedidos)
         assertEquals(1L, PacientesHcRepository(db, PacientesHcApis(emptyMap()), emptyMap()).fichaConocida(paciente, ODO))
+        nadaDirty()
+    }
+
+    // ---------- Spec 104: secciones que escriben, la lectura que no pisa y la versión (RF-3, RF-38, RF-40) ----------
+
+    private fun perfilConSecciones(vararg secciones: String) =
+        PerfilOdontologiaDto(licencia = HcLicenciaPropia(vence = "2027-01-31", avisoDesde = "2027-01-01"), seccionesEscritura = secciones.toList())
+
+    @Test
+    fun escriben_las_secciones_que_informa_el_perfil_y_tiene_la_app() = conBackend(escritura = true, seccionesApp = listOf("alerta", "odontograma", "radiografias")) {
+        assertEquals(emptyList(), backend.seccionesQueEscriben.value, "antes de preguntar, ninguna")
+        assertTrue(backend.soloLectura)
+        api.perfilRespuesta = { perfilConSecciones("odontograma", "alerta", "plan_tratamiento", "deudores") }
+        backend.licenciaDelServidor()
+        assertEquals(listOf("alerta", "odontograma"), backend.seccionesQueEscriben.value)
+        assertFalse(backend.soloLectura)
+        assertTrue(backend.escribe("alerta"))
+        assertFalse(backend.escribe("plan_tratamiento"), "la web la habilitó pero la app todavía no")
+        // Si la web las apaga, vuelve la solo lectura.
+        api.perfilRespuesta = { perfilConSecciones() }
+        backend.licenciaDelServidor()
+        assertTrue(backend.soloLectura)
+        // Un perfil que no se pudo leer no cambia lo que se sabía.
+        api.perfilRespuesta = { perfilConSecciones("alerta") }
+        backend.licenciaDelServidor()
+        api.perfilRespuesta = { throw TobbException(0, "red", "sin red") }
+        backend.licenciaDelServidor()
+        assertEquals(listOf("alerta"), backend.seccionesQueEscriben.value)
+    }
+
+    @Test
+    fun sin_api_de_escritura_nada_escribe_aunque_la_web_lo_habilite() = conBackend {
+        api.perfilRespuesta = { perfilConSecciones("alerta") }
+        backend.licenciaDelServidor()
+        assertEquals(emptyList(), backend.seccionesQueEscriben.value)
+        assertTrue(backend.soloLectura)
+    }
+
+    @Test
+    fun la_lectura_guarda_la_version_de_la_alerta_y_del_odontograma() = conBackend {
+        api.respuesta = { completa(it).copy(alerta = completa(it).alerta!!.copy(version = "2026-11-22 16:00:01"), odontograma = odontogramaWeb.copy(version = "v2")) }
+        backend.traerConsultas(paciente, medico)
+        assertEquals("2026-11-22 16:00:01", registro("odw-alerta-1")!!.campos[OdontologiaBackend.CAMPO_VERSION])
+        assertEquals("v2", registro("odw-odontograma-1")!!.campos[OdontologiaBackend.CAMPO_VERSION])
+    }
+
+    @Test
+    fun la_lectura_no_pisa_lo_que_tiene_un_envio_pendiente_rechazado_o_en_conflicto() = conBackend {
+        backend.traerConsultas(paciente, medico)
+        val hq = db.historiaClinicaQueries
+        // Lo que cambió el médico en el dispositivo y espera su envío.
+        val plan = registro("odw-p5")!!
+        hq.upsertRegistro(plan.copy(campos = plan.campos + (OdontologiaRepository.CAMPO_TRABAJO to "Limpieza (editada)")).toRow(2, dirty = false))
+        val alerta = registro("odw-alerta-1")!!
+        hq.upsertRegistro(alerta.copy(campos = alerta.campos + (OdontologiaRepository.CAMPO_ALERTA to "no")).toRow(2, dirty = false))
+        val trabajo = registro("odw-t26")!!
+        hq.upsertRegistro(trabajo.copy(campos = trabajo.campos + (OdontologiaRepository.CAMPO_TRABAJO to "Descartado en el dispositivo")).toRow(2, dirty = false))
+        val propio = RegistroClinico("odp-pnuevo", paciente, "odw-c42", ODO, OdontologiaRepository.TIPO_PLAN, LocalDate(2026, 11, 22),
+            mapOf(OdontologiaRepository.CAMPO_TRABAJO to "Nuevo", OdontologiaBackend.CAMPO_FICHA to "1"))
+        hq.upsertRegistro(propio.toRow(2, dirty = false))
+        fun envio(clave: String, accion: AccionOdontologia, dato: String, estado: EstadoEnvioOdontologia) =
+            EnvioOdontologia(clave, accion, paciente, dato, "odw-c42", orden = 1, estado = estado)
+        cola.guardar(envio("k1", AccionOdontologia.PLAN_TEXTO, "odw-p5", EstadoEnvioOdontologia.Pendiente))
+        cola.guardar(envio("k2", AccionOdontologia.ALERTA, "odw-alerta-1", EstadoEnvioOdontologia.Conflicto("v9")))
+        cola.guardar(envio("k3", AccionOdontologia.TRABAJO_EDITAR, "odw-t26", EstadoEnvioOdontologia.Descartado))
+        cola.guardar(envio("k4", AccionOdontologia.PLAN_ALTA, "odp-pnuevo", EstadoEnvioOdontologia.Rechazado("x")))
+
+        pasarMinutos(2)
+        backend.traerConsultas(paciente, medico)
+
+        assertEquals("Limpieza (editada)", registro("odw-p5")!!.campos[OdontologiaRepository.CAMPO_TRABAJO], "pendiente: se ve lo del dispositivo")
+        assertEquals("no", registro("odw-alerta-1")!!.campos[OdontologiaRepository.CAMPO_ALERTA], "en conflicto: también")
+        assertEquals("Consulta", registro("odw-t26")!!.campos[OdontologiaRepository.CAMPO_TRABAJO], "descartado: vuelve lo de la web")
+        assertEquals("Extracción", registro("odw-p1")!!.campos[OdontologiaRepository.CAMPO_TRABAJO], "lo demás se actualiza")
+        assertEquals(propio, registro("odp-pnuevo"), "lo creado en el dispositivo queda como está")
+        assertTrue(backend.marcasAusentes(paciente).keys.none { it.startsWith("odp-") }, "y no se marca «Ya no figura»")
+        nadaDirty()
+    }
+
+    @Test
+    fun al_releer_la_fila_que_la_web_ya_no_tiene_y_se_rechazo_por_eso_deja_de_verse_sin_marca() = conBackend {
+        // RF-41: no se queda con «Ya no figura en la web»: se oculta (inactiva, sin borrarse) y su envío deja de estar pendiente.
+        backend.traerConsultas(paciente, medico)
+        cola.guardar(EnvioOdontologia("k1", AccionOdontologia.PLAN_TEXTO, paciente, "odw-p5", "odw-c42", orden = 1,
+            estado = EstadoEnvioOdontologia.Rechazado("Ese trabajo ya no existe en la web", yaNoExiste = true)))
+        cola.guardar(EnvioOdontologia("k2", AccionOdontologia.PLAN_TEXTO, paciente, "odw-p1", "odw-c42", orden = 2,
+            estado = EstadoEnvioOdontologia.Rechazado("otro motivo")))
+        api.respuesta = { completa().copy(planTratamiento = completa().planTratamiento.filter { it.id != 5L && it.id != 1L }) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(false, registro("odw-p5")!!.activo, "se oculta")
+        assertEquals(EstadoEnvioOdontologia.Descartado, cola.envio(paciente, "k1")!!.estado, "y no queda pendiente")
+        assertEquals(setOf("odw-p1"), backend.marcasAusentes(paciente).keys.filter { it.startsWith("odw-p") }.toSet(), "sin marca la de RF-41; la otra, como la 102")
+        assertTrue(registro("odw-p1")!!.activo)
         nadaDirty()
     }
 

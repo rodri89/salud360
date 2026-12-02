@@ -37,6 +37,7 @@ import com.salud360.core.model.especialidad.SeccionDef
 import com.salud360.core.ui.components.ConfirmDialog
 import com.salud360.core.ui.components.DateField
 import com.salud360.core.ui.components.SectionCard
+import com.salud360.core.ui.components.StatusChip
 import com.salud360.core.ui.components.TextField
 import com.salud360.features.hc.SeccionContext
 import org.koin.compose.koinInject
@@ -54,7 +55,7 @@ private val COL_ACCION = 112.dp
  * sin separador de miles; fechas dd/mm/aaaa. Siempre editable (RF-6b) y cerrada al empezar (RF-5).
  */
 @Composable
-fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: SeccionContext) = TrabajoRealizadoSeccion(s, rememberEntorno(ctx))
+fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: SeccionContext) = TrabajoRealizadoSeccion(s, rememberEntorno(ctx, "trabajo_realizado"))
 
 /** La sección con su [EntornoDeSeccion]: el de una consulta o el de la vista sin consulta (spec 102, RF-54). */
 @Composable
@@ -62,13 +63,16 @@ internal fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
     val repo = koinInject<OdontologiaRepository>()
     val ambitoDePantalla = rememberCoroutineScope()
     val avisos = remember(ctx.pacienteId) { AvisosBreves(ambitoDePantalla) }
-    val estado = remember(ctx.pacienteId, ctx.consultaId) {
-        EstadoTrabajos(ctx.scope, DatosTrabajosDelRepositorio(repo, ctx.pacienteId, ctx.consultaId), ::hoy, avisos, soloLectura = ctx.soloLectura)
+    val estado = remember(ctx.pacienteId, ctx.consultaId, ctx.soloLectura) {
+        EstadoTrabajos(
+            ctx.scope, DatosTrabajosDelRepositorio(repo, ctx.pacienteId, ctx.consultaId), ::hoy, avisos, soloLectura = ctx.soloLectura,
+            conDecimales = ctx.conLaWeb,
+        )
     }
     val ausencias = rememberAusencias(ctx, repo)
 
     Column {
-        SectionCard(s.titulo, initiallyExpanded = false) {
+        SectionCard(s.titulo, initiallyExpanded = false, trailing = ctx.etiqueta?.let { e -> { StatusChip(e, MaterialTheme.colorScheme.onSurfaceVariant, pequeno = true) } }) {
             // Corrección C2: cada vez que se despliega la tarjeta se vuelve a leer la base (lo de otra pestaña), sin pisar lo pendiente.
             LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }
             // Spec 102 (RF-50): con la lectura de la web no hay alta; «Saldo» queda (el saldo actual, RF-44).
@@ -78,10 +82,10 @@ internal fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!estado.soloLectura) {
-                    TextField(T.DEBE, estado.debe, estado::escribirDebe, Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                    TextField(T.HABER, estado.haber, estado::escribirHaber, Modifier.weight(1f), keyboardType = KeyboardType.Number)
+                    TextField(T.DEBE, estado.debe, estado::escribirDebe, Modifier.weight(1f), keyboardType = if (estado.conDecimales) KeyboardType.Decimal else KeyboardType.Number)
+                    TextField(T.HABER, estado.haber, estado::escribirHaber, Modifier.weight(1f), keyboardType = if (estado.conDecimales) KeyboardType.Decimal else KeyboardType.Number)
                 }
-                TextField(T.SALDO, textoDeMonto(estado.saldoMostrado, deLaWeb = estado.soloLectura), {}, Modifier.weight(1f), readOnly = true)
+                TextField(T.SALDO, textoDeMonto(estado.saldoMostrado, deLaWeb = estado.conDecimales), {}, Modifier.weight(1f), readOnly = true)
             }
             if (!estado.soloLectura) Button(onClick = estado::agregar) { Text(T.AGREGAR) }
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
@@ -94,7 +98,8 @@ internal fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
                     if (!estado.soloLectura) Encabezado(T.ACCION, COL_ACCION, TextAlign.Center)
                 }
                 HorizontalDivider(Modifier.width(COL_FECHA + COL_TRABAJO + COL_MONTO * 3 + if (estado.soloLectura) 0.dp else COL_ACCION))
-                estado.filas.forEach { Fila(it, estado, ausencias.marcaDeFila(it.trabajo.id)) }
+                val envios = rememberEnvios(ctx.pacienteId)
+                estado.filas.forEach { Fila(it, estado, ausencias.marcaDeFila(it.trabajo.id), EnvioDeDato(ctx, it.trabajo.id, envios) { estado.recargar(); ausencias.recargar() }) }
             }
         }
         AvisoBreveVista(avisos.actual)
@@ -125,16 +130,18 @@ private fun Encabezado(texto: String, ancho: Dp, alineacion: TextAlign = TextAli
 
 /** RF-69: montos y saldo enteros, sin decimales ni separador de miles; el saldo negativo, con signo menos. */
 @Composable
-private fun Fila(fila: TrabajoConSaldo, estado: EstadoTrabajos, marca: String?) {
+private fun Fila(fila: TrabajoConSaldo, estado: EstadoTrabajos, marca: String?, envio: EnvioDeDato) {
     val t = fila.trabajo
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(fechaParaMostrar(t.fecha), modifier = Modifier.width(COL_FECHA))
         Column(Modifier.width(COL_TRABAJO)) {
             Text(t.texto)
             MarcaDeLaWeb(marca)
+            // Spec 104 (RF-30): el estado del envío de la fila.
+            EnvioDelDato(envio)
         }
-        // Spec 102 (RF-44b): lo de la web (solo eso se ve con la lectura) con dos decimales y signo; lo del dispositivo, entero.
-        val deLaWeb = estado.soloLectura
+        // Spec 102 (RF-44b) y 104 (RF-52): con la web, dos decimales y signo; lo del dispositivo (la 101), entero.
+        val deLaWeb = estado.conDecimales
         Text(textoDeMonto(t.debe, deLaWeb), textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
         Text(textoDeMonto(t.haber, deLaWeb), textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
         Text(textoDeMonto(fila.saldo, deLaWeb), textAlign = TextAlign.End, modifier = Modifier.width(COL_MONTO))
@@ -163,8 +170,8 @@ private fun DialogoEditarTrabajo(edicion: EdicionTrabajo, estado: EstadoTrabajos
                 DateField(T.FECHA, edicion.fecha, estado::cambiarFechaEdicion)
                 TextField(T.TRABAJO_REALIZADO, edicion.texto, estado::escribirEdicion, placeholder = T.AYUDA_TRABAJO_REALIZADO)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextField(T.DEBE, edicion.debe, estado::escribirDebeEdicion, Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                    TextField(T.HABER, edicion.haber, estado::escribirHaberEdicion, Modifier.weight(1f), keyboardType = KeyboardType.Number)
+                    TextField(T.DEBE, edicion.debe, estado::escribirDebeEdicion, Modifier.weight(1f), keyboardType = if (estado.conDecimales) KeyboardType.Decimal else KeyboardType.Number)
+                    TextField(T.HABER, edicion.haber, estado::escribirHaberEdicion, Modifier.weight(1f), keyboardType = if (estado.conDecimales) KeyboardType.Decimal else KeyboardType.Number)
                 }
                 AvisoBreveVista(avisos.actual)
             }
