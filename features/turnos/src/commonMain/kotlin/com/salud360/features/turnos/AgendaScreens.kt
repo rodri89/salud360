@@ -4,7 +4,8 @@ import com.salud360.core.data.turnos.ofreceConfirmacionWhatsApp
 import com.salud360.core.data.turnos.TEXTO_ENVIAR_CONFIRMACION
 import com.salud360.core.data.turnos.ConfirmacionWhatsApp
 import androidx.compose.runtime.produceState
-import androidx.compose.material.icons.automirrored.filled.Chat
+import com.salud360.core.ui.components.IconoWhatsApp
+import com.salud360.core.ui.components.VerdeWhatsApp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -842,16 +843,17 @@ fun ConfirmacionWhatsAppBoton(vm: AgendaViewModel, turno: Turno, compacto: Boole
     val c = confirmacion ?: return
     val url = (c as? ConfirmacionWhatsApp.Lista)?.url
     val motivo = (c as? ConfirmacionWhatsApp.SinTelefono)?.motivo
+    // Verde de la marca habilitado; el gris de siempre deshabilitado.
+    val tinta = if (url != null) VerdeWhatsApp else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
     if (compacto) {
         IconButton(onClick = { url?.let(uriHandler::openUri) }, enabled = url != null, modifier = Modifier.size(32.dp)) {
             Icon(
-                Icons.AutoMirrored.Filled.Chat, contentDescription = motivo ?: TEXTO_ENVIAR_CONFIRMACION, modifier = Modifier.size(18.dp),
-                tint = if (url != null) Salud360Colors.SuccessDark else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                IconoWhatsApp, contentDescription = motivo ?: TEXTO_ENVIAR_CONFIRMACION, modifier = Modifier.size(18.dp), tint = tinta,
             )
         }
     } else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         OutlinedButton(onClick = { url?.let(uriHandler::openUri) }, enabled = url != null, colors = ButtonDefaults.outlinedButtonColors(contentColor = Salud360Colors.SuccessDark)) {
-            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(IconoWhatsApp, contentDescription = null, modifier = Modifier.size(18.dp), tint = tinta)
             Spacer(Modifier.width(6.dp))
             Text(TEXTO_ENVIAR_CONFIRMACION)
         }
