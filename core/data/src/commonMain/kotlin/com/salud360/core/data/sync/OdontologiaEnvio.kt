@@ -297,7 +297,9 @@ class OdontologiaEnvio(
             }
             is Respuesta.DePlan -> filaDePlanWeb(p, ficha, r.dto)?.let { reemplazar(e, it.id, sello) { hq.upsertRegistro(it.toRow(sello, dirty = false)) } }
             is Respuesta.DeTrabajo -> {
-                filaDeTrabajoWeb(p, ficha, r.dto.trabajo)?.let { reemplazar(e, it.id, sello) { hq.upsertRegistro(it.toRow(sello, dirty = false)) } }
+                // Spec 103 (RF-36): la fila que la app confirmó es del médico de su consulta (la respuesta no trae `del_medico`).
+                val medicoDeLaConsulta = e.consultaId?.let { c -> hq.consultaPorId(c).lista { it.toModel() }.firstOrNull()?.medicoId }
+                filaDeTrabajoWeb(p, ficha, r.dto.trabajo, medicoDeLaConsulta, delMedico = medicoDeLaConsulta?.let { true })?.let { reemplazar(e, it.id, sello) { hq.upsertRegistro(it.toRow(sello, dirty = false)) } }
                 guardarSaldos(r.dto.saldos, sello)
             }
             is Respuesta.DeBaja -> {

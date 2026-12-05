@@ -651,4 +651,17 @@ class OdontologiaEnvioTest {
         m.enviar(paciente)
         assertTrue(cola.envios(paciente).none { it.accion == AccionOdontologia.ALERTA }, "la alerta salió, no quedó «la consulta no se creó»")
     }
+
+    // ---------- Spec 103 (T8, RF-36): lo que la app confirmó cuenta como del médico ----------
+
+    @Test
+    fun el_trabajo_confirmado_por_la_app_queda_marcado_como_del_medico_de_su_consulta() = runTest {
+        preparar()
+        hq.upsertConsulta(Consulta("odw-c43", paciente, medico, OdontologiaRepository.ESPECIALIDAD, OdontologiaBackend.TIPO_CONSULTA, LocalDate(2026, 11, 22), EstadoConsulta.CERRADA, remotoId = "43").toRow(1, dirty = false))
+        hq.upsertRegistro(RegistroClinico("odp-t1", paciente, "odw-c43", OdontologiaRepository.ESPECIALIDAD, OdontologiaRepository.TIPO_TRABAJO, LocalDate(2026, 11, 22), mapOf("trabajo" to "x")).toRow(1, dirty = false))
+        cola.guardar(envio("k1", AccionOdontologia.TRABAJO_ALTA, "odp-t1", 1, datos = mapOf("fecha" to "2026-11-22", "trabajo_realizado" to "x", "debe" to "10.00", "haber" to "0.00")))
+        motor().enviar(paciente)
+        val c = hq.registroPorId(IdsOdontologiaWeb.trabajo(34)).lista { it.toModel() }.single().campos
+        assertEquals("1" to medico, c[OdontologiaBackend.CAMPO_DEL_MEDICO] to c[OdontologiaBackend.CAMPO_DEL_MEDICO_DE])
+    }
 }

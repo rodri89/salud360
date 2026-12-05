@@ -25,6 +25,9 @@ interface OdontologiaApi {
 
     /** `GET radiografias/{id}/archivo`: los bytes de la imagen, ZIP o RAR (RF-11). */
     suspend fun archivo(radiografiaWebId: Long): ByteArray
+
+    /** Spec 103 (RF-2): `GET deudores`, el listado del médico en un pedido. Por omisión (las falsas de los tests), no lo tiene. */
+    suspend fun deudores(): DeudoresDto = throw TobbException(404, null, "La web de odontología no tiene el listado de deudores")
 }
 
 /**
@@ -59,6 +62,8 @@ class OdontologiaApiRemota(private val cliente: HcApiClient) : OdontologiaApi {
         cliente.leerTodo(HistoriaOdontologiaDto.serializer(), cliente.get("$RUTA_PACIENTES/$pacienteWebId/historia"))
 
     override suspend fun archivo(radiografiaWebId: Long): ByteArray = cliente.descargar("radiografias/$radiografiaWebId/archivo")
+
+    override suspend fun deudores(): DeudoresDto = cliente.leerTodo(DeudoresDto.serializer(), cliente.get("deudores"))
 
     private companion object {
         const val RUTA_PACIENTES = "pacientes"

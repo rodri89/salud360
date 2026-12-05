@@ -1,5 +1,10 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.hayCambiosSinEnviar
+import com.salud360.core.data.odontologia.filaEsDelMedico
+import com.salud360.core.data.odontologia.deTusTrabajos
+import com.salud360.core.data.odontologia.FilaDelMedico
+import com.salud360.core.data.odontologia.DeTusTrabajos
 import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
 import com.salud360.core.data.odontologia.completarFichaAntes
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
@@ -278,6 +283,30 @@ class OdontologiaRepository(
 
     suspend fun trabajosRealizados(pacienteId: Id): List<TrabajoConSaldo> =
         conSaldos(registros(pacienteId, TIPO_TRABAJO).mapNotNull(::trabajoRealizadoDe))
+
+    /**
+     * Spec 103 (RF-36): «De tus trabajos» del médico [medicoId] con el paciente: las filas que muestra la tabla que son suyas
+     * ([filaEsDelMedico]: la marca de la web para ese médico; las creadas en el dispositivo, por su consulta) y si alguna tiene un
+     * envío sin confirmar. `null` (no se muestra) sin filas suyas o si de alguna no se sabe (web vieja).
+     */
+    fun observarDeTusTrabajos(pacienteId: Id, medicoId: Id): Flow<DeTusTrabajos?> {
+        val consultas = db.historiaClinicaQueries.consultasDePaciente(pacienteId, ESPECIALIDAD).flujoLista { it.toModel() }
+            .map { cs -> cs.filter { it.medicoId == medicoId }.map { it.id }.toSet() }
+        val envios = escritura?.cola?.observar(pacienteId) ?: flowOf(emptyList())
+        return combine(observarRegistros(pacienteId, TIPO_TRABAJO), consultas, envios) { filas, delMedico, cola ->
+            val marcadas = filas.mapNotNull { r ->
+                trabajoRealizadoDe(r)?.let { FilaDelMedico(it, filaEsDelMedico(r.id, r.consultaId, r.campos, medicoId, delMedico)) }
+            }
+            val saldo = deTusTrabajos(marcadas) ?: return@combine null
+            // Una baja pendiente: la fila ya no está en la tabla pero sigue siendo del médico.
+            val enTabla = filas.map { it.id }.toSet()
+            val dadasDeBaja = cola.filter { it.datoId !in enTabla }.mapNotNull { e ->
+                db.historiaClinicaQueries.registroPorId(e.datoId).lista { it.toModel() }.firstOrNull()
+                    ?.takeIf { filaEsDelMedico(it.id, it.consultaId, it.campos, medicoId, delMedico) == true }?.id
+            }
+            DeTusTrabajos(saldo, hayCambiosSinEnviar(cola, marcadas.filter { it.delMedico == true }.map { it.trabajo.id }.toSet() + dadasDeBaja))
+        }.distinctUntilChanged()
+    }
 
     fun observarTrabajosRealizados(pacienteId: Id): Flow<List<TrabajoConSaldo>> =
         observarRegistros(pacienteId, TIPO_TRABAJO).map { filas -> conSaldos(filas.mapNotNull(::trabajoRealizadoDe)) }

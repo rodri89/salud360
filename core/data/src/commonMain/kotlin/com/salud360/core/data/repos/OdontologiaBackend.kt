@@ -320,7 +320,7 @@ class OdontologiaBackend internal constructor(
         }
         for (t in h.trabajoRealizado) {
             presentes += IdsOdontologiaWeb.trabajo(t.id)
-            val fila = filaDeTrabajoWeb(pacienteId, ficha, t)
+            val fila = filaDeTrabajoWeb(pacienteId, ficha, t, medicoId)
             if (fila == null) {
                 log.w { "el trabajo realizado ${t.id} de la web no se entiende (fecha o montos): no se guarda" }
                 continue
@@ -449,6 +449,10 @@ class OdontologiaBackend internal constructor(
         /** Spec 104 (RF-40): la versión de la alerta y del odontograma en la web, la que se devuelve al escribir. */
         const val CAMPO_VERSION = "version"
 
+        /** Spec 103 (RF-36): «1»/«0» si la fila del trabajo realizado es del médico de [CAMPO_DEL_MEDICO_DE]; sin ellos, no se sabe. */
+        const val CAMPO_DEL_MEDICO = "del_medico"
+        const val CAMPO_DEL_MEDICO_DE = "del_medico_de"
+
         const val PREFIJO_MARCA = "odo_ausente_"
         const val CODIGO_NO_CORRESPONDE = "no_corresponde"
         const val CODIGO_LICENCIA_VENCIDA = "licencia_vencida"
@@ -497,9 +501,18 @@ internal fun filaDePlanWeb(pacienteId: Id, ficha: Long, p: PlanWebDto): Registro
 }
 
 /** Una fila del trabajo realizado de la web, con los montos en centavos y como vinieron; null si no se entiende. */
-internal fun filaDeTrabajoWeb(pacienteId: Id, ficha: Long, t: TrabajoWebDto): RegistroClinico? {
+/**
+ * Spec 103 (RF-36): con [medicoId] (el médico de la sesión que leyó) y la marca [delMedico] (la de la web, o `true` para una fila que
+ * la app misma confirmó), la fila guarda si es de ese médico, **con el médico** (otro médico no la hereda); sin marca, no se sabe.
+ */
+internal fun filaDeTrabajoWeb(pacienteId: Id, ficha: Long, t: TrabajoWebDto, medicoId: Id? = null, delMedico: Boolean? = t.delMedico): RegistroClinico? {
     val fila = trabajoRealizadoDeLaWeb(t.id, t.fecha, t.trabajoRealizado, t.debe, t.haber) ?: return null
-    val campos = mapOf(
+    val marca = if (medicoId != null && delMedico != null) {
+        mapOf(OdontologiaBackend.CAMPO_DEL_MEDICO to if (delMedico) "1" else "0", OdontologiaBackend.CAMPO_DEL_MEDICO_DE to medicoId)
+    } else {
+        emptyMap()
+    }
+    val campos = marca + mapOf(
         CAMPO_TRABAJO to t.trabajoRealizado,
         OdontologiaBackend.CAMPO_DEBE_CENTAVOS to fila.debe.toString(), OdontologiaBackend.CAMPO_HABER_CENTAVOS to fila.haber.toString(),
         OdontologiaBackend.CAMPO_DEBE_WEB to t.debe, OdontologiaBackend.CAMPO_HABER_WEB to t.haber, OdontologiaBackend.CAMPO_SALDO_WEB to t.saldo,

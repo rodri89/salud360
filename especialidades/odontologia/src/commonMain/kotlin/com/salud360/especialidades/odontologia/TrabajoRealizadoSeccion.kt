@@ -30,6 +30,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.salud360.core.data.odontologia.TextosOdontologia as T
 import com.salud360.core.data.odontologia.TrabajoConSaldo
+import com.salud360.core.data.odontologia.DeTusTrabajos
+import com.salud360.core.data.odontologia.TextosDeudores
+import com.salud360.core.data.odontologia.montoParaMostrar
+import com.salud360.core.ui.theme.Salud360Colors
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.salud360.core.data.odontologia.fechaParaMostrar
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.hoy
@@ -41,6 +47,14 @@ import com.salud360.core.ui.components.StatusChip
 import com.salud360.core.ui.components.TextField
 import com.salud360.features.hc.SeccionContext
 import org.koin.compose.koinInject
+
+/** Spec 103 (RF-36): «De tus trabajos: <saldo>» y, si alguna fila del médico no salió, «Hay cambios sin enviar». */
+data class LineaDeTusTrabajos(val texto: String, val marca: String?)
+
+/** `null` (no se muestra) sin filas del médico o si la web no dice cuáles son (RF-36). */
+fun lineaDeTusTrabajos(d: DeTusTrabajos?): LineaDeTusTrabajos? = d?.let {
+    LineaDeTusTrabajos("${TextosDeudores.DE_TUS_TRABAJOS}: ${montoParaMostrar(it.saldo)}", TextosDeudores.CAMBIOS_SIN_ENVIAR.takeIf { _ -> it.conCambiosSinEnviar })
+}
 
 // Anchos de las columnas de la tabla: si no entran, la tabla se desplaza a lo ancho.
 private val COL_FECHA = 110.dp
@@ -86,6 +100,16 @@ internal fun TrabajoRealizadoSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
                     TextField(T.HABER, estado.haber, estado::escribirHaber, Modifier.weight(1f), keyboardType = if (estado.conDecimales) KeyboardType.Decimal else KeyboardType.Number)
                 }
                 TextField(T.SALDO, textoDeMonto(estado.saldoMostrado, deLaWeb = estado.conDecimales), {}, Modifier.weight(1f), readOnly = true)
+            }
+            // Spec 103 (RF-35, RF-36): el saldo total sigue arriba; «De tus trabajos», solo con la web y el médico de la consulta.
+            if (ctx.conLaWeb && ctx.medicoId != null) {
+                val deTus by remember(ctx.pacienteId, ctx.medicoId) { repo.observarDeTusTrabajos(ctx.pacienteId, ctx.medicoId) }.collectAsState(null)
+                lineaDeTusTrabajos(deTus)?.let { l ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(l.texto, style = MaterialTheme.typography.bodyMedium)
+                        l.marca?.let { StatusChip(it, Salud360Colors.Warning, pequeno = true) }
+                    }
+                }
             }
             if (!estado.soloLectura) Button(onClick = estado::agregar) { Text(T.AGREGAR) }
             Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {

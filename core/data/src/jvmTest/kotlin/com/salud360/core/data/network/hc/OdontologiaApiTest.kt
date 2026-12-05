@@ -507,7 +507,8 @@ class OdontologiaApiTest {
 
     @Test
     fun la_api_del_medico_solo_tiene_lecturas_y_la_de_licencias_leer_y_guardar() {
-        val lecturas = setOf("perfil", "pagina", "buscarPorDni", "historia", "archivo")
+        // Spec 103: `deudores` es otra lectura.
+        val lecturas = setOf("perfil", "pagina", "buscarPorDni", "historia", "archivo", "deudores")
         assertEquals(lecturas, publicos(OdontologiaApi::class.java))
         assertEquals(lecturas, publicos(OdontologiaApiRemota::class.java))
         assertEquals(setOf("licencias", "guardar"), publicos(LicenciasOdontologiaApi::class.java))
@@ -521,11 +522,12 @@ class OdontologiaApiTest {
                 p.ruta.endsWith("/archivo") -> Respuesta(200, byteArrayOf(1, 2, 3), "image/png")
                 p.ruta.endsWith("/historia") -> json(200, historia)
                 p.ruta.endsWith("/auth/perfil") -> json(200, perfil)
+                p.ruta.endsWith("/deudores") -> json(200, """{"ok":true,"deudores":[],"cantidad":0,"total":"0.00","incompleta":false}""")
                 else -> json(200, """{"ok":true,"pacientes":[],"total":0,"desde":0,"hay_mas":0}""")
             }
         }) {
-            api.perfil(); api.pagina(0, 300); api.buscarPorDni("30111222"); api.historia(1); api.archivo(9001)
-            assertEquals(5, pedidos.size)
+            api.perfil(); api.pagina(0, 300); api.buscarPorDni("30111222"); api.historia(1); api.archivo(9001); api.deudores()
+            assertEquals(6, pedidos.size)
             pedidos.forEach { assertEquals("GET", it.metodo); assertEquals("", it.cuerpo); assertNull(it.contentType) }
         }
     }
@@ -536,5 +538,49 @@ class OdontologiaApiTest {
         // Lo traduce T9 (`OdontogramaWeb`): acá solo tiene que llegar entero.
         assertTrue(o.cuadrados is JsonObject)
         assertEquals(setOf("11"), o.circulos!!.keys)
+    }
+
+    // ------------------------------------------------------------------
+    // Spec 103 (T5): deudores y `del_medico`
+    // ------------------------------------------------------------------
+
+    @Test
+    fun deudores_es_un_get_y_trae_la_lista_el_total_y_si_se_corto() = conServidor(
+        200,
+        """{"ok":true,"deudores":[{"paciente_id":5,"apellido":"PRUEBA C","nombre":"DOS","dni":"99000602","telefono":"",
+            "saldo":"1300.50","fecha_ultimo_trabajo":"2026-10-05"},{"paciente_id":4,"apellido":"PRUEBA B","nombre":"UNO",
+            "dni":"99000601","telefono":"2910000000","saldo":"700.00","fecha_ultimo_trabajo":null}],"cantidad":1002,
+            "total":"502513.02","incompleta":true}""",
+    ) {
+        val d = api.deudores()
+        pedidos.single().assertGetDelMedico("deudores")
+        assertEquals(DeudorDto(5, "PRUEBA C", "DOS", "99000602", "", "1300.50", "2026-10-05"), d.deudores.first())
+        assertNull(d.deudores[1].fechaUltimoTrabajo)
+        assertEquals(1002, d.cantidad)
+        assertEquals("502513.02", d.total)
+        assertTrue(d.incompleta)
+    }
+
+    @Test
+    fun deudores_sin_ninguno_y_sin_incompleta_de_una_web_que_no_lo_manda() = conServidor(200, """{"ok":true,"deudores":[],"cantidad":0,"total":"0.00"}""") {
+        val d = api.deudores()
+        assertTrue(d.deudores.isEmpty())
+        assertFalse(d.incompleta)
+    }
+
+    @Test
+    fun deudores_con_error_sale_como_siempre() = conServidor(403, """{"ok":false,"codigo":"licencia_vencida","mensaje":"x","licencia":null}""") {
+        val e = kotlin.test.assertFailsWith<TobbException> { api.deudores() }
+        assertEquals(403 to "licencia_vencida", e.status to e.codigo)
+    }
+
+    @Test
+    fun el_trabajo_realizado_trae_del_medico_y_una_web_vieja_no() = conServidor(
+        200,
+        """{"ok":true,"paciente_id":1,"alerta":null,"odontograma":null,"plan_tratamiento":[],"radiografias":[],"consultas":[],
+            "trabajo_realizado":[{"id":1,"fecha":"2026-10-05","debe":"10.00","haber":"0.00","del_medico":true},
+            {"id":2,"fecha":"2026-10-05","debe":"10.00","haber":"0.00","del_medico":false},{"id":3,"fecha":"2026-10-05"}]}""",
+    ) {
+        assertEquals(listOf(true, false, null), api.historia(1).trabajoRealizado.map { it.delMedico })
     }
 }

@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.DeTusTrabajos
 import com.salud360.core.model.pacientes.PacienteExtra
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
@@ -339,5 +340,31 @@ class OdontologiaRepositoryEscrituraTest {
         conPacienteSinFicha()
         repo.nuevaConsulta(sinFicha, medico, hoy, crearFicha = true)
         assertEquals(listOf(AccionOdontologia.FICHA, AccionOdontologia.CONSULTA_ALTA), cola.envios(sinFicha).map { it.accion })
+    }
+
+    // ---------- Spec 103 (T8, RF-36): «De tus trabajos» ----------
+
+    @Test
+    fun de_tus_trabajos_suma_las_filas_del_medico_y_avisa_lo_que_no_salio() = conEscritura {
+        val t = db.historiaClinicaQueries.registroPorId("odw-t26").lista { it.toModel() }.single()
+        // Sin marca (web vieja): no se muestra.
+        assertNull(repo.observarDeTusTrabajos(paciente, medico).first())
+        db.historiaClinicaQueries.upsertRegistro(t.copy(campos = t.campos + mapOf(OdontologiaBackend.CAMPO_DEL_MEDICO to "1", OdontologiaBackend.CAMPO_DEL_MEDICO_DE to medico)).toRow(1, dirty = false))
+        assertEquals(DeTusTrabajos(150050 - (-25050), conCambiosSinEnviar = false), repo.observarDeTusTrabajos(paciente, medico).first())
+        assertNull(repo.observarDeTusTrabajos(paciente, "tobb-m99").first(), "de otro médico no se sabe: no se muestra")
+        // Un pago cargado desde la app en una consulta del médico cuenta enseguida, con «Hay cambios sin enviar».
+        repo.agregarTrabajoRealizado(paciente, "odw-c42", hoy, "Pago", debe = 0, haber = 50000)
+        assertEquals(DeTusTrabajos(175100 - 50000, conCambiosSinEnviar = true), repo.observarDeTusTrabajos(paciente, medico).first())
+    }
+
+    @Test
+    fun la_baja_pendiente_de_una_fila_del_medico_tambien_es_un_cambio_sin_enviar() = conEscritura {
+        val t = db.historiaClinicaQueries.registroPorId("odw-t26").lista { it.toModel() }.single()
+        db.historiaClinicaQueries.upsertRegistro(t.copy(campos = t.campos + mapOf(OdontologiaBackend.CAMPO_DEL_MEDICO to "1", OdontologiaBackend.CAMPO_DEL_MEDICO_DE to medico)).toRow(1, dirty = false))
+        repo.agregarTrabajoRealizado(paciente, "odw-c42", hoy, "Pago", debe = 0, haber = 50000)
+        cola.envios(paciente).forEach { cola.quitar(paciente, it.clave) }
+        assertEquals(false, repo.observarDeTusTrabajos(paciente, medico).first()?.conCambiosSinEnviar)
+        repo.eliminarTrabajoRealizado("odw-t26")
+        assertEquals(DeTusTrabajos(-50000, conCambiosSinEnviar = true), repo.observarDeTusTrabajos(paciente, medico).first())
     }
 }

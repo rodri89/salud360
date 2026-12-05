@@ -1,5 +1,7 @@
 package com.salud360.core.data
 
+import com.salud360.core.data.repos.DeudoresRepository
+import com.salud360.core.data.odontologia.DeudoresGuardados
 import com.salud360.core.data.admin.comoAlmacenDeTexto
 import com.salud360.core.data.admin.VigenciaDelCatalogo
 import com.salud360.core.data.admin.LimpiezaCatalogo007
@@ -199,6 +201,19 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
                 EscrituraDelRepositorio(get(), escribe = b::escribe, dispositivo = get<Settings>().idDelDispositivo(), avisar = { p -> envio.value.avisarCambio(p) })
             },
         )
+    }
+    // Spec 103: Deudores de odontología, solo con URL de odontología en el entorno (sin ella no se registra ni hay menú). El
+    // listado guardado va en Settings por servidor y médico.
+    config.hcUrl(OdontologiaRepository.ESPECIALIDAD)?.let { url ->
+        single {
+            val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
+            DeudoresRepository(
+                get(), OdontologiaApiRemota(get<HcApiClients>().porEspecialidad.getValue(OdontologiaRepository.ESPECIALIDAD)), get(),
+                DeudoresGuardados(get<Settings>().comoAlmacenDeTexto(), url), get(),
+                nombreHc = nombresHc[OdontologiaRepository.ESPECIALIDAD] ?: OdontologiaRepository.ESPECIALIDAD,
+                traerConsultas = { p, m -> backend?.traerConsultas(p, m) },
+            )
+        }
     }
     // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen.
     single { AgendaTurnosOnline(get(), get(), get(), config.turnosUrl) }

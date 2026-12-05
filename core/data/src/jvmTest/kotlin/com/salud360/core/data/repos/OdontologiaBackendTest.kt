@@ -671,6 +671,27 @@ class OdontologiaBackendTest {
         nadaDirty()
     }
 
+    // ---------- Spec 103 (T8, RF-36): la marca «del médico» de cada fila del trabajo realizado ----------
+
+    @Test
+    fun la_marca_del_medico_se_guarda_con_el_medico_y_otro_medico_no_la_hereda() = conBackend {
+        api.respuesta = { completa(it).copy(trabajoRealizado = completa(it).trabajoRealizado.mapIndexed { i, t -> t.copy(delMedico = i == 0) }) }
+        backend.traerConsultas(paciente, medico)
+        val t26 = registro("odw-t26")!!.campos
+        assertEquals("1" to medico, t26[OdontologiaBackend.CAMPO_DEL_MEDICO] to t26[OdontologiaBackend.CAMPO_DEL_MEDICO_DE])
+        assertEquals("0", registro("odw-t27")!!.campos[OdontologiaBackend.CAMPO_DEL_MEDICO])
+        assertEquals(true, com.salud360.core.data.odontologia.filaEsDelMedico("odw-t26", "odw-c36", t26, medico, emptySet()))
+        assertNull(com.salud360.core.data.odontologia.filaEsDelMedico("odw-t26", "odw-c36", t26, "tobb-m2", emptySet()), "otro médico no la hereda")
+        nadaDirty()
+    }
+
+    @Test
+    fun una_web_vieja_no_deja_marca() = conBackend {
+        backend.traerConsultas(paciente, medico)
+        assertNull(registro("odw-t26")!!.campos[OdontologiaBackend.CAMPO_DEL_MEDICO])
+        assertNull(registro("odw-t26")!!.campos[OdontologiaBackend.CAMPO_DEL_MEDICO_DE])
+    }
+
     private companion object {
         const val ODO = "odontologia"
     }

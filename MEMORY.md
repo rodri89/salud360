@@ -16,6 +16,8 @@ registros de personas): el repo es público.
   (`HcRepository.traerConsultasDeLaFicha`, `repos/LecturaDeLaFicha.kt`) y cada error se muestra nombrando la HC. Arregla la
   causa **probable, no demostrada** de «la primera vez no aparecen las consultas previas» (antes: todas las HC con API, una
   detrás de otra, errores perdidos). Prueba a mano en memoria/odontologia.md.
+- `MainShell` tiene una entrada que depende de un repositorio opcional de Koin: «Deudores» (spec 103) sale solo si
+  `DeudoresRepository` está registrado (URL de odontología en el entorno) y `puedeVerDeudores` (médico con odontología).
 - Spec 007 (especialidades y consultorios de turnos, transversal) en la rama `hc_odontologia`; turnos local en la rama
   `salud360-especialidades`. Estado en `memoria/odontologia.md`, sección «Spec 007».
   Transversal (T5): `SyncEngine` ya no maneja especialidades ni consultorios (`TABLAS_DE_TURNOS_DEL_ADMINISTRADOR`); la

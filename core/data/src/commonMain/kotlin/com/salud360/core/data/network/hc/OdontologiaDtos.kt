@@ -102,6 +102,32 @@ data class TrabajoWebDto(
     @SerialName("consulta_id") val consultaId: Long? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    /** Spec 103 (RF-36): la consulta de referencia de la fila es del médico que pidió; `null` = web sin el dato (vieja). */
+    @SerialName("del_medico") val delMedico: Boolean? = null,
+)
+
+/**
+ * Spec 103 (RF-2, RF-12, RF-15, RF-17): `GET deudores`, en una respuesta. [deudores], de mayor a menor deuda, son como mucho los
+ * 1000 de mayor deuda; [cantidad] y [total] (exacto, texto con 2 decimales) son de todos; [incompleta] dice si se cortó.
+ */
+@Serializable
+data class DeudoresDto(
+    val deudores: List<DeudorDto> = emptyList(),
+    val cantidad: Int = 0,
+    val total: String = "0.00",
+    val incompleta: Boolean = false,
+)
+
+/** Un deudor: la ficha de la web ([pacienteId]), sus datos y el saldo **solo con las filas del médico** (texto, 2 decimales). */
+@Serializable
+data class DeudorDto(
+    @SerialName("paciente_id") val pacienteId: Long,
+    val apellido: String = "",
+    val nombre: String = "",
+    val dni: String = "",
+    val telefono: String = "",
+    val saldo: String = "0.00",
+    @SerialName("fecha_ultimo_trabajo") val fechaUltimoTrabajo: String? = null,
 )
 
 /** Una radiografía sin sus bytes (se piden aparte con `radiografias/{id}/archivo`); [esImagen] como la web (jpg/jpeg/png). */

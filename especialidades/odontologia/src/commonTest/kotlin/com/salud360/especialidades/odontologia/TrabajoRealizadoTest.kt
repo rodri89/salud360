@@ -479,4 +479,16 @@ class TrabajoRealizadoTest {
         runCurrent()
         assertEquals(1500L, datos.filas.single().debe)
     }
+
+    // ---------- Spec 103 (T13, RF-35, RF-36): «De tus trabajos» junto al saldo total ----------
+
+    @Test
+    fun de_tus_trabajos_con_su_marca_y_oculto_sin_dato() {
+        assertNull(lineaDeTusTrabajos(null), "sin filas del médico o web vieja: no se muestra")
+        assertEquals(LineaDeTusTrabajos("De tus trabajos: 700,00", null), lineaDeTusTrabajos(com.salud360.core.data.odontologia.DeTusTrabajos(70000, false)))
+        assertEquals(
+            LineaDeTusTrabajos("De tus trabajos: -0,50", "Hay cambios sin enviar"),
+            lineaDeTusTrabajos(com.salud360.core.data.odontologia.DeTusTrabajos(-50, true)),
+        )
+    }
 }

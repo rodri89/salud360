@@ -311,6 +311,32 @@ class PacientesHcRepository(
         }
     }
 
+    /**
+     * Spec 103 (RF-32): el paciente de la app para una ficha de la cartera por DNI, sin pedir nada a la web: el que ya está
+     * vinculado con esa ficha; si no, el de las reglas de la cartera ([emparejarFicha], RF-27, RF-29, RF-29b), que lo agrega o
+     * lo vincula, con `dirty = 0`. Un paciente de la app vinculado con **otra** ficha del mismo DNI no se toma: la ficha queda
+     * con su copia propia (nunca se mezclan dos fichas).
+     */
+    suspend fun pacienteDeFichaPorDni(ficha: HcPacienteFicha, especialidad: String, medicoId: Id): Id {
+        val ahora = ahoraMillis()
+        val vinculado = pq.extrasConPrefijo(especialidad, EXTRA_HC_PACIENTE_ID).lista { it.toModel() }
+            .filter { it.clave == EXTRA_HC_PACIENTE_ID && it.valor == ficha.id.toString() }.map { it.pacienteId }.sorted()
+            .firstOrNull { pq.pacientePorId(it).uno { p -> p } != null }
+        if (vinculado != null) {
+            if (pq.vinculo(medicoId, vinculado).uno { it } == null) {
+                pq.upsertMedicoPaciente(MedicoPaciente(medicoId, vinculado).toRow(ahora, dirty = false))
+            }
+            return vinculado
+        }
+        val indice = indicePorDni(pq.pacientes().lista { it.id to it.dni }, especialidad)
+        val emparejado = emparejarFicha(ficha, indice, especialidad).let {
+            val otra = fichaConocida(it.pacienteId, especialidad)
+            if (it is EmparejamientoCartera.DeLaApp && otra != null && otra != ficha.id) EmparejamientoCartera.Propio(idLocalDeFicha(especialidad, ficha)) else it
+        }
+        db.transaction { guardarPorDni(ficha, emparejado, especialidad, medicoId, ahora) }
+        return emparejado.pacienteId
+    }
+
     /** RF-29c: con la cartera completa, descarta los vínculos de los pacientes del médico cuya ficha no vino o vino con otro DNI. */
     private suspend fun descartarVinculosQueNoValen(medicoId: Id, especialidad: String, cartera: Map<Long, HcPacienteFicha>) {
         val ahora = ahoraMillis()

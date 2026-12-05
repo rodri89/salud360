@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Schedule
@@ -66,7 +67,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.salud360.core.data.odontologia.puedeVerDeudores
+import com.salud360.core.data.repos.DestinoDeudor
+import com.salud360.core.data.repos.DeudoresRepository
 import com.salud360.core.data.repos.HcRepository
+import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.historiasClinicasVisibles
 import com.salud360.core.data.repos.puedeAbrirHistoriaClinica
 import com.salud360.core.data.repos.puedeVerAgenda
@@ -82,6 +87,7 @@ import com.salud360.core.ui.components.InitialsAvatar
 import com.salud360.core.ui.components.LoadingIndicator
 import com.salud360.core.ui.components.toDisplay
 import com.salud360.core.ui.theme.Salud360Colors
+import com.salud360.especialidades.odontologia.DeudoresScreen
 import com.salud360.features.admin.AdminScreen
 import com.salud360.features.hc.ConfigSeccionesHcScreen
 import com.salud360.features.hc.ConsultaScreen
@@ -101,6 +107,7 @@ import com.salud360.features.turnos.RecetasScreen
 import com.salud360.features.turnos.SeccionConfig
 import com.salud360.features.turnos.SelectorMedicoScreen
 import kotlinx.datetime.LocalDate
+import org.koin.compose.getKoin
 import org.koin.compose.koinInject
 
 /** Destinos de navegación. */
@@ -127,6 +134,8 @@ private object Rutas {
     const val ADMIN_OBRAS_SOCIALES = "admin/medico/{id}/obras-sociales"
     const val ADMIN_HORARIOS_MEDICO = "admin/medico/{id}/horarios/{consultorioId}"
     const val SELECTOR = "selector"
+    // Spec 103: Deudores de odontología, solo del médico (RF-1).
+    const val DEUDORES = "deudores"
 }
 
 private data class ItemNav(val ruta: String, val titulo: String, val icono: ImageVector)
@@ -203,6 +212,9 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
     val registry = koinInject<EspecialidadRegistry>()
     val sync = koinInject<SyncEngine>()
     val hc = koinInject<HcRepository>()
+    // Spec 103 (RF-1): solo existe con la URL de odontología en el entorno (`DataModule`).
+    val koin = getKoin()
+    val conWebDeOdontologia = remember { koin.getOrNull<DeudoresRepository>() != null }
     val estadoSync by sync.estado.collectAsState()
     val rol = sesion.usuario.rol
     val operador = sesion.usuario.nombreCompleto
@@ -224,6 +236,7 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
                 Rol.MEDICO -> {
                     if (c != null && puedeVerAgenda(c.tieneTurnos, c.consultorioId)) add(ItemNav(Rutas.AGENDA, "Agenda", Icons.Default.CalendarMonth))
                     add(ItemNav(Rutas.PACIENTES, "Pacientes", Icons.Default.People))
+                    if (c != null && puedeVerDeudores(rol, c.especialidades, conWebDeOdontologia)) add(ItemNav(Rutas.DEUDORES, "Deudores", Icons.Default.Payments))
                     // Recetas queda oculto por ahora (pendiente de definir); la ruta sigue registrada.
                     if (c != null && puedeVerRecetas(c.tieneTurnos) && MOSTRAR_RECETAS) add(ItemNav(Rutas.RECETAS, "Recetas", Icons.Default.Receipt))
                     // Config: agenda (si tiene) y secciones de las historias clínicas habilitadas.
@@ -358,6 +371,18 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
                                 !puedeAbrirHistoriaClinica(rol, contexto?.especialidades.orEmpty(), de) -> SinHistoriaClinicaHabilitada()
                                 else -> ConsultaScreen(id, medicoId, onCerrada = { nav.popBackStack() }, onVolver = { nav.popBackStack() })
                             }
+                        }
+                        composable(Rutas.DEUDORES) {
+                            // Cerrada por ruta como las demás: en web la URL puede restaurarla para otro rol o sin odontología.
+                            val c = contexto
+                            if (c == null || !puedeVerDeudores(rol, c.especialidades, conWebDeOdontologia)) return@composable SinHistoriaClinicaHabilitada()
+                            // Spec 103 (T12): la última consulta o la HC del paciente; al volver, la pantalla pide según RF-33.
+                            DeudoresScreen(c.medicoId, alAbrir = { d ->
+                                when (d) {
+                                    is DestinoDeudor.Consulta -> nav.navigate("consulta/${d.consultaId}")
+                                    is DestinoDeudor.Hc -> { hcConNuevaConsulta = null; nav.navigate("hc/${d.pacienteId}/${OdontologiaRepository.ESPECIALIDAD}") }
+                                }
+                            })
                         }
                         composable(Rutas.RECETAS) {
                             val ids = if (rol == Rol.SECRETARIA) sesion.secretaria?.medicoIds ?: emptyList() else listOfNotNull(contexto?.medicoId)

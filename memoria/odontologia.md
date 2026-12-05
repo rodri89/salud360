@@ -821,3 +821,61 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   `OdontologiaEnvioTest`; `core:data` 3240 / 0, odontología 159 / 0. Ojo para el futuro: cualquier operación nueva sobre un id que
   venga de la pantalla tiene que pasar por `filaActiva`/`idVigente`.
 - Siguiente: T24 (prueba manual del usuario; sumar el paciente sin ficha y el completado) y T25.
+
+## Spec 103 (Deudores de odontología)
+- Spec (28 RF), plan y 15 tareas aprobados el 2026-12-05; todas seguidas. Servidor en A, rama `salud360-api` (commits locales, sin push).
+- T1 (2026-12-05, sin cambios en A). Índices de la base local: `consultas` solo PRIMARY y `paciente_id` (**sin índice en
+  `medico_id`**); `plan_tratamiento_pagos` PRIMARY, `paciente_id`, `consulta_id` (FK `ON DELETE SET NULL`); `medico_pacientes`
+  solo PRIMARY (la cartera ya hacía un recorrido completo desde la 102). Sin índices nuevos: el pedido usa filas por
+  `paciente_id` y consultas por PRIMARY. Foto de partida: `plan_tratamiento_pagos` 6, `consultas` 27, `pacientes` 3,
+  `medico_pacientes` 3, `medico_infos` 1; `salud360_tokens` 31 (AUTO_INCREMENT 52). Unit 419 / 671.
+  - Datos inventados (`/tmp/odo-103/preparar.sql`, se pierde al reiniciar): 8 fichas 99000601–608 del user 3 (una con la
+    asignación inactiva, una inactiva), consultas del médico (tipo 5 y tipo 1 «ortodoncia»), del «otro médico» (`medico_id`
+    999998, no existe), una consulta borrada (fila queda sin consulta), fila sin consulta, a favor, saldada, empate. Limpieza
+    por id ≥ AUTO_INCREMENT respaldado (base `salud360_103_respaldo`) + user 3 y licencia con `updated_at`.
+  - Ojo: `debe`/`haber`/`saldo` son `decimal(10,2)`: un saldo 0,004 o 0,005 no existe en la base; esos casos solo en el test puro
+    (con centavos, el total siempre es exacto).
+- T2 (commit `7a81b80`): `DeudoresReglas` (`filasDelMedico`, `deudaDelPaciente`, `esDeudor`, `ordenar`, `cortar`, `listado`;
+  `TOPE` 1000; reusa `SaldosReglas::saldoFinal`). `Salud360DeudoresReglasTest` 14 (rojo → verde).
+- T3 (commit `3dc176c`): `DeudoresController::index` + `Route::get('deudores')` en el grupo de lectura. Un JOIN con filtro por
+  `consultas.medico_id` hacía que MySQL recorriera toda `consultas` (EXPLAIN): se cambió a dos consultas con índices
+  existentes. Curl: P2 1300.50 (2026-10-05), empate A 700.00, B 700.00, y el paciente 1 que ya estaba (40.00); cantidad 4, total
+  2740.50. `deudores` no escribió nada (CHECKSUM de 7 tablas igual entre pedidos); 401 `sin_token`, 403 `licencia_vencida`, 403
+  `medico_no_vinculado`, 429 `demasiados_pedidos`.
+- T4 (commit `8afe712`): `HistoriaReglas::trabajo($fila, $consultasDelMedico = null)` suma `del_medico` solo si recibe el
+  conjunto (historia); las respuestas de escritura de la 104 no lo traen (la app tiene que tratar como del médico lo que ella
+  misma confirmó: anotarlo en T5/T6). `historia` de 3 pacientes idéntica a la del código anterior salvo `del_medico`. Doc md.
+  Unit 435 / 701.
+- Restauración tras T3/T4: base (foto de T3 de la 104 + CHECKSUM de 5 tablas), disco, `.env` (`cmp`), tokens iguales.
+- Producción (103, A): código `A app/Http/Controllers/Api/Salud360/DeudoresController.php`, `A app/Services/Salud360/Reglas/
+  DeudoresReglas.php`, `M app/Http/Controllers/Api/Salud360/PacienteController.php`, `M app/Services/Salud360/Reglas/HistoriaReglas.php`,
+  `M routes/api.php`; tests (no se suben) `Salud360DeudoresReglasTest`, `Salud360HistoriaReglasTest`; doc `md/API_SALUD360_ODONTOLOGIA.md`.
+  Sin migración. Ojo: `PacienteController`, `HistoriaReglas` y `routes/api.php` también los cambió la 104: subir la versión final.
+- T5–T9 (app, sin commit todavía): `DeudoresDto`/`DeudorDto`, `TrabajoWebDto.delMedico`, `OdontologiaApi.deudores()` (por
+  omisión lanza 404, así las falsas de los tests compilan; la guarda «solo lecturas» suma `deudores`). Reglas puras en
+  `odontologia/DeudoresOdontologia.kt` (reusa `normalizarNombre` y `montoParaMostrar`). `DeudoresGuardados` (Settings, clave
+  `odo_deudores_<hash URL>_<medicoId>`, guarda también servidor y médico). Marca en `campos`: `del_medico` «1»/«0» +
+  `del_medico_de` (médico de la sesión); lo que confirma `OdontologiaEnvio` se marca del médico de su consulta.
+  `OdontologiaRepository.observarDeTusTrabajos` (incluye bajas pendientes en «Hay cambios sin enviar»). `DeudoresRepository`
+  (`estado`, `traer`, `alVolver`, `abrir`, `observarMarcas`), registrado en `DataModule` solo con URL de odontología.
+  Agregado aditivo `PacientesHcRepository.pacienteDeFichaPorDni` (vinculado con esa ficha → ese; si no, `emparejarFicha`; un
+  paciente de la app ya vinculado con **otra** ficha del mismo DNI no se toma: copia propia). `abrir` sin consultas locales lee
+  una vez las de la web (`backend.traerConsultas`) y si no hay, la HC. Tests: core:data 3283, odontologia 160, clinica 38, en
+  verde; core:data compila wasmJs/Android/iOS.
+- T10–T13 (app, sin commit): `puedeVerDeudores` (core/data, médico + `odontologia` visible + `DeudoresRepository` registrado);
+  `MainShell`: `Rutas.DEUDORES` + ítem «Deudores» (ícono Payments) después de «Pacientes», ruta cerrada para otros roles.
+  Módulo: `EstadoDeudores.kt` (`vistaDeDeudores` pura, `PantallaDeudores`, `DatosDeudores`) y `DeudoresScreen.kt`; al entrar
+  siempre llama `alVolver` (sin paciente abierto = `traer` con el minuto), así la vuelta de consulta/HC aplica RF-33. Tap →
+  `consulta/{id}` o `hc/{p}/odontologia`. «Actualizado el …» solo junto a un motivo. `TrabajoRealizadoSeccion`: línea «De tus
+  trabajos» (`lineaDeTusTrabajos`) solo con la web y `ctx.medicoId` (la vista sin consulta no la muestra). Tests: core:data 3284,
+  odontologia 167, clinica 38; módulos compilan JVM/wasm/Android/iOS; devWeb reiniciado contra producción (200, 4 URLs prod).
+- T14 (parcial): `HcOdontologiaDeudoresE2ETest` (solo lectura; compara `GET deudores` con la regla sobre la `historia` de cada
+  deudor, abre el primero y compara «De tus trabajos»; propiedades `salud360.test.hc.odontologia.deudores` y `.deudores.no`)
+  en verde una vez contra la copia local con `/tmp/odo-103/preparar.sql`; token 52 creado y borrado (AUTO_INCREMENT 52);
+  `restaurar.sh`; foto, disco, tokens y `.env` iguales (`/tmp/odo-103/t14/`). Falta la prueba manual del usuario: lista en
+  `specs/103-hc-odontologia-deudores/tasks.md`, bajo T14 (contra producción, después de subir la API).
+- T15: lista de producción en `plan.md` §6.4 (no ejecutada): verificación del `MedicoController` (MD5 de `eb67a7f` y de
+  `main`), MD5 de los tres archivos de la 104 que la 103 pisa (si no coinciden, PARAR), respaldo, 5 archivos con su MD5,
+  `route:clear`, prueba y rollback; la app recién después. Sin migración ni `.env`.
+- Siguiente: el usuario sube la API (§6.4) y hace la prueba manual; después, publicar la app con confirmación.
+
