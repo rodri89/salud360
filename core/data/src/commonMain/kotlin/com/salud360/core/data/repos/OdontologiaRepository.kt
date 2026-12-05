@@ -118,6 +118,8 @@ class EscrituraDelRepositorio(
     val dispositivo: String,
     val avisar: (pacienteId: Id) -> Unit = {},
     val secuencia: () -> Long = ::ahoraMillis,
+    /** Spec 008 (RF-29): el médico de la sesión, que viaja con cada envío; solo con su sesión sale. */
+    val medicoDeLaSesion: () -> Id? = { null },
 )
 
 /**
@@ -529,7 +531,7 @@ class OdontologiaRepository(
         val marcada = pq.extrasDePaciente(pacienteId, ESPECIALIDAD).lista { it.toModel() }.any { it.clave == EXTRA_FICHA_COMPLETADA }
         if (!completarFichaAntes(fichaWeb(pacienteId) != null, marcada, e.cola.envios(pacienteId))) return
         val n = e.secuencia()
-        e.cola.sumar(EnvioOdontologia(claveDeEnvio(e.dispositivo, pacienteId, AccionOdontologia.COMPLETAR_FICHA, n), AccionOdontologia.COMPLETAR_FICHA, pacienteId, pacienteId, null, orden = n))
+        e.cola.sumar(EnvioOdontologia(claveDeEnvio(e.dispositivo, pacienteId, AccionOdontologia.COMPLETAR_FICHA, n), AccionOdontologia.COMPLETAR_FICHA, pacienteId, pacienteId, null, orden = n, medicoId = e.medicoDeLaSesion()))
     }
 
     /** La clave de la ficha del paciente en la cola: la que ya vale o una nueva (los datos se leen del paciente al enviarla, RF-71). */
@@ -538,7 +540,7 @@ class OdontologiaRepository(
         fichaVigente(e.cola.envios(pacienteId))?.let { return it.clave }
         val n = e.secuencia()
         val clave = claveDeEnvio(e.dispositivo, pacienteId, AccionOdontologia.FICHA, n)
-        e.cola.sumar(EnvioOdontologia(clave, AccionOdontologia.FICHA, pacienteId, pacienteId, null, orden = n))
+        e.cola.sumar(EnvioOdontologia(clave, AccionOdontologia.FICHA, pacienteId, pacienteId, null, orden = n, medicoId = e.medicoDeLaSesion()))
         return clave
     }
 
@@ -642,7 +644,7 @@ class OdontologiaRepository(
         // C3: la consulta `odp-c…` que la pantalla sigue teniendo abierta ya puede estar confirmada: va la de la web.
         val consultaId = consultaIdPedida?.let { idVigente(it) }
         val n = e.secuencia()
-        e.cola.sumar(EnvioOdontologia(claveDeEnvio(e.dispositivo, datoId, accion, n), accion, pacienteId, datoId, consultaId, datos, orden = n))
+        e.cola.sumar(EnvioOdontologia(claveDeEnvio(e.dispositivo, datoId, accion, n), accion, pacienteId, datoId, consultaId, datos, orden = n, medicoId = e.medicoDeLaSesion()))
         e.avisar(pacienteId)
     }
 

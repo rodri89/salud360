@@ -19,6 +19,9 @@ registros de personas): el repo es público.
 - Confirmación del turno por WhatsApp (2026-12-05, sin spec): lógica pura en `core/data/turnos/ConfirmacionWhatsApp.kt` (número AR,
   texto, `wa.me`, cuándo se ofrece) y `TurnosRepository.datosConfirmacion` (solo datos locales); la agenda la muestra en `TurnoCard`
   (`confirmacion`) y debajo de «Turno registrado» (`AgendaUiState.ultimoAsignado`). El viejo `linkWhatsApp` de core/ui sigue igual.
+- Spec 008 (licencia vencida, transversal): «sin fila» de licencia = vencida (`licenciaBloqueadaSegun`); `RevisionDeLicencia`
+  (403 `licencia_vencida` de cualquier `HcApiClient`, primer plano vía `App.kt`, cada 30 min) cierra con
+  `AuthRepository.cerradaPorLicencia`; las colas (odontología, `HcApiSync`, HC general) solo envían lo del médico de la sesión.
 - `MainShell` tiene una entrada que depende de un repositorio opcional de Koin: «Deudores» (spec 103) sale solo si
   `DeudoresRepository` está registrado (URL de odontología en el entorno) y `puedeVerDeudores` (médico con odontología).
 - Spec 007 (especialidades y consultorios de turnos, transversal) en la rama `hc_odontologia`; turnos local en la rama

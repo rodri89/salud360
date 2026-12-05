@@ -172,4 +172,21 @@ class PanelLicenciasOdontologiaTest {
         p.guardarImporte("tobb-m7", 1500.0); advanceTimeBy(1000); runCurrent()
         assertEquals(1, web.guardadas.size, "ya es ese importe")
     }
+
+    // ---------- Spec 008 (T12, RF-30): renovar una vencida la deja activa con lo que contesta la web ----------
+
+    @Test
+    fun renovar_una_vencida_a_futuro_queda_activa_con_la_respuesta_de_la_web() = runTest {
+        val vencida = lic.copy(fechaExpiracion = "2026-10-31", fechaAviso = "2026-10-01", activo = false)
+        val web = Web { Result.success(listOf(con.copy(licencia = vencida, vencida = true))) }
+        // La web (RF-30) reactiva al recibir un vencimiento posterior a hoy distinto del anterior.
+        web.respuesta = { Result.success(LicenciaOdontologiaDelPanel.ConLicencia(it.medicoId, it.copy(activo = true), vencida = false, porVencer = false, filas = 2)) }
+        val p = panel(web)
+        p.cargar(); runCurrent()
+        p.guardar(vencida.copy(fechaExpiracion = "2027-10-31", fechaAviso = "2027-10-01")); runCurrent()
+        assertEquals(false, web.guardadas.single().activo, "la app manda lo que hay; reactivar es de la web")
+        val quedo = p.filas().single() as LicenciaOdontologiaDelPanel.ConLicencia
+        assertEquals(true to false, quedo.licencia.activo to quedo.vencida)
+        assertEquals("2027-10-31", quedo.licencia.fechaExpiracion)
+    }
 }

@@ -1,5 +1,6 @@
 package com.salud360.core.data.sync
 
+import com.salud360.core.data.odontologia.MOTIVO_FALTA_EL_MEDICO
 import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.model.pacientes.PacienteExtra
@@ -92,6 +93,11 @@ class OdontologiaEnvio(
     /** Cómo se espera: por omisión, de verdad; los tests usan el reloj virtual de `runTest`. */
     private val esperar: suspend (Long) -> Unit = { delay(it) },
     private val ahora: () -> Long = ::ahoraMillis,
+    /**
+     * Spec 008 (RF-25, RF-29): solo sale lo del médico de la sesión (sin sesión, nada); lo de otro médico se conserva tal cual.
+     * `null` (los tests de la 104): sin ese filtro.
+     */
+    private val medicoDeLaSesion: (() -> Id?)? = null,
 ) {
     private val log = Logger.withTag("EnvioOdontologia")
     private val candado = Mutex()
@@ -138,7 +144,7 @@ class OdontologiaEnvio(
     /** Manda ahora lo que corresponde del paciente (sin esperar los 4 s). [conPermisos]: también lo que esperaba un permiso. */
     suspend fun enviar(pacienteId: Id, conPermisos: Boolean = false) = candado.withLock {
         val api = api ?: return@withLock
-        val plan = planDeEnvio(cola.envios(pacienteId), conPermisos)
+        val plan = planDeEnvio(delMedicoDeLaSesion(pacienteId) ?: return@withLock, conPermisos)
         plan.bloqueados.forEach { (clave, estado) -> cola.actualizar(pacienteId, clave) { if (it.estado == estado) it else it.copy(estado = estado) } }
         if (plan.aEnviar.isEmpty()) return@withLock
         // Spec 104 (RF-77, RF-78): la ficha del paciente nuevo sale primera y, confirmada, es la de lo que sigue.
@@ -174,6 +180,40 @@ class OdontologiaEnvio(
             }
             break
         }
+    }
+
+    // ---------- El médico de cada envío (spec 008, RF-29) ----------
+
+    /**
+     * Los envíos del paciente que puede mandar la sesión: los de su médico. El de un envío es el que lo cargó o, en los de antes
+     * de la 008, el de su consulta (el alta de una consulta, el de esa consulta; la ficha, el de lo que la sigue). Sin médico
+     * identificable queda «En espera: falta el médico que lo cargó». `null`: no hay sesión de médico, no sale nada.
+     */
+    private suspend fun delMedicoDeLaSesion(pacienteId: Id): List<EnvioOdontologia>? {
+        val todos = cola.envios(pacienteId)
+        val filtro = medicoDeLaSesion ?: return todos
+        val sesion = filtro() ?: return null
+        val medicos = todos.associate { it.clave to medicoDe(it) }
+        val deLoQueSigue = todos.filterNot { it.esDeLaFicha() }.sortedBy { it.orden }.firstNotNullOfOrNull { medicos[it.clave] }
+        return todos.filter { e ->
+            when (medicos[e.clave] ?: deLoQueSigue.takeIf { e.esDeLaFicha() }) {
+                sesion -> true
+                null -> {
+                    val espera = EstadoEnvioOdontologia.EnEspera(MOTIVO_FALTA_EL_MEDICO, porPermiso = true)
+                    if (e.estado != espera && e.estado != EstadoEnvioOdontologia.Descartado) cola.guardar(e.copy(estado = espera))
+                    false
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun EnvioOdontologia.esDeLaFicha() = accion == AccionOdontologia.FICHA || accion == AccionOdontologia.COMPLETAR_FICHA
+
+    private suspend fun medicoDe(e: EnvioOdontologia): Id? {
+        e.medicoId?.let { return it }
+        val consulta = e.consultaId ?: e.datoId.takeIf { e.accion == AccionOdontologia.CONSULTA_ALTA } ?: return null
+        return hq.consultaPorId(consulta).lista { it.toModel() }.firstOrNull()?.medicoId
     }
 
     // ---------- Esperas ----------

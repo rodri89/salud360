@@ -35,6 +35,8 @@ tasks.withType<Test>().configureEach {
         "salud360.test.hc.odontologia.dni",
         // Spec 103 (T14): `HcOdontologiaDeudoresE2ETest`.
         "salud360.test.hc.odontologia.deudores", "salud360.test.hc.odontologia.deudores.no",
+        // Spec 008 (T14): `HcOdontologiaLicenciaVencidaE2ETest`.
+        "salud360.test.hc.odontologia.licencia",
         // Spec 104 (T23): `HcOdontologiaEscrituraE2ETest` escribe en la web; solo con `.escritura=si` y contra la copia local.
         "salud360.test.hc.odontologia.escritura", "salud360.test.hc.odontologia.dni.nuevo", "salud360.test.hc.odontologia.dni.completar",
     ).forEach { clave -> providers.gradleProperty(clave).orNull?.let { systemProperty(clave, it) } }

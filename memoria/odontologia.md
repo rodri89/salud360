@@ -879,3 +879,47 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   `route:clear`, prueba y rollback; la app recién después. Sin migración ni `.env`.
 - Siguiente: el usuario sube la API (§6.4) y hace la prueba manual; después, publicar la app con confirmación.
 
+
+## Spec 008 (licencia vencida sin acceso, transversal; webs + app)
+
+- A, rama `licencia-vencida` desde `main` (Laravel 5.8.38). Ningún archivo de la 008 está en `main..salud360-api` ni en
+  `main..saldos-por-fecha`. Commits: `e4cea90` (T2 `App\Services\Licencia\LicenciaWebReglas` + `LicenciaWebReglasTest`, 8
+  tests, rojo → verde), `33d9e62` (T3 `LicenciaDelMedico`, `usuarioMedico` revisa cada pedido, `LoginController::authenticated`/
+  `redirectPath`, `RedirectIfAuthenticated` y `ResetPasswordController::redirectPath`), `5323907` (T4 `licencia_expirada` sin
+  `Auth::user()`, con «Iniciar sesión»; en `plantilla_medico` un vigía sobre `XMLHttpRequest` (no `ajaxError`: la plantilla carga
+  varias copias de jQuery) → 403 `licencia_vencida` a `/licencia_expirada`, 401 a `/login`, con `url()` por la subcarpeta local),
+  `0dbf55d` (T5 `SoloAdministrador` por clase en las 4 rutas, sin tocar `Kernel.php` ni `usuarioAdmin`; `updateExpLicencia` con fecha
+  posterior a hoy → `activo = 1`). Unit 9/40. `RegisterController` sigue con `date_default_timezone_set` (fuera del alcance).
+- T6: `/tmp/lv008/http.sh` (curl con cookie jar, contraseña temporal solo en /tmp, ya borrada): 50/50. Datos `preparar.sql`
+  (usuarios lv008-*@ejemplo.test), `reset.sh`, `restaurar.sh` (por AUTO_INCREMENT respaldado). Foto, disco y `.env` iguales.
+  Ojo: el GC de sesiones de Laravel (lottery 2/100) borró las sesiones vencidas de `storage/framework/sessions` durante la prueba.
+- A quedó en `salud360-api` (la API local sirve desde el árbol de trabajo).
+- T7 (A `salud360-api`, `a13298b`): `LicenciaReglas` inactiva = vencida siempre; `LicenciaAdminReglas::aGuardar` (vence > hoy y
+  distinto del anterior reactiva una inactiva; si estaba activa y llega `activo` 0, manda lo explícito), usado en
+  `LicenciaController::guardar`; doc. Unit 441/710. Curl local (médico 3 / token 73, admin de turnos user 2): inactiva en la
+  ventana → 403; PUT a futuro → activa; restauración exacta (foto, disco, tokens AI 52, `.env`).
+- T8–T12 (app, sin commit): `SinLicencia` bloquea y en `combinarEstadosDeLicencia` va antes que la vigente; D25 cuenta
+  `SinLicencia` como vencida. Tests de la 004/102 invertidos (en `LicenciaDelServidorTest` y `AuthRepositoryLicenciaServidorTest`:
+  sin_licencia_*, restaurar_/login_/refrescarPerfil_ sin licencia, odontologia_sin_fila_*, con_dos_hc_*; el de «refresco de
+  restaurar usa la decisión del servidor» pasó a odontología vigente). `HcApiClient.alRechazarLicencia`,
+  `AuthRepository.revisarLicencia()` (sin memoria; cierra solo con respuesta concluyente), `sync/RevisionDeLicencia` (anti-rebote
+  1 min, 30 min solo en primer plano, destraba la cola de la HC que vuelve a estar vigente); registrada en `DataModule` (T13 la
+  conecta al ciclo de vida en `App.kt`). `EnvioOdontologia.medicoId` (JSON con default, sin migración) + filtro en
+  `OdontologiaEnvio` (viejos por su consulta; ficha por lo que la sigue; sin médico → «En espera: falta el médico que lo cargó»);
+  `HcApiSync(medicoDeLaSesion)` para pediatría; HC general ya cubierta por `SesionYEnvioTest`. Panel: test de renovar vencida.
+  core:data 3311, odontologia 167, clinica 38; compilan JVM/wasm/Android/iOS.
+- T13: `AuthRepository.cerradaPorLicencia` (login, restaurar o revisión; lo borran un ingreso bueno, salir a mano y tocar los
+  campos) → `LoginViewModel` muestra «licencia vencida». `RevisionDeLicencia.alIniciarSesion()` (temporizador sin pedir ya).
+  `App.kt`: `LifecycleEventEffect` ON_RESUME/ON_PAUSE (en web Compose escucha `visibilitychange`).
+- T14 (parcial): `HcOdontologiaLicenciaVencidaE2ETest` (propiedad nueva `salud360.test.hc.odontologia.licencia=si` + token
+  admin) verde una vez contra la copia local con `/tmp/odo-103/preparar.sql` y DNI 99000602; tokens 52/53 creados y borrados; la
+  alerta (`alerta_medica`) y `salud360_envios` limpiados por AUTO_INCREMENT; foto, disco, tokens y `.env` iguales
+  (`/tmp/lv008/t14/`). Un segundo devWeb en otro puerto pisaría el de :8080 (mismo `composeApp/build`). Prueba manual en tasks.md.
+- Producción odontología (008), **sin archivos en común** con `salud360-api` ni `saldos-por-fecha` respecto de `main`:
+  web (`licencia-vencida`): `AdminController`, `Auth/LoginController`, `Auth/ResetPasswordController`,
+  `Middleware/RedirectIfAuthenticated`, `Middleware/usuarioMedico`, nuevos `Middleware/SoloAdministrador`,
+  `Services/Licencia/LicenciaDelMedico`, `Services/Licencia/LicenciaWebReglas`, vistas `auth/licencia_expirada` y
+  `plantillas/plantilla_medico`, `routes/web.php`; API (`salud360-api`, `a13298b`): `Reglas/LicenciaReglas`,
+  `Reglas/LicenciaAdminReglas`, `Api/Salud360/LicenciaController`. Tests y md no se suben. Ojo: la producción real sale de la
+  rama de integración (plan §8), y `routes/web.php` de la web 008 vs `routes/api.php` de la API son archivos distintos.
+- Siguiente: segunda tanda (T15+) cuando llegue el código de pediatría y clínica; prueba manual de T14.

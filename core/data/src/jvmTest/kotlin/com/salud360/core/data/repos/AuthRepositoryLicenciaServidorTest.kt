@@ -245,12 +245,13 @@ class AuthRepositoryLicenciaServidorTest {
     // ---- SinLicencia (RF-10) ----
 
     @Test
-    fun sin_licencia_no_bloquea_aunque_la_copia_diga_vencida_o_inactiva_y_no_la_toca() = runBlocking {
-        listOf<suspend (Escena) -> Unit>({ it.copia(vence = ayer) }, { it.copia(vence = lejos, activo = false) }, {}).forEach { preparar ->
+    fun sin_licencia_bloquea_aunque_la_copia_diga_vigente_y_no_la_toca() = runBlocking {
+        // Spec 008 (RF-28): sin fila es vencida (antes, P3 de la 004, entraba).
+        listOf<suspend (Escena) -> Unit>({ it.copia(vence = lejos) }, { it.copia(vence = ayer) }, {}).forEach { preparar ->
             val e = escena().also { it.pediatria.responde(EstadoLicenciaRemoto.SinLicencia) }
             preparar(e)
             val antes = e.copiaLocal()
-            assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+            assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
             assertEquals(antes, e.copiaLocal())
             assertTrue(e.dirty().isEmpty())
         }
@@ -378,17 +379,105 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     @Test
-    fun con_dos_hc_vigente_le_gana_a_sin_licencia_y_sin_dato() = runBlocking {
+    fun con_dos_hc_con_copia_sin_licencia_frena_como_vencida_y_vigente_le_gana_a_sin_dato() = runBlocking {
+        // Spec 008 (RF-28): entre las HC con copia, «sin fila» frena igual que una vencida (antes la vigente le ganaba).
         val otra = HcFalso("otra").also { it.responde(EstadoLicenciaRemoto.SinLicencia) }
         val e = escena(especialidades = listOf("pediatria", "otra"), otras = listOf(otra))
         e.pediatria.responde(vigente)
-        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
-        assertEquals(lejos, e.copiaLocal()?.fechaExpiracion)
+        assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+
+        val e1 = escena(especialidades = listOf("pediatria", "otra"), otras = listOf(HcFalso("otra").also { it.responde(EstadoLicenciaRemoto.SinDato) }))
+        e1.pediatria.responde(vigente)
+        assertFalse(e1.repo.decidirLicencia(e1.sesionMedico(), TOPE).second)
+        assertEquals(lejos, e1.copiaLocal()?.fechaExpiracion)
 
         val e2 = escena(especialidades = listOf("pediatria", "otra"), otras = listOf(HcFalso("otra")))
         e2.pediatria.responde(EstadoLicenciaRemoto.SinDato)
         e2.copia(vence = ayer)
         assertTrue(e2.repo.decidirLicencia(e2.sesionMedico(), TOPE).second, "todo sin dato: decide la copia")
+    }
+
+    // ---- Spec 008 (T9, RF-20, RF-22 a RF-24): revisar la licencia con la app abierta ----
+
+    @Test
+    fun revisar_pregunta_de_nuevo_sin_la_memoria_y_cierra_si_todas_estan_vencidas() = runBlocking<Unit> {
+        TurnosFalso().use { turnos ->
+            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(vigente) }
+            assertIs<ResultadoLogin.Ok>(e.entrar())
+            e.reloj.ahora = 10_000
+            assertEquals(mapOf("pediatria" to vigente), e.repo.revisarLicencia())
+            assertEquals(2, e.pediatria.consultas.get(), "sin la memoria de 60 s")
+            assertNotNull(e.repo.sesion.value)
+
+            e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
+            assertEquals(mapOf("pediatria" to EstadoLicenciaRemoto.Vencida), e.repo.revisarLicencia())
+            assertNull(e.repo.sesion.value, "RF-22: todas vencidas cierra")
+            assertNull(e.sesionGuardada())
+            assertNull(e.repo.revisarLicencia(), "sin sesión no revisa")
+        }
+    }
+
+    @Test
+    fun revisar_sin_respuesta_no_cierra_aunque_la_copia_este_vencida() = runBlocking<Unit> {
+        TurnosFalso().use { turnos ->
+            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(vigente) }
+            assertIs<ResultadoLogin.Ok>(e.entrar())
+            e.copia(vence = ayer, activo = false)
+            e.pediatria.responde(EstadoLicenciaRemoto.SinDato)
+            assertEquals(mapOf("pediatria" to EstadoLicenciaRemoto.SinDato), e.repo.revisarLicencia())
+            assertNotNull(e.repo.sesion.value, "RF-24: sin dato no cierra")
+        }
+    }
+
+    @Test
+    fun revisar_con_una_hc_vigente_no_cierra_y_devuelve_cada_estado() = runBlocking<Unit> {
+        TurnosFalso().use { turnos ->
+            turnos.historias = listOf("pediatria", "odontologia")
+            val odo = HcFalso("odontologia", sinCopia = true).also { it.responde(vigente) }
+            val e = escena(especialidades = listOf("pediatria", "odontologia"), otras = listOf(odo), turnosUrl = turnos.url)
+            e.pediatria.responde(vigente)
+            assertIs<ResultadoLogin.Ok>(e.entrar())
+            e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
+            assertEquals(mapOf("pediatria" to EstadoLicenciaRemoto.Vencida, "odontologia" to vigente), e.repo.revisarLicencia())
+            assertNotNull(e.repo.sesion.value, "RF-23")
+        }
+    }
+
+    // ---- Spec 008 (T13, RF-22): el ingreso dice «licencia vencida» venga de donde venga el cierre ----
+
+    @Test
+    fun el_cierre_por_licencia_queda_avisado_desde_el_login_restaurar_o_una_revision() = runBlocking<Unit> {
+        TurnosFalso().use { turnos ->
+            // Login rechazado.
+            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(EstadoLicenciaRemoto.Vencida) }
+            assertIs<ResultadoLogin.LicenciaVencida>(e.entrar())
+            assertTrue(e.repo.cerradaPorLicencia.value)
+            // Un ingreso que sale bien lo borra.
+            e.pediatria.responde(vigente)
+            assertIs<ResultadoLogin.Ok>(e.entrar())
+            assertFalse(e.repo.cerradaPorLicencia.value)
+            // Una revisión con la app abierta.
+            e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
+            e.repo.revisarLicencia()
+            assertTrue(e.repo.cerradaPorLicencia.value)
+            e.repo.olvidarAvisoDeLicencia()
+            assertFalse(e.repo.cerradaPorLicencia.value)
+        }
+        // Restaurar al abrir la app.
+        val r = escena().also { it.pediatria.responde(EstadoLicenciaRemoto.Vencida) }
+        r.guardarSesion()
+        assertNull(r.repo.restaurar())
+        assertTrue(r.repo.cerradaPorLicencia.value)
+    }
+
+    @Test
+    fun salir_a_mano_no_es_por_licencia() = runBlocking<Unit> {
+        TurnosFalso().use { turnos ->
+            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(vigente) }
+            assertIs<ResultadoLogin.Ok>(e.entrar())
+            e.repo.logout()
+            assertFalse(e.repo.cerradaPorLicencia.value)
+        }
     }
 
     // ---- Odontología (spec 102, T12: RF-30, RF-31, RF-32, RF-34; regla de combinación D25 de la 004 enmendada) ----
@@ -417,10 +506,27 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     @Test
-    fun odontologia_sin_fila_entra_y_solo_la_hc_queda_frenada() = runBlocking {
+    fun odontologia_sin_fila_sola_no_deja_entrar() = runBlocking {
+        // Spec 008 (RF-28): sin fila es vencida (antes entraba y solo la HC quedaba frenada).
         val (e, odo) = escenaOdontologia(conPediatria = false)
         odo.responde(EstadoLicenciaRemoto.SinLicencia)
-        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+        assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second)
+    }
+
+    @Test
+    fun pediatria_vencida_con_odontologia_sin_fila_no_deja_entrar() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
+        odo.responde(EstadoLicenciaRemoto.SinLicencia)
+        assertTrue(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "D25 con sin fila = vencida: todas frenan")
+    }
+
+    @Test
+    fun odontologia_vigente_con_pediatria_sin_fila_entra() = runBlocking {
+        val (e, odo) = escenaOdontologia(conPediatria = true)
+        e.pediatria.responde(EstadoLicenciaRemoto.SinLicencia)
+        odo.responde(vigente)
+        assertFalse(e.repo.decidirLicencia(e.sesionMedico(), TOPE).second, "D25: una HC vigente alcanza")
     }
 
     @Test
@@ -455,8 +561,9 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     @Test
-    fun pediatria_vencida_con_odontologia_vigente_o_sin_fila_entra() = runBlocking {
-        for (otra in listOf(vigente, EstadoLicenciaRemoto.SinLicencia, EstadoLicenciaRemoto.SinDato)) {
+    fun pediatria_vencida_con_odontologia_vigente_o_sin_dato_entra() = runBlocking {
+        // Spec 008: «sin fila» de odontología ya no entra (ver `pediatria_vencida_con_odontologia_sin_fila_no_deja_entrar`).
+        for (otra in listOf(vigente, EstadoLicenciaRemoto.SinDato)) {
             val (e, odo) = escenaOdontologia(conPediatria = true)
             e.copia(vence = lejos)
             e.pediatria.responde(EstadoLicenciaRemoto.Vencida)
@@ -589,18 +696,19 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     @Test
-    fun restaurar_sin_licencia_entra_aunque_la_copia_diga_vencida_o_inactiva_y_no_la_toca() = runBlocking {
-        listOf<suspend (Escena) -> Unit>({ it.copia(vence = ayer) }, { it.copia(vence = lejos, activo = false) }, {}).forEach { preparar ->
+    fun restaurar_sin_licencia_no_entra_aunque_la_copia_diga_vigente_y_no_la_toca() = runBlocking {
+        // Spec 008 (RF-28): sin fila es vencida (antes, P3 de la 004, entraba).
+        listOf<suspend (Escena) -> Unit>({ it.copia(vence = lejos) }, { it.copia(vence = ayer) }, {}).forEach { preparar ->
             val e = escena().also { it.pediatria.responde(EstadoLicenciaRemoto.SinLicencia) }
             preparar(e)
             e.guardarSesion()
             val antes = e.copiaLocal()
 
-            assertNotNull(e.repo.restaurar(), "P3: el médico sin fila entra a la app")
+            assertNull(e.repo.restaurar(), "el médico sin fila no entra")
 
             assertEquals(antes, e.copiaLocal())
             assertTrue(e.dirty().isEmpty())
-            assertNotNull(e.sesionGuardada())
+            assertNull(e.sesionGuardada())
         }
     }
 
@@ -690,10 +798,12 @@ class AuthRepositoryLicenciaServidorTest {
 
     @Test
     fun el_refresco_del_perfil_de_restaurar_usa_la_decision_del_servidor_y_no_la_regla_local() = runBlocking {
-        // Sin fila de licencia en el servidor y una copia vencida: el servidor dijo que no hay licencia que decidir (P3).
-        // Con la regla local, el refresco que sigue a la restauración le cerraría la sesión.
+        // Odontología (sin copia) vigente y una copia vencida en el dispositivo: decidió el servidor. Con la regla local, el
+        // refresco que sigue a la restauración le cerraría la sesión. (Antes con pediatría «sin fila», que la 008 frena.)
         TurnosFalso().use { turnos ->
-            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(EstadoLicenciaRemoto.SinLicencia) }
+            turnos.historias = listOf("odontologia")
+            val odo = HcFalso("odontologia", sinCopia = true).also { it.responde(vigente) }
+            val e = escena(especialidades = listOf("odontologia"), conBackend = false, otras = listOf(odo), turnosUrl = turnos.url)
             e.copia(vence = ayer)
             e.guardarSesion()
 
@@ -702,7 +812,7 @@ class AuthRepositoryLicenciaServidorTest {
             assertEquals(1, turnos.pedidos.get())
             assertNotNull(e.repo.sesion.value, "la sesión sigue abierta")
             assertNotNull(e.sesionGuardada())
-            assertEquals(1, e.pediatria.consultas.get())
+            assertEquals(1, odo.consultas.get())
         }
     }
 
@@ -843,19 +953,20 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     @Test
-    fun login_con_servidor_sin_licencia_entra_aunque_la_copia_diga_vencida_o_inactiva_y_no_la_toca() = runBlocking {
-        listOf<suspend (Escena) -> Unit>({ it.copia(vence = ayer) }, { it.copia(vence = lejos, activo = false) }, {}).forEach { preparar ->
+    fun login_con_servidor_sin_licencia_no_entra_aunque_la_copia_diga_vigente_y_no_la_toca() = runBlocking {
+        // Spec 008 (RF-28): sin fila es vencida (antes, P3 de la 004, entraba).
+        listOf<suspend (Escena) -> Unit>({ it.copia(vence = lejos) }, { it.copia(vence = ayer) }, {}).forEach { preparar ->
             TurnosFalso().use { turnos ->
                 val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(EstadoLicenciaRemoto.SinLicencia) }
                 preparar(e)
                 val antes = e.copiaLocal()
 
-                assertIs<ResultadoLogin.Ok>(e.entrar(), "P3: el médico sin fila entra a la app")
+                assertIs<ResultadoLogin.LicenciaVencida>(e.entrar(), "el médico sin fila no entra")
 
                 assertEquals(antes, e.copiaLocal())
                 assertTrue(e.dirty().isEmpty())
-                assertNotNull(e.repo.sesion.value)
-                assertNotNull(e.sesionGuardada())
+                assertNull(e.repo.sesion.value)
+                assertNull(e.sesionGuardada())
             }
         }
     }
@@ -1100,27 +1211,27 @@ class AuthRepositoryLicenciaServidorTest {
     }
 
     @Test
-    fun refrescarPerfil_con_el_servidor_sin_licencia_no_cierra_aunque_la_copia_diga_vencida_o_inactiva() = runBlocking {
-        // P3: el médico sin fila entra a la app. Con la regla local, este refresco (que lanza `LoginViewModel` tras
-        // cada ingreso) le cerraría la sesión que el `login` acaba de dejar abrir.
+    fun refrescarPerfil_cierra_cuando_el_servidor_pasa_a_sin_licencia_y_no_toca_la_copia() = runBlocking {
+        // Spec 008 (RF-28): sin fila es vencida (antes, P3 de la 004, el refresco no cerraba).
         TurnosFalso().use { turnos ->
-            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(EstadoLicenciaRemoto.SinLicencia) }
-            e.copia(vence = ayer, activo = false)
+            val e = escena(turnosUrl = turnos.url).also { it.pediatria.responde(vigente) }
             assertIs<ResultadoLogin.Ok>(e.entrar())
+            val copia = e.copiaLocal()
+            e.pediatria.responde(EstadoLicenciaRemoto.SinLicencia)
 
-            // Dentro del minuto: cae en la memoria.
+            // Dentro del minuto: cae en la memoria, sigue abierta.
             e.reloj.ahora = 30_000
             e.repo.refrescarPerfil()
             assertNotNull(e.repo.sesion.value, "dentro del minuto")
             assertEquals(1, e.pediatria.consultas.get())
 
-            // Pasado el minuto: consulta de nuevo y el servidor sigue diciendo que no hay licencia.
+            // Pasado el minuto: consulta de nuevo, sin fila → cierra.
             e.reloj.ahora = 61_000
             e.repo.refrescarPerfil()
-            assertNotNull(e.repo.sesion.value, "pasado el minuto")
-            assertNotNull(e.sesionGuardada())
+            assertNull(e.repo.sesion.value, "pasado el minuto")
+            assertNull(e.sesionGuardada())
             assertEquals(2, e.pediatria.consultas.get())
-            assertEquals(Licencia(MEDICO_ID, ayer, avisoYa, importe = 0.0, activo = false), e.copiaLocal(), "la copia no se tocó")
+            assertEquals(copia, e.copiaLocal(), "la copia no se tocó")
         }
     }
 

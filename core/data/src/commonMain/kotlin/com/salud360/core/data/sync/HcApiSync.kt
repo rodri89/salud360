@@ -51,6 +51,11 @@ class HcApiSync(
     /** Archivos guardados en el dispositivo. Sin él los adjuntos no se suben, el resto va igual. */
     private val archivos: ArchivoStore? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /**
+     * Spec 008 (RF-25, RF-29): solo se envían las consultas del médico de la sesión (sin sesión, ninguna); lo de otro médico queda
+     * `dirty`, tal cual, hasta que entre el suyo. `null` (tests anteriores): sin ese filtro.
+     */
+    private val medicoDeLaSesion: (() -> Id?)? = null,
 ) {
     private val log = Logger.withTag("HcApiSync")
     private val hq get() = db.historiaClinicaQueries
@@ -147,6 +152,8 @@ class HcApiSync(
      */
     private suspend fun drenar(consultaId: Id, intento: Int = 0) {
         val fila = hq.consultaPorId(consultaId).uno { it.toModel() } ?: return
+        // Spec 008 (RF-29): lo de otro médico (o sin sesión) no sale.
+        medicoDeLaSesion?.let { sesion -> if (sesion() != fila.medicoId) return }
         // Sin backend, de solo lectura o de envío propio: no se manda nada y las filas siguen `dirty` (el candado de la clase).
         val backend = backends[fila.especialidad]?.takeUnless { noLoAtiendeEsteMotor(it) } ?: return
         try {

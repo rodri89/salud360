@@ -107,6 +107,17 @@ class AuthRepository(
     private val _sesion = MutableStateFlow<Sesion?>(null)
     val sesion: StateFlow<Sesion?> = _sesion.asStateFlow()
 
+    private val _cerradaPorLicencia = MutableStateFlow(false)
+
+    /**
+     * Spec 008 (RF-22): la última sesión se cerró por la licencia (al ingresar, al restaurar o en una revisión con la app
+     * abierta): la pantalla de ingreso muestra «licencia vencida». Lo borra un ingreso que sale bien, salir a mano u
+     * [olvidarAvisoDeLicencia] (al tocar los campos).
+     */
+    val cerradaPorLicencia: StateFlow<Boolean> = _cerradaPorLicencia.asStateFlow()
+
+    fun olvidarAvisoDeLicencia() { _cerradaPorLicencia.value = false }
+
     /** Lo último que contestó el servidor de la HC sobre la licencia, para no repetir el pedido dentro de un minuto. */
     private class MemoriaLicencia(val token: String, val estados: Map<String, EstadoLicenciaRemoto>, val en: Long)
 
@@ -214,7 +225,11 @@ class AuthRepository(
      * @param tokenARevocar el token a revocar cuando todavía no está en la sesión ni en los clientes (el recién emitido
      * en [login]); sin él se revoca el de la sesión o, si no hay, el del cliente de turnos.
      */
-    suspend fun logout(tokenARevocar: String? = null) {
+    suspend fun logout(tokenARevocar: String? = null) = cerrar(tokenARevocar, porLicencia = false)
+
+    private suspend fun cerrar(tokenARevocar: String?, porLicencia: Boolean) {
+        // Antes de borrar la sesión: la pantalla de ingreso aparece apenas queda null y tiene que ver ya el aviso.
+        _cerradaPorLicencia.value = porLicencia
         // El token se toma antes de limpiar: cuando la revocación corre, los clientes ya lo olvidaron.
         val token = (tokenARevocar ?: _sesion.value?.token ?: turnos.token)?.takeIf { it.isNotBlank() }
         // RF-34: la copia de enfermedades es del médico que cerró sesión; la borra `alCerrarSesion`, dentro de su guardia.
@@ -287,8 +302,9 @@ class AuthRepository(
         val conCopiaFrena = conCopia.isEmpty() ||
             licenciaBloqueadaSegun(combinarEstadosDeLicencia(conCopia.mapNotNull { estados[it.especialidad] }), rearmada)
         if (sinCopia.isEmpty()) return rearmada to conCopiaFrena
-        // D25 (004 enmendada): con una HC sin copia, la app se frena solo si todas las HC con licencia frenan.
-        return rearmada to (conCopiaFrena && sinCopia.all { estados[it.especialidad] == EstadoLicenciaRemoto.Vencida })
+        // D25 (004 enmendada): con una HC sin copia, la app se frena solo si todas las HC con licencia frenan. Spec 008 (RF-28):
+        // «sin fila» frena como vencida.
+        return rearmada to (conCopiaFrena && sinCopia.all { estados[it.especialidad].let { e -> e == EstadoLicenciaRemoto.Vencida || e == EstadoLicenciaRemoto.SinLicencia } })
     }
 
     /** Un pedido al backend con tope; todo lo que no sea una respuesta (tope, error) es «sin dato». La cancelación sigue. */
@@ -308,7 +324,7 @@ class AuthRepository(
      * El ingreso queda bloqueado por la licencia: no queda sesión abierta ni guardada. En `login` el token recién emitido todavía no
      * está en `turnos`: se pasa para que [logout] lo revoque igual (con `restaurar` y `refrescarPerfil` no hace falta).
      */
-    private suspend fun cerrarPorLicencia(tokenARevocar: String? = null) = logout(tokenARevocar)
+    private suspend fun cerrarPorLicencia(tokenARevocar: String? = null) = cerrar(tokenARevocar, porLicencia = true)
 
     /**
      * Refresca el perfil (por ejemplo tras una sincronización que trajo nuevas especialidades).
@@ -329,6 +345,28 @@ class AuthRepository(
     }
 
     /**
+     * Spec 008 (RF-20, RF-22 a RF-24): vuelve a consultar la licencia de todas las HC con licencia del médico **sin la memoria
+     * de 60 s** (un pedido nuevo) y, como al iniciar sesión (D25, RF-28), cierra la sesión si quedan todas vencidas. Si
+     * ninguna contestó algo concluyente (todo «sin dato»: sin conexión, servidor caído), no cierra. Devuelve lo que contestó
+     * cada HC (para destrabar las que volvieron a estar vigentes), o `null` sin sesión de médico o si la sesión cambió.
+     */
+    suspend fun revisarLicencia(): Map<String, EstadoLicenciaRemoto>? {
+        val s = _sesion.value ?: return null
+        if (s.medico == null) return null
+        val local = resolverPerfilLocal(s.usuario)?.copy(token = s.token) ?: return null
+        memoriaLicencia = null
+        val (nueva, bloqueada) = decidirLicencia(local, esperaLogin)
+        if (_sesion.value?.token != s.token) return null
+        val estados = memoriaLicencia?.takeIf { it.token == s.token }?.estados.orEmpty()
+        if (bloqueada && estados.values.any { it != EstadoLicenciaRemoto.SinDato }) {
+            cerrarPorLicencia()
+            return estados
+        }
+        if (!bloqueada) guardarSesion(nueva)
+        return estados
+    }
+
+    /**
      * RF-34: al entrar alguien, de la copia de enfermedades queda solo lo del médico que entra, con el mismo id que usa
      * [ConfigHcRepository] (`PerfilMedico.medicoId`); el administrador y la secretaria no tienen copia propia y borran
      * todo. `internal` para probarlo sin pasar por `login` ni `restaurar`, que piden a turnosonlinebb.
@@ -340,6 +378,7 @@ class AuthRepository(
 
     /** `internal` para probar el cableado de [borrarCopiaEnfermedadesAlEntrar] sin pasar por `login` ni `restaurar`. */
     internal suspend fun guardarSesion(s: Sesion) {
+        _cerradaPorLicencia.value = false
         borrarCopiaEnfermedadesAlEntrar(s)
         api.token = s.token
         turnos.token = s.token

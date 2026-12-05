@@ -138,6 +138,11 @@ data class EnvioOdontologia(
     val orden: Long,
     val estado: EstadoEnvioOdontologia = EstadoEnvioOdontologia.Pendiente,
     val intentos: Int = 0,
+    /**
+     * Spec 008 (RF-29): el médico de la sesión que lo cargó; solo sale con su sesión. `null` en los envíos de antes de la 008
+     * (se toma el de su consulta). Va en el JSON con valor por defecto: sin migración.
+     */
+    val medicoId: Id? = null,
 ) {
     /** Nunca salió: se puede cambiar o sacar sin que la web lo haya visto. */
     val sinSalir: Boolean get() = estado == EstadoEnvioOdontologia.Pendiente && intentos == 0
@@ -159,6 +164,8 @@ const val MOTIVO_CONSULTA_NO_CREADA = "la consulta no se creó en la web"
 const val MOTIVO_FUERA_DE_CARTERA = "el paciente ya no está en tu cartera"
 const val MOTIVO_ARCHIVO_MUY_GRANDE = "el servidor no acepta archivos de ese tamaño"
 const val MOTIVO_SIN_MENSAJE = "la web no lo aceptó"
+/** Spec 008 (RF-29): un envío viejo sin médico y sin consulta de la que deducirlo. */
+const val MOTIVO_FALTA_EL_MEDICO = "falta el médico que lo cargó"
 const val TEXTO_CAMBIOS_MAS_NUEVOS = "La web tiene cambios más nuevos"
 
 /** El texto del estado para la pantalla (RF-30). */

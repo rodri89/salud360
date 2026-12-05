@@ -1,5 +1,9 @@
 package com.salud360.core.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import com.salud360.core.data.sync.RevisionDeLicencia
 import com.salud360.core.data.repos.DeudoresRepository
 import com.salud360.core.data.odontologia.DeudoresGuardados
 import com.salud360.core.data.admin.comoAlmacenDeTexto
@@ -134,7 +138,11 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single {
         PacientesHcRepository(get(), get(), nombresHc, estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI))
     }
-    single { HcApiSync(get(), get<HcBackends>().porEspecialidad, get()) }
+    // Spec 008 (RF-29): solo lo del médico de la sesión (pediatría). Se pregunta al enviar.
+    single {
+        val auth = lazy { get<AuthRepository>() }
+        HcApiSync(get(), get<HcBackends>().porEspecialidad, get(), medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) })
+    }
     // El observador de conexión (spec 005, T31, RF-57): lo aporta cada plataforma con `ObservadorDeConexionDelSistema` (como `ArchivoStore`)
     // y `App` lo conecta con la cola de envío cuando hay sesión.
     single<ObservadorDeConexion> { get<ObservadorDeConexionDelSistema>() }
@@ -174,6 +182,23 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             turnosActual = config.turnosUrl,
         )
     }
+    // Spec 008 (RF-20 a RF-24): la licencia se vuelve a consultar con la app abierta. Al crearse escucha el `403 licencia_vencida`
+    // de cada cliente de HC; `App` le avisa el primer plano. Una HC que vuelve a estar vigente destraba su cola.
+    single {
+        val auth = get<AuthRepository>()
+        val clientes = get<HcApiClients>().porEspecialidad
+        RevisionDeLicencia(
+            CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            revisar = auth::revisarLicencia,
+            destrabar = { esp ->
+                when (esp) {
+                    OdontologiaRepository.ESPECIALIDAD -> get<com.salud360.core.data.sync.OdontologiaEnvio>().alAbrirOIniciar()
+                    CodigosHc.GENERAL -> get<HcClinicaEnvio>().alAbrirOIniciar()
+                    else -> get<HcApiSync>().empujarTodo()
+                }
+            },
+        ).also { r -> clientes.values.forEach { it.alRechazarLicencia = r::alRechazarLicencia } }
+    }
     single { PacientesRepository(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
@@ -182,15 +207,19 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single {
         val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD] as? OdontologiaBackend
         val pacientes = get<PacientesHcRepository>()
+        val auth = lazy { get<AuthRepository>() }
         com.salud360.core.data.sync.OdontologiaEnvio(
             get(), get(), backend?.escritura,
             fichaDe = { p -> pacientes.fichaConocida(p, OdontologiaRepository.ESPECIALIDAD) },
             archivos = getOrNull<ArchivoStore>(),
+            // Spec 008 (RF-29): solo lo del médico de la sesión. Se pregunta al enviar: la sesión cambia con cada ingreso.
+            medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) },
         )
     }
     single {
         val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
         val envio = lazy { get<com.salud360.core.data.sync.OdontologiaEnvio>() }
+        val auth = lazy { get<AuthRepository>() }
         OdontologiaRepository(
             get(), get(),
             // Spec 104: con backend (URL en el entorno) se lee de la web, escriba alguna sección o no.
@@ -198,7 +227,8 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             bajarDeLaWeb = backend?.let { b -> { archivo -> b.bajarArchivo("", archivo) } },
             // Spec 104: las secciones que escriben (la app y la web) encolan su envío; sin backend, como la 101.
             escritura = (backend as? OdontologiaBackend)?.let { b ->
-                EscrituraDelRepositorio(get(), escribe = b::escribe, dispositivo = get<Settings>().idDelDispositivo(), avisar = { p -> envio.value.avisarCambio(p) })
+                EscrituraDelRepositorio(get(), escribe = b::escribe, dispositivo = get<Settings>().idDelDispositivo(), avisar = { p -> envio.value.avisarCambio(p) },
+                    medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) })
             },
         )
     }

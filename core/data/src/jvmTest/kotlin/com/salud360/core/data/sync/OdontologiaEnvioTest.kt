@@ -1,5 +1,6 @@
 package com.salud360.core.data.sync
 
+import com.salud360.core.data.odontologia.MOTIVO_FALTA_EL_MEDICO
 import com.salud360.core.data.repos.AlertaMedica
 import com.salud360.core.data.repos.EscrituraDelRepositorio
 import com.salud360.core.data.odontologia.ResultadoEdicion
@@ -663,5 +664,51 @@ class OdontologiaEnvioTest {
         motor().enviar(paciente)
         val c = hq.registroPorId(IdsOdontologiaWeb.trabajo(34)).lista { it.toModel() }.single().campos
         assertEquals("1" to medico, c[OdontologiaBackend.CAMPO_DEL_MEDICO] to c[OdontologiaBackend.CAMPO_DEL_MEDICO_DE])
+    }
+
+    // ---------- Spec 008 (T10, RF-25, RF-29): lo pendiente solo sale con la sesión de su médico ----------
+
+    private fun TestScope.motorDe(sesion: () -> String?) =
+        OdontologiaEnvio(db, cola, api, fichaDe = { if (it == paciente) ficha else null }, archivos = archivos, scope = backgroundScope, medicoDeLaSesion = sesion)
+
+    private suspend fun consultaDe(id: String, medicoId: String) =
+        hq.upsertConsulta(Consulta(id, paciente, medicoId, OdontologiaRepository.ESPECIALIDAD, OdontologiaBackend.TIPO_CONSULTA, LocalDate(2026, 11, 22), EstadoConsulta.CERRADA, remotoId = id.removePrefix("odw-c")).toRow(1, dirty = false))
+
+    @Test
+    fun con_la_sesion_de_otro_medico_no_sale_y_vuelve_el_suyo_y_sale() = runTest {
+        preparar()
+        cola.sumar(envio("k-a", AccionOdontologia.ALERTA, IdsOdontologiaWeb.alerta(ficha), 1, datos = mapOf("alerta" to "si", "alerta_descripcion" to "x", "version" to "")).copy(medicoId = medico))
+        motorDe { "tobb-m99" }.enviar(paciente, conPermisos = true)
+        motorDe { null }.enviar(paciente, conPermisos = true)
+        assertEquals(emptyList(), api.pedidos, "ni con otro médico ni sin sesión")
+        assertEquals(EstadoEnvioOdontologia.Pendiente, cola.envios(paciente).single().estado, "se conserva tal cual")
+        motorDe { medico }.enviar(paciente, conPermisos = true)
+        assertEquals(listOf("alerta si 43"), api.pedidos)
+        assertTrue(cola.envios(paciente).isEmpty())
+    }
+
+    @Test
+    fun un_envio_viejo_sin_medico_es_del_medico_de_su_consulta() = runTest {
+        preparar()
+        consultaDe("odw-c43", medico)
+        alertaEnLaCola()
+        motorDe { "tobb-m99" }.enviar(paciente, conPermisos = true)
+        assertEquals(emptyList(), api.pedidos)
+        motorDe { medico }.enviar(paciente, conPermisos = true)
+        assertEquals(listOf("alerta si 43"), api.pedidos)
+    }
+
+    @Test
+    fun la_ficha_vieja_sin_medico_es_del_medico_de_la_consulta_que_la_sigue_y_sin_ninguno_queda_en_espera() = runTest {
+        preparar()
+        cola.sumar(envio("k-consulta", AccionOdontologia.CONSULTA_ALTA, odp, 2, consulta = null))
+        motorDe { "tobb-m99" }.enviar(paciente, conPermisos = true)
+        assertEquals(emptyList(), api.pedidos, "la consulta odp-c1 es de $medico")
+        cola.quitar(paciente, "k-consulta")
+        cola.sumar(envio("k-sin", AccionOdontologia.ALERTA, IdsOdontologiaWeb.alerta(ficha), 3, consulta = null, datos = mapOf("alerta" to "si")))
+        motorDe { medico }.enviar(paciente, conPermisos = true)
+        assertEquals(emptyList(), api.pedidos)
+        assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_FALTA_EL_MEDICO, porPermiso = true), cola.envios(paciente).single().estado)
+        assertEquals("falta el médico que lo cargó", MOTIVO_FALTA_EL_MEDICO)
     }
 }

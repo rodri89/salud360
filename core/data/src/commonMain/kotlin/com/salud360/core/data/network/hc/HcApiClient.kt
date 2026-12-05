@@ -74,6 +74,12 @@ class HcApiClient(
     /** Token de turnosonlinebb. Lo copia `AuthRepository` al iniciar sesión, igual que al cliente de turnos. */
     var token: String? = null
 
+    /**
+     * Spec 008 (RF-20): se llama con el código de la especialidad cuando cualquier pedido (lectura, envío, subida o descarga)
+     * responde `403 licencia_vencida`, para volver a consultar la licencia (`RevisionDeLicencia`). Sin conectar, nada.
+     */
+    var alRechazarLicencia: (especialidad: String) -> Unit = {}
+
     private fun auth(builder: HttpRequestBuilder) {
         token?.let {
             builder.header(HttpHeaders.Authorization, "Bearer $it")
@@ -132,7 +138,9 @@ class HcApiClient(
             val candidatos = obj?.get("candidatos")
                 ?.let { runCatching { json.decodeFromJsonElement(ListSerializer(HcPacienteCandidato.serializer()), it) }.getOrNull() }
                 .orEmpty()
-            throw TobbException(status, obj?.get("codigo")?.jsonPrimitive?.contentOrNull, mensaje, errores, candidatos, cuerpo = obj)
+            val codigo = obj?.get("codigo")?.jsonPrimitive?.contentOrNull
+            if (status == 403 && codigo == "licencia_vencida") alRechazarLicencia(especialidad)
+            throw TobbException(status, codigo, mensaje, errores, candidatos, cuerpo = obj)
         }
         return obj
     }

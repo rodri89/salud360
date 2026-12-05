@@ -53,13 +53,22 @@ class LicenciaDelServidorTest {
         assertTrue(licenciaBloqueadaSegun(EstadoLicenciaRemoto.Vencida, sesion(vence = manana, activa = false)))
     }
 
-    /** P3: sin ninguna fila en pediatría no se bloquea el ingreso (solo la HC de pediatría, que frena el servidor). */
+    /** Spec 008 (RF-28): sin ninguna fila es licencia vencida (antes, P3 de la 004, entraba). */
     @Test
-    fun sin_licencia_en_el_servidor_nunca_bloquea_el_ingreso() {
-        assertFalse(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = manana)))
-        assertFalse(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = null)))
-        assertFalse(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = ayer)))
-        assertFalse(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = manana, activa = false)))
+    fun sin_licencia_en_el_servidor_bloquea_como_vencida() {
+        assertTrue(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = manana)))
+        assertTrue(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = null)))
+        assertTrue(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = ayer)))
+        assertTrue(licenciaBloqueadaSegun(EstadoLicenciaRemoto.SinLicencia, sesion(vence = manana, activa = false)))
+    }
+
+    /** Spec 008 (RF-28): al juntar varias HC con copia, «sin fila» cuenta como vencida; sin dato no decide. */
+    @Test
+    fun al_combinar_sin_licencia_es_como_vencida() {
+        assertEquals(EstadoLicenciaRemoto.SinLicencia, combinarEstadosDeLicencia(listOf(vigente, EstadoLicenciaRemoto.SinLicencia)))
+        assertEquals(EstadoLicenciaRemoto.Vencida, combinarEstadosDeLicencia(listOf(EstadoLicenciaRemoto.SinLicencia, EstadoLicenciaRemoto.Vencida)))
+        assertEquals(vigente, combinarEstadosDeLicencia(listOf(EstadoLicenciaRemoto.SinDato, vigente)))
+        assertEquals(EstadoLicenciaRemoto.SinDato, combinarEstadosDeLicencia(emptyList()))
     }
 
     @Test

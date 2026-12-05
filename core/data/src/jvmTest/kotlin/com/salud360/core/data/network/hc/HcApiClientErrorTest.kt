@@ -204,4 +204,21 @@ class HcApiClientErrorTest {
             hilos.shutdownNow()
         }
     }
+
+    // ---- Spec 008 (RF-20): el aviso de licencia vencida ----
+
+    @Test
+    fun el_aviso_de_licencia_sale_solo_con_403_licencia_vencida_y_con_su_especialidad() {
+        val avisos = mutableListOf<String>()
+        val c = HcApiClient("http://127.0.0.1:1", "odontologia").also { it.alRechazarLicencia = { esp -> avisos += esp } }
+        assertFailsWith<TobbException> { c.interpretar(403, """{"ok":false,"codigo":"licencia_vencida","licencia":null}""") }
+        assertEquals(listOf("odontologia"), avisos)
+        assertFailsWith<TobbException> { c.interpretar(403, """{"ok":false,"codigo":"sin_permiso"}""") }
+        assertFailsWith<TobbException> { c.interpretar(401, """{"ok":false,"codigo":"licencia_vencida"}""") }
+        assertFailsWith<TobbException> { c.interpretar(403, "<html>") }
+        c.interpretar(200, """{"ok":true}""")
+        assertEquals(listOf("odontologia"), avisos, "nada más")
+        // Sin aviso conectado, igual que siempre.
+        assertFailsWith<TobbException> { HcApiClient("http://127.0.0.1:1", "x").interpretar(403, """{"ok":false,"codigo":"licencia_vencida"}""") }
+    }
 }

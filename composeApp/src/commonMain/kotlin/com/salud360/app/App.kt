@@ -1,5 +1,9 @@
 package com.salud360.app
 
+import com.salud360.core.data.sync.RevisionDeLicencia
+import com.salud360.core.data.hcgeneral.medicoParaEnfermedades
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
 import com.salud360.core.data.admin.LimpiezaCatalogo007
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +52,7 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
             val envioOdontologia = koinInject<OdontologiaEnvio>()
             val conexion = koinInject<ObservadorDeConexion>()
             val limpieza007 = koinInject<LimpiezaCatalogo007>()
+            val revisionDeLicencia = koinInject<RevisionDeLicencia>()
             val sesion by auth.sesion.collectAsState()
             var restaurando by remember { mutableStateOf(true) }
             val appScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
@@ -72,6 +77,14 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
                     envioClinica.dejarDeObservar(conexion)
                 }
             }
+            // Spec 008 (RF-20 a RF-22): con la sesión de un médico la licencia se vuelve a consultar al volver al frente y cada 30 min en
+            // primer plano (en la web, el ciclo de vida sigue la visibilidad de la pestaña). Sin sesión de médico, nada.
+            val esMedico = sesion?.let(::medicoParaEnfermedades) != null
+            LaunchedEffect(sesion?.token, esMedico) {
+                if (esMedico) revisionDeLicencia.alIniciarSesion() else revisionDeLicencia.detener()
+            }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (esMedico) revisionDeLicencia.alVolverAlFrente() }
+            LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { revisionDeLicencia.alIrseAlFondo() }
 
             when {
                 restaurando -> Box(Modifier.fillMaxSize()) { LoadingIndicator(text = "Abriendo Salud 360...") }

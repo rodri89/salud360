@@ -98,7 +98,7 @@ class OdontologiaRepositoryEscrituraTest {
                     val cola = ColaOdontologia(db)
                     val avisos = mutableListOf<Id>()
                     var n = 0L
-                    val escritura = EscrituraDelRepositorio(cola, escribe = { it in secciones }, dispositivo = "disp", avisar = { avisos += it }, secuencia = { ++n })
+                    val escritura = EscrituraDelRepositorio(cola, escribe = { it in secciones }, dispositivo = "disp", avisar = { avisos += it }, secuencia = { ++n }, medicoDeLaSesion = { medico })
                     val repo = OdontologiaRepository(db, store, lecturaDeLaWeb = true, escritura = escritura)
                     Contexto(db, repo, repo101, cola, avisos).bloque()
                 } finally {
@@ -366,5 +366,13 @@ class OdontologiaRepositoryEscrituraTest {
         assertEquals(false, repo.observarDeTusTrabajos(paciente, medico).first()?.conCambiosSinEnviar)
         repo.eliminarTrabajoRealizado("odw-t26")
         assertEquals(DeTusTrabajos(-50000, conCambiosSinEnviar = true), repo.observarDeTusTrabajos(paciente, medico).first())
+    }
+
+    // ---------- Spec 008 (T10, RF-29): el envío lleva el médico de la sesión ----------
+
+    @Test
+    fun cada_envio_se_encola_con_el_medico_de_la_sesion() = conEscritura {
+        repo.guardarAlerta(paciente, consulta, AlertaMedica(alerta = true, descripcion = "Penicilina"))
+        assertEquals(medico, envios().single().medicoId)
     }
 }
