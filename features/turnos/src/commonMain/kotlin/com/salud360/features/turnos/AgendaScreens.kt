@@ -1,5 +1,10 @@
 package com.salud360.features.turnos
 
+import com.salud360.core.data.turnos.ofreceConfirmacionWhatsApp
+import com.salud360.core.data.turnos.TEXTO_ENVIAR_CONFIRMACION
+import com.salud360.core.data.turnos.ConfirmacionWhatsApp
+import androidx.compose.runtime.produceState
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -207,6 +212,7 @@ fun AgendaDiaScreen(
         )
         state.turnoAModificar?.let { BannerModificacion(it, onCancelar = vm::cancelarModificacion) }
         aviso?.let { Text(it, color = if (it.startsWith("Turno registrado") || it.startsWith("Turno movido") || it == "Horario bloqueado") Salud360Colors.SuccessDark else MaterialTheme.colorScheme.error) }
+        ConfirmacionDelAlta(vm, aviso, state.ultimoAsignado)
         state.mensaje?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (state.cargando) com.salud360.core.ui.components.LoadingIndicator()
         if (filas.isEmpty()) EmptyState("Este día no atiende", icon = Icons.Default.EventBusy)
@@ -218,7 +224,8 @@ fun AgendaDiaScreen(
                         onCancelar = { cancelar = fila.turno }, onAbrirPaciente = fila.turno.pacienteId?.let { id -> onAbrirPaciente?.let { f -> { f(id) } } },
                         onModificar = if (puedeModificar && fila.turno.pacienteId != null && modificando?.id != fila.turno.id) ({ vm.iniciarModificacion(fila.turno) }) else null,
                         paciente = fila.turno.pacienteId?.let { state.pacientesDelDia[it] },
-                        etiquetaTipo = etiquetaDelTipoDelTurno(fila.turno.codigoDeTipo, state.nombresDeTipos, state.tiposDelMedico))
+                        etiquetaTipo = etiquetaDelTipoDelTurno(fila.turno.codigoDeTipo, state.nombresDeTipos, state.tiposDelMedico),
+                        confirmacion = if (ofreceConfirmacionWhatsApp(fila.turno, hoy())) ({ ConfirmacionWhatsAppBoton(vm, fila.turno, compacto = true) }) else null)
                     is FilaAgendaDia.Libre -> {
                         val codigo = fila.slot.codigoDeTipo
                         val tipo = etiquetaVisibleDelTipo(codigo, codigosDia, state.nombresDeTipos[codigo])
@@ -316,6 +323,8 @@ fun TurnoCard(
     paciente: Paciente? = null,
     /** Nombre del tipo del turno («Tipo: Opción» si eligió una opción conocida; el de turnos si lo informó; si no, el del enum o «Tipo <código>»). */
     etiquetaTipo: String = etiquetaDelTipo(t.codigoDeTipo),
+    /** Ícono chico «Enviar confirmación por WhatsApp» a un costado (turnos activos con paciente de hoy en adelante); `null` = no va. */
+    confirmacion: (@Composable () -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     // Caja y comentario se editan localmente y se guardan al salir del campo (no tecla a tecla): así se puede borrar
@@ -384,6 +393,7 @@ fun TurnoCard(
                     StatusChip(etiquetaTipo, t.tipoTurno.color(), pequeno = true)
                     if (t.sobreturno) StatusChip("Sobreturno", Salud360Colors.Warning, pequeno = true)
                     if (t.primerControl) StatusChip("1er control", Salud360Colors.Info, pequeno = true)
+                    confirmacion?.invoke()
                 }
             }
         }
@@ -450,6 +460,7 @@ fun AgendaSemanaScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { TextButton(onClick = onVolver) { Text("Volver al día") } }
         state.turnoAModificar?.let { BannerModificacion(it, onCancelar = vm::cancelarModificacion) }
         aviso?.let { Text(it, color = if (it.startsWith("Turno registrado") || it.startsWith("Turno movido")) Salud360Colors.SuccessDark else MaterialTheme.colorScheme.error) }
+        ConfirmacionDelAlta(vm, aviso, state.ultimoAsignado)
         state.mensaje?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (state.cargandoSemana) com.salud360.core.ui.components.LoadingIndicator()
         if (!state.cargandoSemana && state.semana.isEmpty()) EmptyState("No hay horarios cargados para los próximos días. Cargá horarios fijos desde Configuración.")
@@ -789,6 +800,7 @@ fun AsignarTurnoScreen(
             sugeridas.forEach { d -> androidx.compose.material3.AssistChip(onClick = { fecha = d }, label = { Text(d.toDisplay()) }) }
         }
         aviso?.let { Text(it, color = if (it.startsWith("Turno registrado")) Salud360Colors.SuccessDark else MaterialTheme.colorScheme.error) }
+        ConfirmacionDelAlta(vm, aviso, state.ultimoAsignado)
         if (slots.isEmpty()) EmptyState("Este día no atiende")
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val codigosDia = codigosDelDia(slots, slots.mapNotNull { it.turno })
@@ -817,3 +829,40 @@ fun AsignarTurnoScreen(
         }
     }
 }
+
+/**
+ * «Enviar confirmación por WhatsApp» de [turno]: abre `wa.me` con el mensaje escrito (en la web, WhatsApp Web; en el teléfono, la
+ * app) y el usuario lo envía desde ahí. Sin un teléfono que sirva, deshabilitado con el motivo. [compacto]: el ícono chico de la
+ * agenda; si no, el botón con texto del aviso del alta.
+ */
+@Composable
+fun ConfirmacionWhatsAppBoton(vm: AgendaViewModel, turno: Turno, compacto: Boolean) {
+    val uriHandler = LocalUriHandler.current
+    val confirmacion by produceState<ConfirmacionWhatsApp?>(null, turno) { value = vm.confirmacionWhatsApp(turno) }
+    val c = confirmacion ?: return
+    val url = (c as? ConfirmacionWhatsApp.Lista)?.url
+    val motivo = (c as? ConfirmacionWhatsApp.SinTelefono)?.motivo
+    if (compacto) {
+        IconButton(onClick = { url?.let(uriHandler::openUri) }, enabled = url != null, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.AutoMirrored.Filled.Chat, contentDescription = motivo ?: TEXTO_ENVIAR_CONFIRMACION, modifier = Modifier.size(18.dp),
+                tint = if (url != null) Salud360Colors.SuccessDark else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            )
+        }
+    } else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        OutlinedButton(onClick = { url?.let(uriHandler::openUri) }, enabled = url != null, colors = ButtonDefaults.outlinedButtonColors(contentColor = Salud360Colors.SuccessDark)) {
+            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(TEXTO_ENVIAR_CONFIRMACION)
+        }
+        motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** Debajo de «Turno registrado»: la confirmación por WhatsApp del turno recién asignado. */
+@Composable
+private fun ConfirmacionDelAlta(vm: AgendaViewModel, aviso: String?, ultimo: Turno?) {
+    if (aviso?.startsWith("Turno registrado") != true || ultimo == null || !ofreceConfirmacionWhatsApp(ultimo, hoy())) return
+    ConfirmacionWhatsAppBoton(vm, ultimo, compacto = false)
+}
+

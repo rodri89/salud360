@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.turnos.DatosConfirmacionTurno
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.flujoLista
 import com.salud360.core.data.flujoUno
@@ -100,6 +101,23 @@ class TurnosRepository(private val db: Salud360Db, private val online: AgendaTur
 
     fun observarConsultorios(): Flow<List<Consultorio>> = q.consultorios().flujoLista { it.toModel() }
     suspend fun consultorio(id: Id): Consultorio? = q.consultorioPorId(id).uno { it.toModel() }
+
+    /**
+     * Lo que lleva la confirmación del turno por WhatsApp, con lo que ya hay en el dispositivo (sin red): el médico (nombre y
+     * sexo), su especialidad, el consultorio del turno y el teléfono del turno o, si falta, el de la ficha [paciente].
+     */
+    suspend fun datosConfirmacion(turno: Turno, paciente: Paciente?): DatosConfirmacionTurno {
+        val medico = db.authQueries.medicoPorId(turno.medicoId).uno { it.toModel() }
+        val especialidad = medico?.especialidadId?.let { e -> db.authQueries.especialidadPorId(e).uno { it.toModel() } }
+        val consultorio = consultorio(turno.consultorioId)
+        return DatosConfirmacionTurno(
+            paciente = paciente?.nombre?.trim()?.takeIf { it.isNotEmpty() } ?: turno.pacienteNombre,
+            medicoNombre = medico?.nombre.orEmpty(), medicoApellido = medico?.apellido.orEmpty(), medicoSexo = medico?.sexo.orEmpty(),
+            especialidad = especialidad?.nombre.orEmpty(), consultorio = consultorio?.nombre.orEmpty(), direccion = consultorio?.direccion.orEmpty(),
+            fecha = turno.fecha, hora = turno.horario,
+            telefono = turno.pacienteTelefono.ifBlank { paciente?.telefono.orEmpty() },
+        )
+    }
     suspend fun consultorios(ids: List<Id>): List<Consultorio> = if (ids.isEmpty()) emptyList() else q.consultoriosPorIds(ids).lista { it.toModel() }
     // Spec 007 (RF-44): no hay alta ni cambio de consultorios solo en el dispositivo; van a turnos (`AdminRepository`).
 

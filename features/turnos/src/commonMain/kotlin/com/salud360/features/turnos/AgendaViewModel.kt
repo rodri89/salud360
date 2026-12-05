@@ -1,5 +1,7 @@
 package com.salud360.features.turnos
 
+import com.salud360.core.data.turnos.confirmacionWhatsApp
+import com.salud360.core.data.turnos.ConfirmacionWhatsApp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.repos.PacientesRepository
@@ -67,6 +69,8 @@ data class AgendaUiState(
     val nombresDeTipos: Map<Int, String> = emptyMap(),
     /** Tipos habilitados del médico con sus opciones, si se pudieron leer (`null` = no se sabe: se asigna como siempre, sin opciones). */
     val tiposDelMedico: List<TipoTurnoDelMedico>? = null,
+    /** El último turno asignado (o sobreturno) desde esta agenda: el aviso «Turno registrado» ofrece mandarle la confirmación por WhatsApp. */
+    val ultimoAsignado: Turno? = null,
 ) {
     /** Las opciones que se pueden elegir al asignar un turno sobre [slot] (vacío si el horario es desconocido o su tipo no tiene). */
     fun opcionesPara(slot: SlotAgenda?): List<OpcionTipoTurno> = slot?.let { opcionesParaSlot(tiposDelMedico, it.codigoDeTipo) }.orEmpty()
@@ -183,6 +187,7 @@ class AgendaViewModel(
             pacienteNombre = paciente.nombreCompleto, pacienteDni = paciente.dni, pacienteTelefono = paciente.telefono, pacienteObraSocial = paciente.obraSocial,
         ).conTipo(tipoConQueSeRegistra(slot, opcionId, _state.value.tiposDelMedico))
         val r = if (primerControl && segundoHorario != null) turnos.registrarTurnoDoble(t, segundoHorario) else turnos.registrarTurno(t)
+        _state.update { it.copy(ultimoAsignado = (r as? ResultadoTurno.Ok)?.turno) }
         if (r is ResultadoTurno.Ok) { pacientes.vincular(medicoId, paciente.id); despuesDeCambiar(f); cargarProximasFechas() }
         cargarSemana(_state.value.semanaDesde ?: f)
         onResultado(r)
@@ -194,6 +199,7 @@ class AgendaViewModel(
             pacienteNombre = paciente.nombreCompleto, pacienteDni = paciente.dni, pacienteTelefono = paciente.telefono, pacienteObraSocial = paciente.obraSocial)
             .conTipo(tipoConQueSeRegistra(slot, opcionId, _state.value.tiposDelMedico))
         val r = turnos.registrarSobreturno(t)
+        _state.update { it.copy(ultimoAsignado = (r as? ResultadoTurno.Ok)?.turno) }
         if (r is ResultadoTurno.Ok) { pacientes.vincular(medicoId, paciente.id); despuesDeCambiar(f); cargarProximasFechas() }
         onResultado(r)
     }
@@ -253,6 +259,12 @@ class AgendaViewModel(
         cargarProximasFechas()
         onResultado(r)
     }
+    /** La confirmación por WhatsApp de [turno] (URL de `wa.me` con el mensaje, o el motivo si el teléfono no sirve). Sin red. */
+    suspend fun confirmacionWhatsApp(turno: Turno): ConfirmacionWhatsApp {
+        val paciente = turno.pacienteId?.let { id -> _state.value.pacientesDelDia[id] ?: pacientes.porId(id) }
+        return confirmacionWhatsApp(turnos.datosConfirmacion(turno, paciente))
+    }
+
     fun asistencia(turno: Turno, a: Asistencia) = accion { turnos.marcarAsistencia(turno.id, a) }
     fun caja(turno: Turno, valor: Double) = accion { turnos.actualizarCaja(turno.id, valor) }
     fun comentario(turno: Turno, texto: String) = accion { turnos.actualizarComentario(turno.id, texto) }

@@ -16,6 +16,9 @@ registros de personas): el repo es público.
   (`HcRepository.traerConsultasDeLaFicha`, `repos/LecturaDeLaFicha.kt`) y cada error se muestra nombrando la HC. Arregla la
   causa **probable, no demostrada** de «la primera vez no aparecen las consultas previas» (antes: todas las HC con API, una
   detrás de otra, errores perdidos). Prueba a mano en memoria/odontologia.md.
+- Confirmación del turno por WhatsApp (2026-12-05, sin spec): lógica pura en `core/data/turnos/ConfirmacionWhatsApp.kt` (número AR,
+  texto, `wa.me`, cuándo se ofrece) y `TurnosRepository.datosConfirmacion` (solo datos locales); la agenda la muestra en `TurnoCard`
+  (`confirmacion`) y debajo de «Turno registrado» (`AgendaUiState.ultimoAsignado`). El viejo `linkWhatsApp` de core/ui sigue igual.
 - `MainShell` tiene una entrada que depende de un repositorio opcional de Koin: «Deudores» (spec 103) sale solo si
   `DeudoresRepository` está registrado (URL de odontología en el entorno) y `puedeVerDeudores` (médico con odontología).
 - Spec 007 (especialidades y consultorios de turnos, transversal) en la rama `hc_odontologia`; turnos local en la rama
