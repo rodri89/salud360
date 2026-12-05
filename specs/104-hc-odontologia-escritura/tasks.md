@@ -148,6 +148,17 @@ commits locales sin push; tests con `php vendor/phpunit/phpunit/phpunit --testsu
     web todavía no acepta cambios desde la app» (y un `404 no_encontrado` sigue siendo RF-41); los scripts de prueba de
     `/tmp/salud360-104-prueba/` dejan de usar `./secciones.sh` (se anota en su `LEEME.txt`); `:core:data:jvmTest` y
     `:especialidades:odontologia:jvmTest` en verde y compilan web, Android e iOS.
+- [x] **C3. Corrección: editar o borrar una fila recién agregada decía «EL TRABAJO YA NO EXISTE».** RF-69c, RF-69e, 104 C
+  (bug del usuario probando contra producción, 2026-12-05) — hecho 2026-12-05 (commit local en `hc_odontologia`).
+  - Causa: al confirmar un alta, el motor (`OdontologiaEnvio.reemplazar`) borra la fila `odp-` (deleted = 1) y escribe la `odw-`;
+    la pantalla sigue con el id `odp-` y `OdontologiaRepository.filaActiva` (`registroPorId`, que filtra `deleted = 0`) no la
+    encontraba → `YA_NO_EXISTE`, y la sacaba de la tabla. Igual en el plan, las bajas y las radiografías; y lo cargado en una
+    consulta nueva ya confirmada iba con la `odp-c…` y quedaba «la consulta no se creó». Además, marcar completado un plan cuya alta
+    no había salido se juntaba con el alta, que no lleva «completado», y se perdía.
+  - Arreglo: al confirmar, el motor anota `odo_reemplazo_<odp>` → id de la web en `paciente_extra` (dirty 0, sin migración);
+    `filaActiva` y `encolar` (consulta) resuelven por ahí; las ediciones encolan con el id vigente; solo texto/fecha del plan y la
+    fila del trabajo se juntan con un alta que no salió (el completado sale después, en orden).
+  - Tests: 5 nuevos en `OdontologiaEnvioTest` (rojo → verde). `core:data` 3240 / 0, odontología 159 / 0.
 - [ ] **T24. Prueba manual.** RF-1 a RF-79b, RNF-1
   - Hecho cuando: el usuario (o el reviewer) pasó en `devWeb` y en un teléfono: todas las secciones escribiendo, sin
     conexión y vuelta, conflicto con dos pestañas, ZIP, saldos iguales en la app, la web y Deudores, y que nada de la 101

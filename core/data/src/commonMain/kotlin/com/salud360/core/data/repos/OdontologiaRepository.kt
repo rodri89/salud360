@@ -1,5 +1,6 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
 import com.salud360.core.data.odontologia.completarFichaAntes
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.data.odontologia.fichaVigente
@@ -264,7 +265,7 @@ class OdontologiaRepository(
         val actual = trabajoPlanDe(fila) ?: return ResultadoEdicion.YA_NO_EXISTE
         if (planSinCambios(actual, texto)) return ResultadoEdicion.SIN_CAMBIOS
         guardar(fila.copy(campos = fila.campos + (CAMPO_TRABAJO to texto)))
-        if (escribeEnLaWeb(SECCION_PLAN)) encolar(fila.pacienteId, AccionOdontologia.PLAN_TEXTO, id, fila.consultaId, mapOf("trabajo_realizar" to texto))
+        if (escribeEnLaWeb(SECCION_PLAN)) encolar(fila.pacienteId, AccionOdontologia.PLAN_TEXTO, fila.id, fila.consultaId, mapOf("trabajo_realizar" to texto))
         return ResultadoEdicion.ACTUALIZADO
     }
 
@@ -334,7 +335,7 @@ class OdontologiaRepository(
             val campos = fila.campos + mapOf(CAMPO_TRABAJO to texto, CAMPO_DEBE_CENTAVOS to debe.toString(), CAMPO_HABER_CENTAVOS to haber.toString())
             guardar(fila.copy(fecha = fecha, campos = campos, consultaId = referencia))
             encolar(
-                fila.pacienteId, AccionOdontologia.TRABAJO_EDITAR, id, referencia,
+                fila.pacienteId, AccionOdontologia.TRABAJO_EDITAR, fila.id, referencia,
                 mapOf(
                     "fecha" to fecha.toString(), "trabajo_realizado" to texto, "debe" to d.texto, "haber" to h.texto,
                     "debe_sin_tocar" to if (d.sinTocar) "1" else "0", "haber_sin_tocar" to if (h.sinTocar) "1" else "0",
@@ -418,15 +419,15 @@ class OdontologiaRepository(
     suspend fun eliminarRadiografia(id: Id): Boolean {
         noEnLectura(SECCION_RADIOGRAFIAS_WEB)
         val web = escribeEnLaWeb(SECCION_RADIOGRAFIAS_WEB)
-        val registro = q.registroPorId(id).uno { it.toModel() }?.takeIf { it.tipo == TIPO_RADIOGRAFIA && it.activo && (!web || visibleEnLectura(it.id)) } ?: return false
-        val adjuntos = q.archivosDeRegistro(id).lista { it.toModel() }
+        val registro = filaActiva(id, TIPO_RADIOGRAFIA)?.takeIf { !web || visibleEnLectura(it.id) } ?: return false
+        val adjuntos = q.archivosDeRegistro(registro.id).lista { it.toModel() }
         db.transaction {
             q.upsertRegistro(registro.copy(activo = false).toRow(ahoraMillis(), dirty = false))
             adjuntos.forEach { q.upsertArchivo(it.copy(activo = false).toRow(ahoraMillis(), dirty = false)) }
         }
         if (web) {
-            encolar(registro.pacienteId, AccionOdontologia.RADIOGRAFIA_BAJA, id, registro.consultaId, emptyMap())
-            if (escritura!!.cola.envios(registro.pacienteId).any { it.datoId == id }) return true
+            encolar(registro.pacienteId, AccionOdontologia.RADIOGRAFIA_BAJA, registro.id, registro.consultaId, emptyMap())
+            if (escritura!!.cola.envios(registro.pacienteId).any { it.datoId == registro.id }) return true
         }
         adjuntos.mapNotNull { it.rutaLocal }.forEach { runCatching { archivos.borrar(it) } }
         return true
@@ -607,8 +608,10 @@ class OdontologiaRepository(
         escritura?.cola?.observar(pacienteId)?.map { fichaVigente(it) != null }?.distinctUntilChanged() ?: flowOf(false)
 
     /** Spec 104 (RF-2): el envío de este cambio a la cola (juntando lo que no salió) y el aviso al motor. */
-    private suspend fun encolar(pacienteId: Id, accion: AccionOdontologia, datoId: Id, consultaId: Id?, datos: Map<String, String>) {
+    private suspend fun encolar(pacienteId: Id, accion: AccionOdontologia, datoId: Id, consultaIdPedida: Id?, datos: Map<String, String>) {
         val e = escritura ?: return
+        // C3: la consulta `odp-c…` que la pantalla sigue teniendo abierta ya puede estar confirmada: va la de la web.
+        val consultaId = consultaIdPedida?.let { idVigente(it) }
         val n = e.secuencia()
         e.cola.sumar(EnvioOdontologia(claveDeEnvio(e.dispositivo, datoId, accion, n), accion, pacienteId, datoId, consultaId, datos, orden = n))
         e.avisar(pacienteId)
@@ -692,13 +695,24 @@ class OdontologiaRepository(
         val web = escribeEnLaWeb(seccion)
         val actual = filaActiva(id, tipo)?.takeIf { !web || visibleEnLectura(it.id) } ?: return false
         guardar(cambio(actual))
-        if (web) encolar(actual.pacienteId, accion, id, actual.consultaId, datos)
+        if (web) encolar(actual.pacienteId, accion, actual.id, actual.consultaId, datos)
         return true
     }
 
-    /** La fila [id] de odontología y de [tipo], si existe y no está dada de baja. */
+    /**
+     * La fila [id] de odontología y de [tipo], si existe y no está dada de baja. Corrección C3 (spec 104): una fila creada en el
+     * dispositivo (`odp-…`) que la web ya confirmó se busca por su id de la web, el que anotó el motor al confirmarla: la pantalla
+     * puede seguir con el `odp-` que le devolvió el alta.
+     */
     private suspend fun filaActiva(id: Id, tipo: String): RegistroClinico? =
-        q.registroPorId(id).uno { it.toModel() }?.takeIf { it.tipo == tipo && it.activo && it.especialidad == ESPECIALIDAD }
+        q.registroPorId(idVigente(id)).uno { it.toModel() }?.takeIf { it.tipo == tipo && it.activo && it.especialidad == ESPECIALIDAD }
+
+    /** C3: el id de la web de una fila o consulta `odp-` ya confirmada (`odo_reemplazo_<odp>`); si no, el mismo. */
+    private suspend fun idVigente(id: Id): Id {
+        if (!esPropioOdontologia(id)) return id
+        val clave = PREFIJO_REEMPLAZO + id
+        return pq.extrasConPrefijo(ESPECIALIDAD, clave).lista { it.toModel() }.firstOrNull { it.clave == clave }?.valor?.takeIf { it.isNotBlank() } ?: id
+    }
 
     private fun RegistroClinico.alta(): Long = campos[CAMPO_ALTA]?.toLongOrNull() ?: 0L
 

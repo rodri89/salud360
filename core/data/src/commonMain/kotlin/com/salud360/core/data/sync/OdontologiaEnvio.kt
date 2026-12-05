@@ -1,5 +1,6 @@
 package com.salud360.core.data.sync
 
+import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.model.pacientes.PacienteExtra
 import com.salud360.core.data.repos.PacientesHcRepository
@@ -284,6 +285,7 @@ class OdontologiaEnvio(
                 hq.upsertConsulta(nueva.toRow(sello, dirty = false))
                 local?.let { hq.upsertConsulta(it.toRow(sello, deleted = true, dirty = false)) }
                 repuntarConsulta(p, e.datoId, nueva.id, sello)
+                anotarReemplazo(p, e.datoId, nueva.id, sello)
             }
             is Respuesta.DeAlerta -> {
                 hq.upsertRegistro(filaDeAlertaWeb(p, ficha, r.dto).toRow(sello, dirty = false))
@@ -355,7 +357,17 @@ class OdontologiaEnvio(
         escribir()
         if (e.datoId == idWeb) return
         borrarRegistro(e.datoId, sello)
+        anotarReemplazo(e.pacienteId, e.datoId, idWeb, sello)
         cola.envios(e.pacienteId).filter { it.datoId == e.datoId && it.clave != e.clave }.forEach { cola.guardar(it.copy(datoId = idWeb)) }
+    }
+
+    /**
+     * C3: lo creado en el dispositivo ([vieja], `odp-…`) ya es [nueva] en la web: queda anotado (`paciente_extra`, `dirty = 0`) para
+     * que la pantalla, que sigue con el id `odp-`, pueda editarlo o borrarlo (`OdontologiaRepository.filaActiva`).
+     */
+    private suspend fun anotarReemplazo(pacienteId: Id, vieja: Id, nueva: Id, sello: Long) {
+        if (!esPropioOdontologia(vieja)) return
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(pacienteId, OdontologiaRepository.ESPECIALIDAD, PREFIJO_REEMPLAZO + vieja, nueva).toRow(sello, dirty = false))
     }
 
     /** Baja en el dispositivo de una fila (y su archivo), con `dirty = 0`. */

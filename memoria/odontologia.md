@@ -814,4 +814,10 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
     todavía no acepta cambios desde la app» (permiso); `404 no_encontrado` sigue siendo RF-41. E2E sin el escenario de sección
     apagada ni la propiedad `.env`. `core:data` 3235 / 0, odontología 159 / 0; `core:data` y odontología compilan web/Android/iOS.
   - Los scripts de `/tmp/salud360-104-prueba/` ya no existen (reinicio): para T24 hay que rehacerlos sin `secciones.sh`.
+- C3 (2026-12-05, bug del usuario contra producción: «al editar un trabajo recién agregado dice que ya no existe»): la pantalla se
+  queda con el id `odp-` y el motor lo borra al confirmar. Arreglo: `PREFIJO_REEMPLAZO` (`odo_reemplazo_<odp>` → `odw-…`,
+  `paciente_extra`, dirty 0) que anota `OdontologiaEnvio` al confirmar filas y consultas; `OdontologiaRepository.filaActiva`/`idVigente`
+  y `encolar` lo usan; `sumarALaCola` junta con un alta sin salir solo PLAN_TEXTO, PLAN_FECHA y TRABAJO_EDITAR. 5 tests en
+  `OdontologiaEnvioTest`; `core:data` 3240 / 0, odontología 159 / 0. Ojo para el futuro: cualquier operación nueva sobre un id que
+  venga de la pantalla tiene que pasar por `filaActiva`/`idVigente`.
 - Siguiente: T24 (prueba manual del usuario; sumar el paciente sin ficha y el completado) y T25.

@@ -58,6 +58,12 @@ enum class AccionOdontologia(val codigo: String, val seccion: String?) {
 
 // ---------- Ids y claves (RF-33, RF-50) ----------
 
+/**
+ * Corrección C3 (2026-12-05): marca en `paciente_extra` (`odo_reemplazo_<id odp>` → id de la web, `dirty = 0`) que deja el motor al
+ * confirmar el alta de una fila o consulta creada en el dispositivo, para que la pantalla pueda seguir usando el id `odp-`.
+ */
+const val PREFIJO_REEMPLAZO = "odo_reemplazo_"
+
 /** Prefijo de lo creado en el dispositivo para la web y todavía no confirmado (RF-50). Distinto de `odw-` y de los ids de la 101. */
 const val PREFIJO_ODONTOLOGIA_PROPIO = "odp-"
 
@@ -236,10 +242,14 @@ fun seDejaPisar(datoId: Id, envios: List<EnvioOdontologia>): Boolean = estadoVis
  *   le pone sus datos;
  * - si no, va al final.
  */
+private val SE_JUNTAN_CON_EL_ALTA = setOf(AccionOdontologia.PLAN_TEXTO, AccionOdontologia.PLAN_FECHA, AccionOdontologia.TRABAJO_EDITAR)
+
 fun sumarALaCola(cola: List<EnvioOdontologia>, nuevo: EnvioOdontologia): List<EnvioOdontologia> {
     val altaSinSalir = cola.firstOrNull { it.datoId == nuevo.datoId && it.accion.esAlta && it.sinSalir }
     if (altaSinSalir != null && nuevo.accion.esBaja) return cola.filterNot { it.datoId == nuevo.datoId }
-    if (altaSinSalir != null && !nuevo.accion.esAlta) {
+    // C3: solo se junta con el alta lo que el alta manda (texto y fecha del plan, la fila del trabajo); el completado del plan
+    // no va en el alta y sale después de ella.
+    if (altaSinSalir != null && nuevo.accion in SE_JUNTAN_CON_EL_ALTA) {
         return cola.map { if (it === altaSinSalir) it.copy(datos = it.datos + nuevo.datos) else it }
     }
     val igual = cola.lastOrNull { it.datoId == nuevo.datoId && it.accion == nuevo.accion && it.accion.reemplazable }

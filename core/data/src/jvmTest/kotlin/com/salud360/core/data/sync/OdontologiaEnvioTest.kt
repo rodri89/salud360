@@ -1,5 +1,8 @@
 package com.salud360.core.data.sync
 
+import com.salud360.core.data.repos.AlertaMedica
+import com.salud360.core.data.repos.EscrituraDelRepositorio
+import com.salud360.core.data.odontologia.ResultadoEdicion
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.lista
@@ -566,5 +569,86 @@ class OdontologiaEnvioTest {
         prepararSinFicha()
         motorConVinculos().enviar(nuevo)
         assertEquals("1", marcada(nuevo)?.valor)
+    }
+
+    // ---------- Corrección C3 (2026-12-05): editar o borrar una fila recién agregada después de confirmarse ----------
+
+    /** El repositorio de la app sobre la misma base y cola, con todas las secciones escribiendo (como en la app). */
+    private suspend fun repoDeLaApp(): OdontologiaRepository {
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(paciente, OdontologiaRepository.ESPECIALIDAD, PacientesHcRepository.EXTRA_HC_PACIENTE_ID, ficha.toString()).toRow(1, dirty = false))
+        var n = 100L
+        return OdontologiaRepository(db, archivos, lecturaDeLaWeb = true, escritura = EscrituraDelRepositorio(cola, escribe = { true }, dispositivo = "disp", secuencia = { ++n }))
+    }
+
+    private val hoyC3 = LocalDate(2026, 12, 5)
+
+    @Test
+    fun el_trabajo_recien_agregado_se_edita_y_se_borra_despues_de_confirmarse() = runTest {
+        preparar()
+        val repo = repoDeLaApp()
+        val m = motorConVinculos()
+        val t = repo.agregarTrabajoRealizado(paciente, "odw-c43", hoyC3, "Trabajo", debe = 10_000, haber = 0)
+        m.enviar(paciente)
+        assertTrue(cola.envios(paciente).isEmpty(), "el alta se confirmó (odp → odw-t34)")
+        // La pantalla sigue con el id `odp-` que le devolvió el alta.
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarTrabajoRealizado(t.id, hoyC3, "Trabajo editado", debe = 20_000, haber = 0, consultaId = "odw-c43"))
+        val edicion = cola.envios(paciente).single()
+        assertEquals(AccionOdontologia.TRABAJO_EDITAR to IdsOdontologiaWeb.trabajo(34), edicion.accion to edicion.datoId)
+        assertEquals(listOf("Trabajo editado"), repo.trabajosRealizados(paciente).map { it.trabajo.texto })
+        m.enviar(paciente)
+        assertTrue(repo.eliminarTrabajoRealizado(t.id), "la baja también encuentra la fila")
+        assertEquals(AccionOdontologia.TRABAJO_BAJA to IdsOdontologiaWeb.trabajo(34), cola.envios(paciente).single().let { it.accion to it.datoId })
+    }
+
+    @Test
+    fun el_plan_recien_agregado_cambia_cada_campo_y_se_borra_despues_de_confirmarse() = runTest {
+        preparar()
+        val repo = repoDeLaApp()
+        val m = motorConVinculos()
+        val p = repo.agregarTrabajoPlan(paciente, "odw-c43", hoyC3, "Limpieza")
+        m.enviar(paciente)
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarTextoPlan(p.id, "Limpieza profunda"))
+        assertTrue(repo.marcarCompletado(p.id, true))
+        assertTrue(repo.cambiarFechaPlan(p.id, LocalDate(2026, 12, 10)))
+        assertEquals(setOf(IdsOdontologiaWeb.plan(9)), cola.envios(paciente).map { it.datoId }.toSet())
+        assertTrue(repo.eliminarTrabajoPlan(p.id))
+    }
+
+    @Test
+    fun la_radiografia_recien_subida_se_borra_despues_de_confirmarse() = runTest {
+        preparar()
+        val repo = repoDeLaApp()
+        val m = motorConVinculos()
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+        val r = repo.agregarRadiografia(paciente, "odw-c43", "Placa", "", "placa.png", png, hoyC3).getOrThrow()
+        m.enviar(paciente)
+        assertTrue(repo.eliminarRadiografia(r.id))
+        assertEquals(AccionOdontologia.RADIOGRAFIA_BAJA to IdsOdontologiaWeb.radiografia(5), cola.envios(paciente).single().let { it.accion to it.datoId })
+    }
+
+    @Test
+    fun completar_un_plan_cuya_alta_no_salio_no_se_pierde() = runTest {
+        // El alta del plan no lleva «completado»: el cambio no se puede juntar con ella, sale después.
+        preparar()
+        val repo = repoDeLaApp()
+        val p = repo.agregarTrabajoPlan(paciente, "odw-c43", hoyC3, "Limpieza")
+        assertTrue(repo.marcarCompletado(p.id, true))
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarTextoPlan(p.id, "Limpieza profunda"))
+        motorConVinculos().enviar(paciente)
+        assertEquals(listOf("plan alta Limpieza profunda 2026-12-05", "plan 9 Completado(completado=true)"), api.pedidos, "el texto se junta con el alta; el completado sale después")
+    }
+
+    @Test
+    fun lo_que_se_carga_en_una_consulta_nueva_ya_confirmada_va_con_la_consulta_de_la_web() = runTest {
+        preparar()
+        val repo = repoDeLaApp()
+        val m = motorConVinculos()
+        val c = repo.nuevaConsulta(paciente, medico, hoyC3)
+        m.enviar(paciente)
+        // La pantalla sigue en la consulta `odp-c…` que abrió.
+        repo.guardarAlerta(paciente, c.id, AlertaMedica(true, "Penicilina"))
+        assertEquals(IdsOdontologiaWeb.consulta(webC), cola.envios(paciente).single { it.accion == AccionOdontologia.ALERTA }.consultaId)
+        m.enviar(paciente)
+        assertTrue(cola.envios(paciente).none { it.accion == AccionOdontologia.ALERTA }, "la alerta salió, no quedó «la consulta no se creó»")
     }
 }
