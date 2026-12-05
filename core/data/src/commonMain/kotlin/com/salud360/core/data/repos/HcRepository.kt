@@ -1,5 +1,9 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.esPropioOdontologia
+import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import com.salud360.core.data.hcgeneral.MotivoHc
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.files.ArchivoStore
@@ -241,6 +245,31 @@ class HcRepository(
 
     fun observarConsulta(id: Id): Flow<Consulta?> = q.consultaPorId(id).flujoUno { it.toModel() }
     suspend fun consulta(id: Id): Consulta? = q.consultaPorId(id).uno { it.toModel() }
+
+    /**
+     * La consulta que abrió la pantalla, siguiendo a su reemplazo (bug del 2026-12-05): una consulta de odontología creada en el
+     * dispositivo (`odp-c…`) pasa a ser la de la web (`odw-c…`) cuando el motor confirma su alta, y la local queda borrada; sin esto la
+     * pantalla quedaba con la carga. Las demás, como [observarConsulta].
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observarConsultaVigente(id: Id): Flow<Consulta?> {
+        if (!esPropioOdontologia(id)) return observarConsulta(id)
+        val clave = PREFIJO_REEMPLAZO + id
+        return db.pacientesQueries.extrasConPrefijo(OdontologiaRepository.ESPECIALIDAD, clave).flujoLista { it.toModel() }
+            .map { extras -> extras.firstOrNull { it.clave == clave }?.valor?.takeIf { it.isNotBlank() } ?: id }
+            .distinctUntilChanged()
+            .flatMapLatest { observarConsulta(it) }
+    }
+
+    /** [consulta] siguiendo a su reemplazo, como [observarConsultaVigente]. */
+    suspend fun consultaVigente(id: Id): Consulta? {
+        consulta(id)?.let { return it }
+        if (!esPropioOdontologia(id)) return null
+        val clave = PREFIJO_REEMPLAZO + id
+        val nueva = db.pacientesQueries.extrasConPrefijo(OdontologiaRepository.ESPECIALIDAD, clave).lista { it.toModel() }
+            .firstOrNull { it.clave == clave }?.valor?.takeIf { it.isNotBlank() } ?: return null
+        return consulta(nueva)
+    }
     suspend fun ultimaConsulta(pacienteId: Id, especialidad: String): Consulta? = q.ultimaConsulta(pacienteId, especialidad).uno { it.toModel() }
 
     /**

@@ -1,5 +1,8 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.repos.vistaDeLaConsulta
+import com.salud360.core.data.repos.VistaDeLaConsulta
+import androidx.compose.material3.LinearProgressIndicator
 import com.salud360.features.hc.secciones.LocalGuardandoConsulta
 import com.salud360.core.data.repos.muestraBotonGuardar
 import androidx.compose.material3.SnackbarHostState
@@ -108,7 +111,14 @@ fun ConsultaScreen(
     onVolver: () -> Unit,
     vm: ConsultaViewModel = koinViewModel(key = "consulta-$consultaId") { parametersOf(consultaId, medicoId) },
 ) {
-    val ui by vm.ui.collectAsState()
+    val uiActual by vm.ui.collectAsState()
+    // Bug del 2026-12-05: la carga de pantalla completa va solo antes de ver las secciones; si después el contenido se rearma, se
+    // siguen viendo las últimas con una barra fina arriba (`vistaDeLaConsulta`).
+    val ultimaLista = remember(consultaId) { arrayOfNulls<ConsultaUi>(1) }
+    val estaLista = uiActual.let { it.consulta != null && it.definicion != null && it.tipo != null && it.paciente != null }
+    if (estaLista) ultimaLista[0] = uiActual
+    val vista = vistaDeLaConsulta(estaLista, ultimaLista[0] != null)
+    val ui = if (estaLista) uiActual else ultimaLista[0] ?: uiActual
     val valores by vm.valores.collectAsState()
     val guardadoEn by vm.guardadoEn.collectAsState()
     val falloLocal by vm.falloLocal.collectAsState()
@@ -117,7 +127,7 @@ fun ConsultaScreen(
     val consulta = ui.consulta
     val def = ui.definicion
     val tipo = ui.tipo
-    if (consulta == null || def == null || tipo == null || ui.paciente == null) { LoadingIndicator(); return }
+    if (vista == VistaDeLaConsulta.CARGANDO || consulta == null || def == null || tipo == null || ui.paciente == null) { LoadingIndicator(); return }
     // Spec 102 (RF-53): una consulta que su HC oculta (las de la 101 con la lectura de odontología) no se abre ni se continúa.
     if (vm.oculta(consulta)) {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -349,6 +359,7 @@ fun ConsultaScreen(
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+        if (vista == VistaDeLaConsulta.SECCIONES_ACTUALIZANDO) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
     }
 
     if (mostrarCierre && ui.edicion.puedeCerrar) PendientesCierreDialog(

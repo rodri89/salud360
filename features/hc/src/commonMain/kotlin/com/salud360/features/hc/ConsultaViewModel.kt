@@ -201,7 +201,8 @@ class ConsultaViewModel(
     /** Ámbito para el último guardado, el de `onCleared`, cuando `viewModelScope` ya no sirve. */
     private val salida = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val consultaFlow = hc.observarConsulta(consultaId)
+    // Sigue a su reemplazo: la consulta nueva de odontología pasa de `odp-c…` a `odw-c…` al confirmarse (bug del 2026-12-05).
+    private val consultaFlow = hc.observarConsultaVigente(consultaId)
 
     /**
      * La consulta vino de la web y se lee siempre (RF-45): esta pantalla no escribe, no marca nada para enviar ni llama a
@@ -703,7 +704,7 @@ class ConsultaViewModel(
             jobEstudios?.cancel()
             flushValores()
             flushEstudios()
-            val c = hc.consulta(consultaId) ?: return@launch
+            val c = hc.consultaVigente(consultaId) ?: return@launch
             val resultados = buildList {
                 hcApi.enviarYa(consultaId)?.let { add(resultadoDelMotorDeSiempre(it)) }
                 add(hc.enviarYa(consultaId))
