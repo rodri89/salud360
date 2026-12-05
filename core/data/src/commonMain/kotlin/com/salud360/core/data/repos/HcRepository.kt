@@ -204,6 +204,17 @@ class HcRepository(
     }
 
     /**
+     * El botón «Guardar» de la consulta (2026-12-05): una propia de la HC general se manda ya por su cola (`empujarYa`, el mismo envío de
+     * siempre), se espera y se dice cómo quedó. Las demás: «Guardado» (pediatría va por `HcApiSync`, que la pantalla llama aparte).
+     */
+    suspend fun enviarYa(consultaId: Id): ResultadoDeGuardar {
+        val cola = envio ?: return ResultadoDeGuardar.GUARDADO
+        val c = consulta(consultaId)?.takeIf { it.esPropiaDeLaGeneral() } ?: return ResultadoDeGuardar.GUARDADO
+        cola.empujarYa(c.id).join()
+        return resultadoDeLaHcGeneral(cola.estadoDeLaConsulta(c.id))
+    }
+
+    /**
      * «Reintentar» (RF-6, RF-30; spec 005, T37): pide a la cola que mande ya lo pendiente de [consultaId] y vuelva a incluir lo que la web
      * rechazó, con la misma clave y el mismo cuerpo. Sin lógica propia: la cola decide si la consulta es suya (propia y del médico de la sesión).
      * Sin cola no hace nada. Devuelve el trabajo, que termina con ese envío.

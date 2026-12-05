@@ -108,33 +108,59 @@ class Autoguardado<T>(
     var generacion = 0
         private set
 
+    /** El último valor que todavía no se guardó (desde [cambiar] hasta que se guarda), para [volcarYa]. */
+    private var pendiente: T? = null
+    private var hayPendiente = false
+
     fun cambiar(valor: T) {
         val estaVersion = ++version
         generacion++
         hayCambiosSinGuardar = true
         ultimoCambio = ahora()
         aviso.alCambiar(ultimoCambio)
+        pendiente = valor
+        hayPendiente = true
         jobAviso?.cancel()
         jobGuardar?.cancel()
         jobGuardar = scope.launch {
             delay(ESPERA_AUTOGUARDADO_MS)
-            try {
-                guardar(valor)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                aviso.alFallar()
-                alFallar(e)
-                return@launch
-            }
-            if (version == estaVersion) hayCambiosSinGuardar = false
-            generacion++
-            aviso.alConfirmarGuardado(ahora())
-            alGuardar()
-            jobAviso = scope.launch {
-                delay((ESPERA_AVISO_GUARDADO_MS - (ahora() - ultimoCambio)).coerceAtLeast(0))
-                if (aviso.avisoEn(ahora())) alAvisar()
-            }
+            guardarPendiente(valor, estaVersion)
+        }
+    }
+
+    /**
+     * El botón «Guardar» de la consulta (2026-12-05): guarda ya el último cambio, sin esperar los [ESPERA_AUTOGUARDADO_MS]. Sin nada
+     * pendiente no hace nada.
+     */
+    suspend fun volcarYa() {
+        if (!hayPendiente) return
+        jobGuardar?.cancel()
+        @Suppress("UNCHECKED_CAST")
+        guardarPendiente(pendiente as T, version)
+    }
+
+    private suspend fun guardarPendiente(valor: T, estaVersion: Int) {
+        try {
+            guardar(valor)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aviso.alFallar()
+            alFallar(e)
+            return
+        }
+        if (version == estaVersion) {
+            hayCambiosSinGuardar = false
+            hayPendiente = false
+            pendiente = null
+        }
+        generacion++
+        aviso.alConfirmarGuardado(ahora())
+        alGuardar()
+        jobAviso?.cancel()
+        jobAviso = scope.launch {
+            delay((ESPERA_AVISO_GUARDADO_MS - (ahora() - ultimoCambio)).coerceAtLeast(0))
+            if (aviso.avisoEn(ahora())) alAvisar()
         }
     }
 }
@@ -225,6 +251,9 @@ class EstadoAlerta(
     )
 
     /** Muestra [guardada] si no hay nada sin guardar: lo tocado y ya guardado sí se reemplaza (otra pestaña, C2). */
+    /** El botón «Guardar» de la consulta: guarda ya lo que el autoguardado tenía pendiente. */
+    suspend fun volcarYa() = autoguardado.volcarYa()
+
     fun cargar(guardada: AlertaMedica) {
         if (!autoguardado.hayCambiosSinGuardar) alerta = guardada
     }
@@ -284,6 +313,9 @@ class EstadoOdontograma(
     )
 
     /** Muestra [guardado] si no hay nada sin guardar (corrección C2). */
+    /** El botón «Guardar» de la consulta: guarda ya lo que el autoguardado tenía pendiente. */
+    suspend fun volcarYa() = autoguardado.volcarYa()
+
     fun cargar(guardado: OdontogramaPaciente) {
         if (!autoguardado.hayCambiosSinGuardar) odontograma = guardado
     }

@@ -443,4 +443,33 @@ class HcApiSyncSoloLecturaTest {
         assertEquals(2, m.sync.pendientes.value)
         m.scope.cancel()
     }
+
+    // ---------- Botón «Guardar» de la consulta (2026-12-05): enviar ya y saber cómo quedó ----------
+
+    @Test
+    fun enviarYa_de_pediatria_espera_el_envio_y_dice_si_quedo_algo_sin_enviar() = conBase { db, archivos ->
+        sembrar(db, archivos, "pediatria")
+        val backend = pediatria()
+        val m = motor(db, archivos, backend)
+        assertEquals(false, m.sync.enviarYa("pediatria-c2"), "se mandó todo lo de la consulta")
+        assertTrue("enviarEstado" in backend.llamadas)
+        m.scope.cancel()
+
+        sembrar(db, archivos, "pediatria")
+        val otro = motor(db, archivos, pediatria().apply { fallar = true })
+        assertEquals(true, otro.sync.enviarYa("pediatria-c1"), "sin conexión: queda en el dispositivo")
+        otro.scope.cancel()
+    }
+
+    @Test
+    fun enviarYa_de_una_hc_que_no_atiende_este_motor_no_llama_a_nada() = conBase { db, archivos ->
+        sembrar(db, archivos, "clinica")
+        val antes = filasSucias(db)
+        val backend = clinicaPropia(soloLectura = false)
+        val m = motor(db, archivos, backend)
+        assertEquals(null, m.sync.enviarYa("clinica-c1"))
+        assertEquals(emptyList(), backend.llamadas)
+        assertEquals(antes, filasSucias(db))
+        m.scope.cancel()
+    }
 }

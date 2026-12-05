@@ -1,5 +1,10 @@
 package com.salud360.features.hc
 
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import com.salud360.core.data.repos.resultadoDelMotorDeSiempre
+import com.salud360.core.data.repos.peorResultado
+import com.salud360.core.data.repos.ResultadoDeGuardar
 import com.salud360.core.data.odontologia.listaDeConsultasDeOdontologia
 import com.salud360.core.data.odontologia.FilaDeConsultaWeb
 import com.salud360.core.data.repos.nuevaConsultaAbreVista
@@ -425,7 +430,7 @@ class ConsultaViewModel(
 
     // ---- examen físico ----
 
-    fun guardarExamen(examen: ExamenFisico) = viewModelScope.launch {
+    fun guardarExamen(examen: ExamenFisico) = escrituras.launch {
         if (noSeEscribe) return@launch
         val imc = examen.calcularImc() ?: examen.imc
         if (!hc.guardarExamenFisico(examen.copy(consultaId = consultaId, imc = imc))) return@launch
@@ -435,7 +440,7 @@ class ConsultaViewModel(
 
     // ---- antecedentes ----
 
-    fun guardarAntecedente(categoria: String, clave: String, flag: Boolean, detalle: String) = viewModelScope.launch {
+    fun guardarAntecedente(categoria: String, clave: String, flag: Boolean, detalle: String) = escrituras.launch {
         if (noSeEscribe) return@launch
         val c = ui.value.consulta ?: return@launch
         // Un antecedente que vino de la web no se cambia desde una consulta del dispositivo (el repositorio lo rechaza): sin marca de envío.
@@ -451,7 +456,7 @@ class ConsultaViewModel(
 
     fun registrosDelPaciente(tipo: String) = ui.value.consulta?.let { c -> hc.observarRegistros(c.pacienteId, c.especialidad, tipo) } ?: flowOf(emptyList())
 
-    fun guardarRegistro(tipo: String, id: Id?, fecha: LocalDate?, campos: Map<String, String>, porPaciente: Boolean) = viewModelScope.launch {
+    fun guardarRegistro(tipo: String, id: Id?, fecha: LocalDate?, campos: Map<String, String>, porPaciente: Boolean) = escrituras.launch {
         if (noSeEscribe) return@launch
         val c = ui.value.consulta ?: return@launch
         // Al editar se conserva la consulta de origen. Un examen pedido en otra consulta se puede
@@ -514,7 +519,7 @@ class ConsultaViewModel(
 
     fun laboratorios(tipo: String) = ui.value.consulta?.let { c -> hc.observarLaboratorios(c.pacienteId, c.especialidad, tipo) } ?: flowOf(emptyList())
 
-    fun guardarLaboratorio(tipo: String, id: Id?, fecha: LocalDate, valores: Map<String, String>) = viewModelScope.launch {
+    fun guardarLaboratorio(tipo: String, id: Id?, fecha: LocalDate, valores: Map<String, String>) = escrituras.launch {
         if (noSeEscribe) return@launch
         val c = ui.value.consulta ?: return@launch
         // Al editar se conserva la consulta de origen: una carga del histórico que se completa desde esta consulta propia la reasigna
@@ -620,7 +625,7 @@ class ConsultaViewModel(
 
     // ---- vacunas ----
 
-    fun guardarVacuna(v: VacunaAplicada) = viewModelScope.launch {
+    fun guardarVacuna(v: VacunaAplicada) = escrituras.launch {
         if (noSeEscribe) return@launch
         hc.guardarVacuna(v.copy(consultaId = v.consultaId ?: consultaId))
     }
@@ -664,6 +669,50 @@ class ConsultaViewModel(
         hcApi.empujarYa(consultaId)
         launch { sync.sincronizar() }
         onCerrada()
+    }
+
+    // ---- botón «Guardar» (todas las HC, 2026-12-05) ----
+
+    /** Los guardados en el dispositivo en curso (examen, antecedentes, listas, laboratorio, vacunas): «Guardar» los espera. */
+    private val trabajoDeEscritura = SupervisorJob(viewModelScope.coroutineContext[Job])
+    private val escrituras = CoroutineScope(viewModelScope.coroutineContext + trabajoDeEscritura)
+
+    private val _guardando = MutableStateFlow(false)
+
+    /** «Guardar» está guardando: el botón queda quieto y las secciones con su propia espera guardan ya (`LocalGuardandoConsulta`). */
+    val guardando: StateFlow<Boolean> = _guardando
+
+    private val _avisosDeGuardado = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /** El texto del snackbar de «Guardar» ([ResultadoDeGuardar]). */
+    val avisosDeGuardado: SharedFlow<String> = _avisosDeGuardado
+
+    /**
+     * El botón «Guardar»: guarda ya en el dispositivo lo que el autoguardado tenía pendiente y manda ya, con el envío de siempre de cada HC
+     * (pediatría: `HcApiSync`; la HC general: su cola; odontología: `OdontologiaEnvio`), lo que la HC envía a la web. No cierra la consulta.
+     * Avisa «Guardado», «Guardado en el dispositivo; se envía cuando haya conexión» o «Guardado, pero hay cambios que no se pudieron enviar».
+     */
+    fun guardarYa() = viewModelScope.launch {
+        if (noSeEscribe || _guardando.value) return@launch
+        _guardando.value = true
+        try {
+            // Las secciones con su propia espera ven `guardando` en el próximo cuadro y guardan ya.
+            delay(ESPERA_DEL_VOLCADO_MS)
+            trabajoDeEscritura.children.toList().forEach { it.join() }
+            jobGuardar?.cancel()
+            jobEstudios?.cancel()
+            flushValores()
+            flushEstudios()
+            val c = hc.consulta(consultaId) ?: return@launch
+            val resultados = buildList {
+                hcApi.enviarYa(consultaId)?.let { add(resultadoDelMotorDeSiempre(it)) }
+                add(hc.enviarYa(consultaId))
+                registry?.escritura(c.especialidad)?.let { add(it.enviarYa(c.pacienteId)) }
+            }
+            _avisosDeGuardado.emit(peorResultado(resultados).texto)
+        } finally {
+            _guardando.value = false
+        }
     }
 
     /** «Reintentar» (RF-6, RF-30): le pide a la cola que mande ya lo pendiente y vuelva a incluir lo rechazado. La cola decide; acá no hay lógica. */
@@ -775,6 +824,9 @@ class ConsultaViewModel(
         }
     }
 }
+
+/** Cuánto espera «Guardar» a que las secciones con su propia espera vean el pedido y guarden (unos cuadros). */
+private const val ESPERA_DEL_VOLCADO_MS = 300L
 
 /** Lista de consultas de un paciente en una especialidad + apertura de una nueva. */
 class HistoriaClinicaViewModel(

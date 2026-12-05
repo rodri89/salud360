@@ -5,6 +5,10 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 registros de personas): el repo es público.
 
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+- Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
+  (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de
+  cada HC (`HcApiSync.enviarYa`, `HcRepository.enviarYa`, `EscrituraDeLaHc.enviarYa`); el snackbar sale de `repos/GuardarConsulta.kt`.
+  Se ve si la cabecera no tiene candado (`muestraBotonGuardar`). Una sección nueva con su propia espera tiene que mirar `LocalGuardandoConsulta`.
 - Spec 104 (transversal, aditivo): `features/hc` tiene `EscrituraDeLaHc` (cabecera con envíos pendientes y «Nueva consulta»
   que crea), aportada por `EspecialidadContribution.escritura`; `HcApiClient` acepta `encabezados` y `campoArchivo` opcionales;
   `Pacientes.sq` suma `extrasConPrefijo` y `borrarPacienteExtra` (sin cambio de esquema). Falta T24 (usuario) y producción (plan §9).

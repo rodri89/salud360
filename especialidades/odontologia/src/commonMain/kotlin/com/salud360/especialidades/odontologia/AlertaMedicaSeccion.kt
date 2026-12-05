@@ -1,5 +1,6 @@
 package com.salud360.especialidades.odontologia
 
+import com.salud360.features.hc.secciones.LocalGuardandoConsulta
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +54,9 @@ internal fun AlertaMedicaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
             soloLectura = ctx.soloLectura,
         )
     }
+    // El botón «Guardar» de la consulta: lo que el autoguardado tenía pendiente se guarda ya.
+    val guardando = LocalGuardandoConsulta.current
+    LaunchedEffect(estado, guardando) { if (guardando) estado.volcarYa() }
     val ausencias = rememberAusencias(ctx, repo)
     // Al abrir la sección: el ícono del título se ve aunque la tarjeta esté cerrada.
     LaunchedEffect(estado) { estado.recargar(); ausencias.recargar() }

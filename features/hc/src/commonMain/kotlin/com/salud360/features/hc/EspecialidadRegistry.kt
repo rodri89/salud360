@@ -1,5 +1,6 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.repos.ResultadoDeGuardar
 import androidx.compose.runtime.Composable
 import com.salud360.core.data.odontologia.EstadoDeEscrituraHc
 import com.salud360.core.model.hc.Consulta
@@ -57,6 +58,9 @@ interface EscrituraDeLaHc {
 
     /** Al abrir la HC del paciente: retoma lo que esperaba un permiso (RF-35). */
     fun alAbrir(pacienteId: String)
+
+    /** El botón «Guardar» de la consulta: manda ya lo pendiente del paciente con su envío de siempre y dice cómo quedó. */
+    suspend fun enviarYa(pacienteId: String): ResultadoDeGuardar = ResultadoDeGuardar.GUARDADO
 }
 
 /**

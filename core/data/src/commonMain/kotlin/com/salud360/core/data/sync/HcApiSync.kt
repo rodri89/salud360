@@ -109,6 +109,24 @@ class HcApiSync(
         }
     }
 
+    /**
+     * El botón «Guardar» de la consulta (2026-12-05): manda ya, como [empujarYa], pero espera ese envío y dice si la consulta quedó con
+     * algo sin enviar (`true`: sin señal o falla pasajera; el reintento sigue programado como siempre). `null` si este motor no la atiende
+     * (solo lectura, envío propio o sin backend): no llama a nada.
+     */
+    suspend fun enviarYa(consultaId: Id): Boolean? {
+        if (noLaAtiendeEsteMotor(consultaId)) return null
+        val especialidad = hq.consultaPorId(consultaId).uno { it.toModel() }?.especialidad ?: return null
+        if (!backends.containsKey(especialidad)) return null
+        candado.withLock { jobs[consultaId]?.cancel(); jobs.remove(consultaId) }
+        drenar(consultaId)
+        return consultaId in hq.consultasDirty().lista { it.id } ||
+            consultaId in hq.seccionValoresDirty().lista { it.consulta_id } ||
+            consultaId in hq.examenesFisicosDirty().lista { it.consulta_id } ||
+            consultaId in hq.archivosDirty().lista { it.consulta_id } ||
+            consultaId in consultasDeAntecedentesPendientes()
+    }
+
     /** Reintenta todo lo que haya quedado pendiente (al recuperar la conexión o al abrir la app). */
     fun empujarTodo() {
         scope.launch {

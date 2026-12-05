@@ -1,5 +1,6 @@
 package com.salud360.especialidades.odontologia
 
+import com.salud360.features.hc.secciones.LocalGuardandoConsulta
 import com.salud360.core.data.odontologia.AccionOdontologia
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -102,6 +103,9 @@ internal fun OdontogramaSeccion(s: SeccionDef, ctx: EntornoDeSeccion) {
             soloLectura = ctx.soloLectura,
         )
     }
+    // El botón «Guardar» de la consulta: lo que el autoguardado tenía pendiente se guarda ya.
+    val guardando = LocalGuardandoConsulta.current
+    LaunchedEffect(estado, guardando) { if (guardando) estado.volcarYa() }
     val ausencias = rememberAusencias(ctx, repo)
     val odontograma = estado.odontograma
 

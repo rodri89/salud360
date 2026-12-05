@@ -114,7 +114,8 @@ fun AntecedentesSeccion(s: SeccionDef, ctx: SeccionContext, ui: ConsultaUi) {
 fun DebouncedText(label: String, valor: String, soloLectura: Boolean, multiline: Boolean, onGuardar: (String) -> Unit) {
     var texto by remember(valor) { mutableStateOf(valor) }
     var dirty by remember { mutableStateOf(false) }
-    LaunchedEffect(texto, dirty) { if (dirty) { delay(700); onGuardar(texto); dirty = false } }
+    val guardando = LocalGuardandoConsulta.current
+    LaunchedEffect(texto, dirty, guardando) { if (dirty) { if (!guardando) delay(700); onGuardar(texto); dirty = false } }
     if (multiline) TextAreaField(label, texto, { texto = it; dirty = true }, Modifier.fillMaxWidth(), minLines = 3, readOnly = soloLectura)
     else TextField(label, texto, { texto = it; dirty = true }, Modifier.fillMaxWidth(), readOnly = soloLectura)
 }

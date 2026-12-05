@@ -377,4 +377,21 @@ class EstadoOdontologiaTest {
         advanceTimeBy(5_000); runCurrent()
         assertEquals(true, estado.alerta.alerta)
     }
+
+    // ---------- Botón «Guardar» de la consulta (2026-12-05): volcar ya lo pendiente ----------
+
+    @Test
+    fun volcar_ya_guarda_el_ultimo_cambio_sin_esperar_y_una_sola_vez() = runTest {
+        val r = Registro()
+        val a = autoguardado(r)
+        a.cambiar("uno")
+        a.cambiar("dos")
+        a.volcarYa()
+        assertEquals(listOf(0L to "dos"), r.guardados, "sin esperar los 600 ms")
+        assertFalse(a.hayCambiosSinGuardar)
+        advanceTimeBy(2_000)
+        assertEquals(1, r.guardados.size, "el autoguardado programado no vuelve a guardar")
+        a.volcarYa()
+        assertEquals(1, r.guardados.size, "sin cambios, nada")
+    }
 }

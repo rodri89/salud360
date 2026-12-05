@@ -45,7 +45,8 @@ fun ExamenFisicoSeccion(s: SeccionDef, ctx: SeccionContext, ui: ConsultaUi, extr
     var ex by remember(ui.examen?.consultaId) { mutableStateOf(ui.examen ?: ExamenFisico(ctx.consultaId)) }
     var dirty by remember { mutableStateOf(false) }
     var verCurvas by remember { mutableStateOf(false) }
-    LaunchedEffect(ex, dirty) { if (dirty) { delay(600); ctx.vm.guardarExamen(ex); dirty = false } }
+    val guardando = LocalGuardandoConsulta.current
+    LaunchedEffect(ex, dirty, guardando) { if (dirty) { if (!guardando) delay(600); ctx.vm.guardarExamen(ex); dirty = false } }
     fun upd(t: (ExamenFisico) -> ExamenFisico) { ex = t(ex); dirty = true }
     val ro = ctx.soloLectura
 

@@ -1,5 +1,7 @@
 package com.salud360.especialidades.odontologia
 
+import com.salud360.core.data.repos.resultadoDeOdontologia
+import com.salud360.core.data.repos.ResultadoDeGuardar
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.odontologia.queHaceNuevaConsulta
 import com.salud360.core.data.odontologia.VinculoPorDni
@@ -81,6 +83,13 @@ class EscrituraDeLaHcOdontologia(
 
     override fun alAbrir(pacienteId: String) {
         if (backend != null) envio.alAbrirLaHc(pacienteId)
+    }
+
+    /** El botón «Guardar» de la consulta: manda ya la cola del paciente (también lo que esperaba un permiso) y dice cómo quedó. */
+    override suspend fun enviarYa(pacienteId: String): ResultadoDeGuardar {
+        if (backend == null) return ResultadoDeGuardar.GUARDADO
+        envio.enviar(pacienteId, conPermisos = true)
+        return resultadoDeOdontologia(cola.envios(pacienteId))
     }
 }
 
