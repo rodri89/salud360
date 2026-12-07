@@ -85,27 +85,51 @@ empiezan sin ese código. Webs: commits locales sin push; tests con `php vendor/
 
 ## E5 — Pediatría (**BLOQUEADA** hasta recibir el código de producción)
 
-- [ ] **T15. Sincronizar con producción.** — repo `rodri89/hc_pediatria`, `/Applications/MAMP/htdocs/HCPediatria/public_html/pediatria/HCDPediatria`
+- [x] **T15. Sincronizar con producción.** — repo `rodri89/hc_pediatria`, `/Applications/MAMP/htdocs/HCPediatria/public_html/pediatria/HCDPediatria`
   - Hecho cuando: commit local «sincronizar con producción» en `main` (sin `.env`, `vendor`, `storage`, archivos subidos);
     rama `licencia-vencida` encima; ubicada la regla de licencia de su API Salud 360 y el guardado del panel; T1 repetida
     para esta web.
-- [ ] **T16. Web de pediatría.** RF-1 a RF-17
+- [x] **T16. Web de pediatría.** RF-1 a RF-17
   - Hecho cuando: T2 a T5 aplicadas a pediatría, con sus tests en verde; commits locales.
-- [ ] **T17. API de pediatría.** RF-15, RF-30
+- [x] **T17. API de pediatría.** RF-15, RF-30
   - Hecho cuando: como T7, en la API de pediatría; tests en verde; commit local.
-- [ ] **T18. Prueba por HTTP de pediatría.** RF-1 a RF-17, RF-15, RF-30
+- [x] **T18. Prueba por HTTP de pediatría.** RF-1 a RF-17, RF-15, RF-30
   - Hecho cuando: como T6 y el curl de T7, con restauración exacta.
+
+- Pediatría (2026-12-05), decisión del usuario: base = copia local `salud360-api` @ `acc49d7`, **sin** traer origin.
+  `origin/salud360-api` tiene 10 commits más (24–28/09), entre ellos `7e9cb27` (control de licencia en la API: fila de **mayor**
+  id, `Carbon::now`, `PUT licencias` sin reactivar); al unir ramas hay que resolverlo con la regla de la 008.
+  - T15: sin «sincronizar»; `c256fca` (`.gitignore`: `/database/aux/`) en `salud360-api` (stash «migracion eli» intacto) y rama
+    `licencia-vencida` encima.
+  - T16: `39c4a0f`, `ed5d30b`, `98116dc`, `ea28c54` (mismo código que odontología; Unit 9/40).
+  - T17: sin cambios: la API de `acc49d7` no tiene regla de licencia ni `PUT licencias` (RF-15/RF-30 quedan para la unión con
+    origin).
+  - T18: `/tmp/lv008p/http.sh` 50/50; foto, disco (`public/img`, `storage/app`), `.env` y sesiones previas iguales.
+  - Archivos de producción: `/tmp/pediatria-prod-008/` (11, con `LEEME.txt`).
 
 ## E6 — Clínica (**BLOQUEADA** hasta recibir el código de producción)
 
-- [ ] **T19. Sincronizar con producción.** — repo `rodri89/hclinica`, `/Applications/MAMP/htdocs/HClinica/HClinica` (no la copia sin git)
+- [x] **T19. Sincronizar con producción.** — repo `rodri89/hclinica`, `/Applications/MAMP/htdocs/HClinica/HClinica` (no la copia sin git)
   - Hecho cuando: como T15, para clínica.
-- [ ] **T20. Web de clínica.** RF-1 a RF-17
+- [x] **T20. Web de clínica.** RF-1 a RF-17
   - Hecho cuando: T2 a T5 aplicadas a clínica, con sus tests en verde; commits locales.
-- [ ] **T21. API de clínica.** RF-15, RF-30
+- [x] **T21. API de clínica.** RF-15, RF-30
   - Hecho cuando: como T7, en la API de la HC general; tests en verde; commit local.
-- [ ] **T22. Prueba por HTTP de clínica.** RF-1 a RF-17, RF-15, RF-30
+- [x] **T22. Prueba por HTTP de clínica.** RF-1 a RF-17, RF-15, RF-30
   - Hecho cuando: como T6 y el curl de T7, con restauración exacta.
+
+- Clínica (2026-12-05), decisión del usuario: base = copia local `main` @ `3ad56cc` (repo rodri89/hclinica), sin traer
+  origin (`origin/main` +2: `608be67` transcriptor, `87ba62e` archivo con nombre inválido; no tocan archivos de la 008).
+  - T19: sin «sincronizar»; rama `licencia-vencida` desde `3ad56cc`.
+  - T20: `0dbb1d6`, `5a0354a`, `677f647`, `f5254ce` (mismo diseño; la plantilla del médico de clínica es distinta: solo se
+    agregó el vigía). Unit 9/40.
+  - T21: sin cambios: la copia local no tiene API Salud 360 (ni controladores `Api`, ni rutas, ni regla ni `PUT licencias`).
+    RF-15/RF-30 quedan pendientes del código de producción de esa API.
+  - T22: `/tmp/lv008c/http.sh` 50/50 contra `hc_clinica`; foto, disco, `.env` y sesiones previas iguales (una que borró el GC
+    se repuso desde copia).
+  - Producción: `/tmp/clinica-prod-008/` (11 archivos, `LEEME.txt`).
+  - Ojo: el repo de clínica tiene trackeado `hc_clinica.sql` en la raíz (commit `a7c6044`, volcado con INSERT de pacientes):
+    no se tocó; decidir si sacarlo del repo (y de la historia).
 
 ## E7 — Integración y cierre
 

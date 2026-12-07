@@ -922,4 +922,16 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   `plantillas/plantilla_medico`, `routes/web.php`; API (`salud360-api`, `a13298b`): `Reglas/LicenciaReglas`,
   `Reglas/LicenciaAdminReglas`, `Api/Salud360/LicenciaController`. Tests y md no se suben. Ojo: la producción real sale de la
   rama de integración (plan §8), y `routes/web.php` de la web 008 vs `routes/api.php` de la API son archivos distintos.
-- Siguiente: segunda tanda (T15+) cuando llegue el código de pediatría y clínica; prueba manual de T14.
+- Pediatría (T15–T18, 2026-12-05): base `salud360-api` @ `acc49d7` sin traer origin (que tiene 10 commits más, incl. `7e9cb27`
+  con licencia en la API). `c256fca` `.gitignore` `/database/aux/` (el stash «migracion eli» tiene volcados con datos de pacientes:
+  no aplicarlo sin ese ignore). Rama `licencia-vencida`: `39c4a0f`, `ed5d30b`, `98116dc`, `ea28c54` (web, igual que odontología).
+  API sin cambios (no hay regla ni PUT de licencia en acc49d7). HTTP 50/50 contra `hc_pediatrica` con usuarios lv008-*;
+  restauración exacta (el GC de sesiones borró una vieja: se restauró desde copia en /tmp, nunca se borra una sesión previa).
+  Copia de pediatría queda en `salud360-api` (sirve la API local: 401 sin token). Producción: `/tmp/pediatria-prod-008/`.
+- Clínica (T19–T22, 2026-12-05): `/Applications/MAMP/htdocs/HClinica/HClinica`, base `main` @ `3ad56cc` (origin +2, no tocan la
+  008); autor local del repo es otro mail: los commits van con `git -c user.name=rodri89 -c user.email=<el de rodri89>`.
+  Rama `licencia-vencida`: `0dbb1d6`, `5a0354a`, `677f647`, `f5254ce`. Sin API Salud 360 en la copia local (T21 sin cambios).
+  Las vistas están con CRLF en el árbol y LF en el repo (`* text=auto`): no pisar la plantilla del médico (es distinta), solo
+  aplicar el parche. HTTP 50/50 contra `hc_clinica`; restauración exacta. Producción: `/tmp/clinica-prod-008/`. Copia vuelta a
+  `main`. `hc_clinica.sql` (volcado) está trackeado en ese repo.
+- Siguiente: T23 (integración), prueba manual de T14, API de pediatría (unir con origin) y API de clínica (falta su código).
