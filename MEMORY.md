@@ -4,6 +4,8 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 `specs/*/tasks.md` y en `git log`. Nunca datos sensibles (tokens, contraseñas, datos de pacientes, fechas de
 registros de personas): el repo es público.
 
+- Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
+  `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
 - Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
   (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de
