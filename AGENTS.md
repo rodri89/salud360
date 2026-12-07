@@ -112,3 +112,4 @@ Push a `main` que toque `composeApp/ core/ features/ build-logic/ gradle/` → G
 ## Commits
 Formato del historial: `área: qué cambia, en lenguaje llano` (ej. `pacientes: ...`, `hc: ...`, `doc: ...`),
 cuerpo explicando el porqué.
+- Autor: siempre `rodri89 <banegasrodrigo89@gmail.com>`, en este repo, en los de las HC (odontología, pediatría, clínica) y en turnosonlinebb, configurado por repo con `git config user.name/user.email` (nunca `--global`, que en esta máquina es otra cuenta). Antes de commitear, `git config user.email` tiene que dar ese mail.

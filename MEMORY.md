@@ -4,6 +4,46 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 `specs/*/tasks.md` y en `git log`. Nunca datos sensibles (tokens, contraseñas, datos de pacientes, fechas de
 registros de personas): el repo es público.
 
+- Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
+  `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
+- Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+- Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
+  (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de
+  cada HC (`HcApiSync.enviarYa`, `HcRepository.enviarYa`, `EscrituraDeLaHc.enviarYa`); el snackbar sale de `repos/GuardarConsulta.kt`.
+  Se ve si la cabecera no tiene candado (`muestraBotonGuardar`). Una sección nueva con su propia espera tiene que mirar `LocalGuardandoConsulta`.
+- Spec 104 (transversal, aditivo): `features/hc` tiene `EscrituraDeLaHc` (cabecera con envíos pendientes y «Nueva consulta»
+  que crea), aportada por `EspecialidadContribution.escritura`; `HcApiClient` acepta `encabezados` y `campoArchivo` opcionales;
+  `Pacientes.sq` suma `extrasConPrefijo` y `borrarPacienteExtra` (sin cambio de esquema). Falta T24 (usuario) y producción (plan §9).
+- Ficha del paciente (2026-11-22, transversal, sin spec): al abrirla se leen solo las HC que el médico ve, en paralelo
+  (`HcRepository.traerConsultasDeLaFicha`, `repos/LecturaDeLaFicha.kt`) y cada error se muestra nombrando la HC. Arregla la
+  causa **probable, no demostrada** de «la primera vez no aparecen las consultas previas» (antes: todas las HC con API, una
+  detrás de otra, errores perdidos). Prueba a mano en memoria/odontologia.md.
+- Confirmación del turno por WhatsApp (2026-12-05, sin spec): lógica pura en `core/data/turnos/ConfirmacionWhatsApp.kt` (número AR,
+  texto, `wa.me`, cuándo se ofrece) y `TurnosRepository.datosConfirmacion` (solo datos locales); la agenda la muestra en `TurnoCard`
+  (`confirmacion`) y debajo de «Turno registrado» (`AgendaUiState.ultimoAsignado`). El viejo `linkWhatsApp` de core/ui sigue igual.
+- Spec 008 (licencia vencida, transversal): «sin fila» de licencia = vencida (`licenciaBloqueadaSegun`); `RevisionDeLicencia`
+  (403 `licencia_vencida` de cualquier `HcApiClient`, primer plano vía `App.kt`, cada 30 min) cierra con
+  `AuthRepository.cerradaPorLicencia`; las colas (odontología, `HcApiSync`, HC general) solo envían lo del médico de la sesión.
+- `MainShell` tiene una entrada que depende de un repositorio opcional de Koin: «Deudores» (spec 103) sale solo si
+  `DeudoresRepository` está registrado (URL de odontología en el entorno) y `puedeVerDeudores` (médico con odontología).
+- Spec 007 (especialidades y consultorios de turnos, transversal) en la rama `hc_odontologia`; turnos local en la rama
+  `salud360-especialidades`. Estado en `memoria/odontologia.md`, sección «Spec 007».
+  Transversal (T5): `SyncEngine` ya no maneja especialidades ni consultorios (`TABLAS_DE_TURNOS_DEL_ADMINISTRADOR`); la
+  vigencia de sus catálogos va en `Settings` (`VigenciaDelCatalogo`) y `App.kt` corre una limpieza única de su `dirty`.
+  Spec 101 implementada en código (2026-11-19), falta la prueba manual del usuario (lista única en su tasks.md, T17).
+  Cambios transversales de esa rama, a tener en cuenta en cualquier HC:
+  - Módulo nuevo `especialidades/odontologia` (registrado en `settings.gradle.kts`, `composeApp` y `AppDi.kt`); tests con
+    `./gradlew :especialidades:odontologia:jvmTest`. Guarda solo en el dispositivo (`OdontologiaRepository`, `dirty = 0`).
+  - Web: `ArchivoStore` pasó de memoria de la pestaña a **IndexedDB** (`salud360-adjuntos`) para **todas** las HC: los
+    adjuntos sobreviven a la recarga; `guardar` puede lanzar con la cuota llena (como el disco en Android/JVM).
+  - `ConsultaViewModel`/`ConsultaScreen`: `avisarGuardadoLocal()` y `avisarFalloLocal()` (chip «Error al guardar» en la
+    cabecera); solo los usa odontología, las demás HC se ven igual.
+  - Spec 102 (lectura de odontología desde la web, código hecho 2026-11-21; falta la prueba manual T21): ganchos
+    compartidos, todos con un valor por defecto que deja igual a las demás HC: `HcBackend.licenciaSinCopiaLocal`,
+    `HcBackend.consultaVisible` (+ `HcRepository.consultaVisible`), `HcBackend.motivoDeLaLectura`,
+    `EspecialidadDefinition.avisoSoloLecturaConLaWeb`, `EspecialidadContribution.vistaSinConsulta` y
+    `PacientesHcApi.buscarPorDni` (estrategia `POR_DNI` de la cartera).
+
 ## Traspaso 2026-11-18 (unión con `origin/main`: agenda, admin y licencia del servidor)
 - **`origin/main` se integró en `hc-general`** (merge de 43 commits). Llegan la agenda por médico y las features de
   administración: historias clínicas habilitadas, tipos de turno, agenda con tipos, pacientes del médico, renovación de

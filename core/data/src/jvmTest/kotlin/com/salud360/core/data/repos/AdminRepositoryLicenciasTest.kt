@@ -2,9 +2,24 @@ package com.salud360.core.data.repos
 
 import com.salud360.core.data.lista
 import com.salud360.core.data.network.ApiClient
+import com.salud360.core.data.mappers.toRow
+import com.salud360.core.data.network.TobbException
+import com.salud360.core.data.network.hc.HcLicenciaRequest
+import com.salud360.core.data.network.hc.HcPacienteFicha
+import com.salud360.core.data.network.hc.HistoriaOdontologiaDto
+import com.salud360.core.data.network.hc.LicenciaOdontologiaDto
+import com.salud360.core.data.network.hc.LicenciasOdontologiaApi
+import com.salud360.core.data.network.hc.LicenciasOdontologiaDto
+import com.salud360.core.data.network.hc.OdontologiaApi
+import com.salud360.core.data.network.hc.PacientesHcApis
+import com.salud360.core.data.network.hc.PaginaCartera
+import com.salud360.core.data.network.hc.PerfilOdontologiaDto
+import com.salud360.core.data.odontologia.LicenciaOdontologiaDelPanel
+import com.salud360.core.data.odontologia.TextosLicenciaOdontologia
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
+import com.salud360.core.model.TobbIds
 import com.salud360.core.model.auth.Licencia
 import com.salud360.core.model.auth.Medico
 import com.salud360.core.model.hc.Archivo
@@ -15,12 +30,15 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * Licencias frente a un backend de solo lectura (spec 002, E5.3, RF-61): registrar el backend de la HC general no
  * puede cambiar nada para un médico que solo usa clínica —sigue sin destino y `guardarLicencia` sigue devolviendo
- * `true`— ni para pediatría, que sigue guardando allá. Sobre una base SQLite de verdad en un archivo temporal;
+ * `true`— ni para pediatría, que sigue guardando allá. Spec 102 (T13): las de odontología se leen y se guardan contra su servidor
+ * por métodos aparte, en memoria, sin tocar la tabla `licencia` ni la licencia de pediatría del mismo médico. Sobre una base SQLite de verdad en un archivo temporal;
  * datos inventados.
  */
 class AdminRepositoryLicenciasTest {
@@ -263,5 +281,181 @@ class AdminRepositoryLicenciasTest {
         assertEquals(emptyList(), clinica.llamadas)
         assertEquals(listOf("traerLicencias"), pediatria.llamadas)
         assertEquals(listOf(licencia.medicoId), filasDeLicencia(db).map { it.medico_id })
+    }
+
+    // ------------------------------------------------------------------
+    // Spec 102 (T13, RF-35 a RF-37, D5): las licencias de odontología se leen y se guardan contra su servidor, en memoria
+    // ------------------------------------------------------------------
+
+    /** La API de licencias de odontología falsa: contesta [listado] y [alGuardar], o lanza [fallo]; anota cada pedido. */
+    private class LicenciasOdontologiaFalsa : LicenciasOdontologiaApi {
+        var listado = LicenciasOdontologiaDto(emptyList())
+        var alGuardar: (Long, HcLicenciaRequest) -> LicenciaOdontologiaDto = { n, l ->
+            LicenciaOdontologiaDto(n, l.vence, l.avisoDesde, l.importe, l.activo, filas = 1)
+        }
+        var fallo: TobbException? = null
+        val pedidos = mutableListOf<String>()
+        val guardadas = mutableListOf<Pair<Long, HcLicenciaRequest>>()
+
+        override suspend fun licencias(): LicenciasOdontologiaDto {
+            pedidos += "licencias"
+            fallo?.let { throw it }
+            return listado
+        }
+
+        override suspend fun guardar(medicoIdTobb: Long, licencia: HcLicenciaRequest): LicenciaOdontologiaDto {
+            pedidos += "guardar:$medicoIdTobb"
+            fallo?.let { throw it }
+            guardadas += medicoIdTobb to licencia
+            return alGuardar(medicoIdTobb, licencia)
+        }
+    }
+
+    /** La API clínica de odontología: el panel no la usa nunca. */
+    private class OdontologiaQueNoSeLlama : OdontologiaApi {
+        override suspend fun perfil(): PerfilOdontologiaDto = error("el panel no pide el perfil")
+        override suspend fun pagina(desde: Int, limite: Int): PaginaCartera = error("el panel no pide la cartera")
+        override suspend fun buscarPorDni(dni: String): List<HcPacienteFicha> = error("el panel no busca pacientes")
+        override suspend fun historia(pacienteWebId: Long): HistoriaOdontologiaDto = error("el panel no pide historias")
+        override suspend fun archivo(radiografiaWebId: Long): ByteArray = error("el panel no baja archivos")
+    }
+
+    private fun odontologia(db: Salud360Db, licencias: LicenciasOdontologiaFalsa) =
+        OdontologiaBackend(db, OdontologiaQueNoSeLlama(), PacientesHcRepository(db, PacientesHcApis(emptyMap()), emptyMap()), licencias = licencias)
+
+    private fun repoConOdontologia(db: Salud360Db, licencias: LicenciasOdontologiaFalsa, vararg otros: HcBackend) =
+        AdminRepository(db, ApiClient("http://localhost"), (otros.toList() + odontologia(db, licencias)).associateBy { it.especialidad })
+
+    private suspend fun AdminRepository.medicos(vararg medicos: Pair<Long, List<String>>) {
+        medicos.forEach { (n, hcs) -> guardarMedico(Medico(TobbIds.medico(n), "u-$n", "Prueba $n", "Inventada", especialidadesHc = hcs)) }
+    }
+
+    private fun licenciaWeb(n: Long, vence: String = "2027-01-31", filas: Int = 1, vencida: Int = 0, porVencer: Int = 0) =
+        LicenciaOdontologiaDto(n, vence, "2027-01-01", importe = 1500.5, activo = 1, vencida = vencida, porVencer = porVencer, filas = filas)
+
+    @Test
+    fun las_licencias_de_odontologia_se_leen_por_medico_con_su_estado_y_sin_tocar_la_tabla_local() = conBase { db ->
+        val licencias = LicenciasOdontologiaFalsa().apply {
+            listado = LicenciasOdontologiaDto(
+                licencias = listOf(licenciaWeb(43), licenciaWeb(12, vence = "2026-02-01", filas = 2, vencida = 1)),
+                medicosSinLicencia = listOf(50), medicosDuplicados = listOf(60),
+            )
+        }
+        val pediatria = pediatria()
+        val r = repoConOdontologia(db, licencias, pediatria)
+        r.medicos(43L to listOf("odontologia"), 12L to listOf("pediatria", "odontologia"), 50L to listOf("odontologia"),
+            60L to listOf("odontologia"), 70L to listOf("odontologia"), 80L to listOf("pediatria"))
+        // La licencia de pediatría del médico 12, en el dispositivo.
+        val dePediatria = Licencia(TobbIds.medico(12), "2027-12-31", "2027-12-01", 900.0)
+        db.authQueries.upsertLicencia(dePediatria.toRow(1, dirty = false))
+        val antes = filasDeLicencia(db)
+
+        val panel = r.licenciasDeOdontologia().getOrThrow().associateBy { it.medicoId }
+
+        assertEquals(setOf(43L, 12L, 50L, 60L, 70L).map { TobbIds.medico(it) }.toSet(), panel.keys, "solo los médicos con odontología")
+        val m43 = assertIs<LicenciaOdontologiaDelPanel.ConLicencia>(panel.getValue(TobbIds.medico(43)))
+        assertEquals(Licencia(TobbIds.medico(43), "2027-01-31", "2027-01-01", 1500.5, activo = true), m43.licencia)
+        assertNull(m43.aviso)
+        val m12 = assertIs<LicenciaOdontologiaDelPanel.ConLicencia>(panel.getValue(TobbIds.medico(12)))
+        assertTrue(m12.vencida)
+        assertEquals("Tiene 2 licencias en la web; se usa la primera", m12.aviso)
+        assertIs<LicenciaOdontologiaDelPanel.SinLicencia>(panel.getValue(TobbIds.medico(50)))
+        val duplicado = assertIs<LicenciaOdontologiaDelPanel.NoVinculado>(panel.getValue(TobbIds.medico(60)))
+        assertEquals(TextosLicenciaOdontologia.DUPLICADO, duplicado.motivo)
+        val sinVinculo = assertIs<LicenciaOdontologiaDelPanel.NoVinculado>(panel.getValue(TobbIds.medico(70)))
+        assertEquals(TextosLicenciaOdontologia.NO_VINCULADO, sinVinculo.motivo)
+
+        assertEquals(antes, filasDeLicencia(db), "D5: la tabla licencia (y la de pediatría del 12) queda igual")
+        assertEquals(dePediatria, r.licencia(TobbIds.medico(12)))
+        assertEquals(emptyList(), pediatria.llamadas)
+        assertEquals(listOf("licencias"), licencias.pedidos)
+    }
+
+    @Test
+    fun guardar_una_licencia_de_odontologia_la_manda_a_la_web_y_devuelve_como_quedo_sin_tocar_la_tabla_local() = conBase { db ->
+        val licencias = LicenciasOdontologiaFalsa().apply {
+            alGuardar = { n, l -> LicenciaOdontologiaDto(n, l.vence, l.avisoDesde, l.importe, l.activo, porVencer = 1, filas = 2) }
+        }
+        val pediatria = pediatria()
+        val r = repoConOdontologia(db, licencias, pediatria)
+        r.medicos(12L to listOf("pediatria", "odontologia"))
+        val dePediatria = Licencia(TobbIds.medico(12), "2027-12-31", "2027-12-01", 900.0)
+        db.authQueries.upsertLicencia(dePediatria.toRow(1, dirty = false))
+        val antes = filasDeLicencia(db)
+
+        val nueva = Licencia(TobbIds.medico(12), fechaExpiracion = "2027-03-31", fechaAviso = "2027-03-01", importe = 15000.5, activo = false)
+        val quedo = r.guardarLicenciaDeOdontologia(nueva).getOrThrow()
+
+        assertEquals(listOf(12L to HcLicenciaRequest("2027-03-31", "2027-03-01", 15000.5, 0)), licencias.guardadas)
+        assertEquals(nueva, quedo.licencia)
+        assertTrue(quedo.porVencer)
+        assertEquals("Tiene 2 licencias en la web; se usa la primera", quedo.aviso)
+        assertEquals(antes, filasDeLicencia(db))
+        assertEquals(emptyList(), pediatria.llamadas, "la de pediatría no se toca ni se manda")
+    }
+
+    @Test
+    fun el_alta_de_un_medico_sin_fila_devuelve_lo_que_quedo_en_la_web() = conBase { db ->
+        val licencias = LicenciasOdontologiaFalsa()
+        val r = repoConOdontologia(db, licencias)
+        r.medicos(50L to listOf("odontologia"))
+        val quedo = r.guardarLicenciaDeOdontologia(Licencia(TobbIds.medico(50), "2027-05-31", "2027-05-01", 20000.0)).getOrThrow()
+        assertEquals("2027-05-31", quedo.licencia.fechaExpiracion)
+        assertNull(quedo.aviso)
+        assertTrue(filasDeLicencia(db).isEmpty())
+    }
+
+    @Test
+    fun si_la_web_no_guarda_la_licencia_se_avisa_y_no_queda_nada() = conBase { db ->
+        for ((estado, codigo) in listOf(0 to "red", 404 to "medico_no_vinculado", 409 to "medico_duplicado", 422 to "datos_invalidos", 403 to "sin_permiso")) {
+            val licencias = LicenciasOdontologiaFalsa().apply { fallo = TobbException(estado, codigo, "no se guardó") }
+            val r = repoConOdontologia(db, licencias)
+            r.medicos(43L to listOf("odontologia"))
+            val resultado = r.guardarLicenciaDeOdontologia(Licencia(TobbIds.medico(43), "2027-03-31", "2027-03-01"))
+            assertEquals(codigo, (resultado.exceptionOrNull() as TobbException).codigo, codigo)
+            assertTrue(filasDeLicencia(db).isEmpty(), codigo)
+        }
+    }
+
+    @Test
+    fun si_no_se_pueden_leer_las_licencias_de_odontologia_llega_el_error() = conBase { db ->
+        val licencias = LicenciasOdontologiaFalsa().apply { fallo = TobbException(0, "red", "sin conexión") }
+        val r = repoConOdontologia(db, licencias)
+        r.medicos(43L to listOf("odontologia"))
+        assertEquals("red", (r.licenciasDeOdontologia().exceptionOrNull() as TobbException).codigo)
+    }
+
+    @Test
+    fun un_medico_que_no_es_de_turnos_no_se_puede_guardar_y_no_se_pide_nada() = conBase { db ->
+        val licencias = LicenciasOdontologiaFalsa()
+        val r = repoConOdontologia(db, licencias)
+        val resultado = r.guardarLicenciaDeOdontologia(Licencia("m-local-1", "2027-03-31", "2027-03-01"))
+        assertTrue(resultado.isFailure)
+        assertTrue(licencias.pedidos.isEmpty())
+    }
+
+    @Test
+    fun sin_backend_de_odontologia_no_hay_licencias_de_odontologia_y_guardar_falla() = conBase { db ->
+        val r = repo(db, pediatria())
+        // T19: sin URL de odontología el panel no muestra la sección (queda como antes).
+        assertFalse(r.conLicenciasDeOdontologia)
+        assertTrue(repoConOdontologia(db, LicenciasOdontologiaFalsa(), pediatria()).conLicenciasDeOdontologia)
+        r.medicos(43L to listOf("odontologia"))
+        assertEquals(emptyList(), r.licenciasDeOdontologia().getOrThrow())
+        assertTrue(r.guardarLicenciaDeOdontologia(Licencia(TobbIds.medico(43), "2027-03-31", "2027-03-01")).isFailure)
+    }
+
+    @Test
+    fun con_odontologia_registrada_las_licencias_de_pediatria_siguen_igual() = conBase { db ->
+        val licencias = LicenciasOdontologiaFalsa()
+        val pediatria = pediatria()
+        val r = repoConOdontologia(db, licencias, pediatria)
+        r.medicos(12L to listOf("pediatria", "odontologia"))
+        val l = Licencia(TobbIds.medico(12), "2027-12-31", "2027-12-01", 900.0)
+        assertTrue(r.guardarLicencia(l))
+        r.sincronizarLicencias()
+        assertEquals(listOf("guardarLicencia", "traerLicencias"), pediatria.llamadas)
+        assertTrue(licencias.pedidos.isEmpty(), "odontología no es destino de las licencias de siempre")
+        assertEquals(l, r.licencia(TobbIds.medico(12)))
     }
 }

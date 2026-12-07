@@ -1,5 +1,14 @@
 package com.salud360.features.hc
 
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import com.salud360.core.data.repos.resultadoDelMotorDeSiempre
+import com.salud360.core.data.repos.peorResultado
+import com.salud360.core.data.repos.ResultadoDeGuardar
+import com.salud360.core.data.odontologia.listaDeConsultasDeOdontologia
+import com.salud360.core.data.odontologia.FilaDeConsultaWeb
+import com.salud360.core.data.repos.nuevaConsultaAbreVista
+import com.salud360.core.data.repos.UnaALaVez
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.files.ArchivoStore
@@ -33,13 +42,14 @@ import com.salud360.core.data.hcgeneral.esDeLaWeb
 import com.salud360.core.data.hcgeneral.esIdDeLaWeb
 import com.salud360.core.data.hcgeneral.bannersDeEnvio
 import com.salud360.core.data.hcgeneral.esSoloLecturaWeb
+import com.salud360.core.data.hcgeneral.edicionConLaWeb
+import com.salud360.core.data.odontologia.EstadoDeEscrituraHc
 import com.salud360.core.data.hcgeneral.seEnviaALaWeb
 import com.salud360.core.data.hcgeneral.extrasDeLectura
 import com.salud360.core.data.hcgeneral.layoutConsulta
 import com.salud360.core.data.hcgeneral.limiteExcedido
 import com.salud360.core.data.hcgeneral.masConsultas
 import com.salud360.core.data.hcgeneral.medicoParaEnfermedades
-import com.salud360.core.data.hcgeneral.motivoDeLaLectura
 import com.salud360.core.data.hcgeneral.puedeResolverse
 import com.salud360.core.data.hcgeneral.soloLecturaConsulta
 import com.salud360.core.data.hcgeneral.tipoDelArchivo
@@ -123,7 +133,17 @@ data class ConsultaUi(
      * `null` en las demás (pediatría y las otras historias, el histórico, lo de la web). Se actualiza solo cuando cambia; la pantalla (T37) lo pinta.
      */
     val envio: EstadoDeLaConsulta? = null,
+    /** La HC de la consulta se lee de la web (`HcRepository.leeDeLaWeb`): con su definición decide la lectura total (spec 102). */
+    val leeDeLaWeb: Boolean = false,
+    /** Spec 104: las secciones que escriben y los envíos que faltan del paciente (odontología con la web); en las demás, ninguna. */
+    val escritura: EstadoDeEscrituraHc = EstadoDeEscrituraHc(),
 ) {
+    /**
+     * Spec 102 (RF-50, RF-50b): la HC pasó entera a solo lectura porque se lee de la web y su definición lo declara
+     * (`avisoSoloLecturaConLaWeb`, hoy odontología). Sin URL de odontología o en las demás HC, `false`: nada cambia.
+     */
+    val soloLecturaConLaWeb: Boolean get() = leeDeLaWeb && definicion?.avisoSoloLecturaConLaWeb != null
+
     /** La consulta se envía a la web con la cola de la HC general (propia): solo ahí valen las franjas de estado y los avisos de lo que no se envía (T37). */
     val seEnviaALaWeb: Boolean get() = consulta?.seEnviaALaWeb() == true
 
@@ -134,12 +154,16 @@ data class ConsultaUi(
 
     /** Si se edita, se cierra o se reabre: lo decide `edicionDeConsulta` (una consulta de la web no hace nada de eso). */
     val edicion: EdicionDeConsulta
-        get() = edicionDeConsulta(
-            estado = consulta?.estado ?: EstadoConsulta.CERRADA,
-            soloLecturaPorTipo = soloLecturaPorTipo,
-            puedeReabrirPorTipo = consulta?.let { resuelta?.puedeReabrir(it.tipo) } != false,
-            soloLecturaWeb = soloLecturaWeb,
-            cierreEnviadoOViajando = envio?.let { it.cierreEnviado || it.enviandoElCierre } == true,
+        get() = edicionConLaWeb(
+            edicionDeConsulta(
+                estado = consulta?.estado ?: EstadoConsulta.CERRADA,
+                soloLecturaPorTipo = soloLecturaPorTipo,
+                puedeReabrirPorTipo = consulta?.let { resuelta?.puedeReabrir(it.tipo) } != false,
+                soloLecturaWeb = soloLecturaWeb,
+                cierreEnviadoOViajando = envio?.let { it.cierreEnviado || it.enviandoElCierre } == true,
+            ),
+            // Spec 104 (RF-11): odontología con la web no cierra, no reabre ni anula consultas.
+            soloLecturaConLaWeb,
         )
     val soloLectura: Boolean get() = edicion.soloLectura
     val puedeReabrir: Boolean get() = edicion.puedeReabrir
@@ -167,6 +191,8 @@ class ConsultaViewModel(
     private val auth: AuthRepository,
     val consultaId: Id,
     private val medicoId: Id,
+    /** Spec 104: de dónde sale la escritura de la HC (odontología con la web); sin él, ninguna. */
+    private val registry: EspecialidadRegistry? = null,
 ) : ViewModel() {
 
     /** Consultas con cambios guardados en el dispositivo que todavía no llegaron al servidor. */
@@ -175,7 +201,8 @@ class ConsultaViewModel(
     /** Ámbito para el último guardado, el de `onCleared`, cuando `viewModelScope` ya no sirve. */
     private val salida = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val consultaFlow = hc.observarConsulta(consultaId)
+    // Sigue a su reemplazo: la consulta nueva de odontología pasa de `odp-c…` a `odw-c…` al confirmarse (bug del 2026-12-05).
+    private val consultaFlow = hc.observarConsultaVigente(consultaId)
 
     /**
      * La consulta vino de la web y se lee siempre (RF-45): esta pantalla no escribe, no marca nada para enviar ni llama a
@@ -204,7 +231,8 @@ class ConsultaViewModel(
         viewModelScope.launch {
             val c = consultaFlow.first { it != null } ?: return@launch
             soloLecturaWeb = hc.esConsultaDeLaWeb(c)
-            if (!hc.tieneApi(c.especialidad)) return@launch
+            // Spec 102 (RF-53): una consulta oculta no se abre (la pantalla lo dice): no se trae ni se envía nada.
+            if (!hc.tieneApi(c.especialidad) || !hc.consultaVisible(c)) return@launch
             // Una consulta de la web: un solo pedido (RF-57), a mano si falla (RF-58), y nada que enviar ni reintentar.
             if (soloLecturaWeb) { leerDeLaWeb(c); return@launch }
             runCatching { hc.traerConsultaRemota(c) }
@@ -296,6 +324,7 @@ class ConsultaViewModel(
                 if (leeLaWeb) pacientes.observarFilasExtra(c.pacienteId, c.especialidad) else flowOf(emptyList<PacienteExtra>()),
                 if (leeLaWeb) hc.observarNombresDeMedicosWeb() else flowOf(emptyMap<Id, String>()),
                 hc.observarEstadoDeEnvio(c), // solo una propia de la HC general con cola; las demás, null
+                registry?.escritura(c.especialidad)?.observar(c.pacienteId) ?: flowOf(EstadoDeEscrituraHc()),
             ) { arr ->
                 @Suppress("UNCHECKED_CAST")
                 val antecedentes = arr[2] as List<Antecedente>
@@ -318,6 +347,8 @@ class ConsultaViewModel(
                     avisos = avisosDeLaPantallaDeConsulta(c, backendSoloLectura, medicoId, nombresMedicos, lectura),
                     ausencias = lectura.ausencias,
                     envio = arr[11] as EstadoDeLaConsulta?,
+                    leeDeLaWeb = backendSoloLectura,
+                    escritura = arr[12] as EstadoDeEscrituraHc,
                 )
             }
         }
@@ -341,6 +372,28 @@ class ConsultaViewModel(
     private var jobGuardar: Job? = null
     private val _guardadoEn = MutableStateFlow<Long?>(null)
     val guardadoEn: StateFlow<Long?> = _guardadoEn
+
+    /**
+     * Una sección guardó por su cuenta, solo en el dispositivo (odontología, spec 101, RF-8): enciende el «Guardado» de la cabecera
+     * **sin** marcar la consulta para enviar ni sincronizar (RNF-2).
+     */
+    fun avisarGuardadoLocal() {
+        _guardadoEn.value = com.salud360.core.data.ahoraMillis()
+        _falloLocal.value = false
+    }
+
+    private val _falloLocal = MutableStateFlow(false)
+
+    /** Falló el último guardado propio de una sección (odontología, spec 101, RF-8c): la cabecera dice «Error al guardar». */
+    val falloLocal: StateFlow<Boolean> = _falloLocal
+
+    /** Solo lo llama odontología; el próximo [avisarGuardadoLocal] lo apaga. En las demás HC queda siempre apagado. */
+    /** Spec 102 (RF-53): su HC la oculta (hoy, una de la 101 con la lectura de odontología): no se abre ni se continúa. */
+    fun oculta(c: Consulta): Boolean = !hc.consultaVisible(c)
+
+    fun avisarFalloLocal() {
+        _falloLocal.value = true
+    }
 
     init {
         viewModelScope.launch { hc.observarValores(consultaId).collect { remoto -> _valores.value = mezclar(remoto) } }
@@ -378,7 +431,7 @@ class ConsultaViewModel(
 
     // ---- examen físico ----
 
-    fun guardarExamen(examen: ExamenFisico) = viewModelScope.launch {
+    fun guardarExamen(examen: ExamenFisico) = escrituras.launch {
         if (noSeEscribe) return@launch
         val imc = examen.calcularImc() ?: examen.imc
         if (!hc.guardarExamenFisico(examen.copy(consultaId = consultaId, imc = imc))) return@launch
@@ -388,7 +441,7 @@ class ConsultaViewModel(
 
     // ---- antecedentes ----
 
-    fun guardarAntecedente(categoria: String, clave: String, flag: Boolean, detalle: String) = viewModelScope.launch {
+    fun guardarAntecedente(categoria: String, clave: String, flag: Boolean, detalle: String) = escrituras.launch {
         if (noSeEscribe) return@launch
         val c = ui.value.consulta ?: return@launch
         // Un antecedente que vino de la web no se cambia desde una consulta del dispositivo (el repositorio lo rechaza): sin marca de envío.
@@ -404,7 +457,7 @@ class ConsultaViewModel(
 
     fun registrosDelPaciente(tipo: String) = ui.value.consulta?.let { c -> hc.observarRegistros(c.pacienteId, c.especialidad, tipo) } ?: flowOf(emptyList())
 
-    fun guardarRegistro(tipo: String, id: Id?, fecha: LocalDate?, campos: Map<String, String>, porPaciente: Boolean) = viewModelScope.launch {
+    fun guardarRegistro(tipo: String, id: Id?, fecha: LocalDate?, campos: Map<String, String>, porPaciente: Boolean) = escrituras.launch {
         if (noSeEscribe) return@launch
         val c = ui.value.consulta ?: return@launch
         // Al editar se conserva la consulta de origen. Un examen pedido en otra consulta se puede
@@ -467,7 +520,7 @@ class ConsultaViewModel(
 
     fun laboratorios(tipo: String) = ui.value.consulta?.let { c -> hc.observarLaboratorios(c.pacienteId, c.especialidad, tipo) } ?: flowOf(emptyList())
 
-    fun guardarLaboratorio(tipo: String, id: Id?, fecha: LocalDate, valores: Map<String, String>) = viewModelScope.launch {
+    fun guardarLaboratorio(tipo: String, id: Id?, fecha: LocalDate, valores: Map<String, String>) = escrituras.launch {
         if (noSeEscribe) return@launch
         val c = ui.value.consulta ?: return@launch
         // Al editar se conserva la consulta de origen: una carga del histórico que se completa desde esta consulta propia la reasigna
@@ -573,7 +626,7 @@ class ConsultaViewModel(
 
     // ---- vacunas ----
 
-    fun guardarVacuna(v: VacunaAplicada) = viewModelScope.launch {
+    fun guardarVacuna(v: VacunaAplicada) = escrituras.launch {
         if (noSeEscribe) return@launch
         hc.guardarVacuna(v.copy(consultaId = v.consultaId ?: consultaId))
     }
@@ -617,6 +670,50 @@ class ConsultaViewModel(
         hcApi.empujarYa(consultaId)
         launch { sync.sincronizar() }
         onCerrada()
+    }
+
+    // ---- botón «Guardar» (todas las HC, 2026-12-05) ----
+
+    /** Los guardados en el dispositivo en curso (examen, antecedentes, listas, laboratorio, vacunas): «Guardar» los espera. */
+    private val trabajoDeEscritura = SupervisorJob(viewModelScope.coroutineContext[Job])
+    private val escrituras = CoroutineScope(viewModelScope.coroutineContext + trabajoDeEscritura)
+
+    private val _guardando = MutableStateFlow(false)
+
+    /** «Guardar» está guardando: el botón queda quieto y las secciones con su propia espera guardan ya (`LocalGuardandoConsulta`). */
+    val guardando: StateFlow<Boolean> = _guardando
+
+    private val _avisosDeGuardado = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /** El texto del snackbar de «Guardar» ([ResultadoDeGuardar]). */
+    val avisosDeGuardado: SharedFlow<String> = _avisosDeGuardado
+
+    /**
+     * El botón «Guardar»: guarda ya en el dispositivo lo que el autoguardado tenía pendiente y manda ya, con el envío de siempre de cada HC
+     * (pediatría: `HcApiSync`; la HC general: su cola; odontología: `OdontologiaEnvio`), lo que la HC envía a la web. No cierra la consulta.
+     * Avisa «Guardado», «Guardado en el dispositivo; se envía cuando haya conexión» o «Guardado, pero hay cambios que no se pudieron enviar».
+     */
+    fun guardarYa() = viewModelScope.launch {
+        if (noSeEscribe || _guardando.value) return@launch
+        _guardando.value = true
+        try {
+            // Las secciones con su propia espera ven `guardando` en el próximo cuadro y guardan ya.
+            delay(ESPERA_DEL_VOLCADO_MS)
+            trabajoDeEscritura.children.toList().forEach { it.join() }
+            jobGuardar?.cancel()
+            jobEstudios?.cancel()
+            flushValores()
+            flushEstudios()
+            val c = hc.consultaVigente(consultaId) ?: return@launch
+            val resultados = buildList {
+                hcApi.enviarYa(consultaId)?.let { add(resultadoDelMotorDeSiempre(it)) }
+                add(hc.enviarYa(consultaId))
+                registry?.escritura(c.especialidad)?.let { add(it.enviarYa(c.pacienteId)) }
+            }
+            _avisosDeGuardado.emit(peorResultado(resultados).texto)
+        } finally {
+            _guardando.value = false
+        }
     }
 
     /** «Reintentar» (RF-6, RF-30): le pide a la cola que mande ya lo pendiente y vuelva a incluir lo rechazado. La cola decide; acá no hay lógica. */
@@ -729,6 +826,9 @@ class ConsultaViewModel(
     }
 }
 
+/** Cuánto espera «Guardar» a que las secciones con su propia espera vean el pedido y guarden (unos cuadros). */
+private const val ESPERA_DEL_VOLCADO_MS = 300L
+
 /** Lista de consultas de un paciente en una especialidad + apertura de una nueva. */
 class HistoriaClinicaViewModel(
     private val hc: HcRepository,
@@ -742,6 +842,40 @@ class HistoriaClinicaViewModel(
     /** false = la especialidad no está en esta versión de la app. */
     val existe: Boolean = registry.existe(especialidad)
     val nombre: String = registry.nombre(especialidad)
+
+    /** Spec 104: la escritura de la HC (odontología con la web); null en las demás. */
+    private val escritura: EscrituraDeLaHc? = registry.escritura(especialidad)
+
+    /** Spec 104: qué secciones escriben y cuántos envíos faltan del paciente; sin escritura, ninguna (la 102 o la 101). */
+    val estadoDeEscritura: StateFlow<EstadoDeEscrituraHc> = (escritura?.observar(pacienteId) ?: flowOf(EstadoDeEscrituraHc()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EstadoDeEscrituraHc())
+
+    private val unaConsultaALaVez = UnaALaVez()
+    private val _creandoConsulta = MutableStateFlow(false)
+
+    /** RF-10b: mientras se crea la consulta, «Nueva consulta» no se puede volver a tocar. */
+    val creandoConsulta: StateFlow<Boolean> = _creandoConsulta
+
+    init {
+        // Spec 104 (RF-35): al abrir la HC sale también lo que esperaba un permiso (la licencia, la sección, la sesión).
+        escritura?.alAbrir(pacienteId)
+    }
+
+    /** Spec 104: si escribe alguna sección ahora (espera la primera lectura: al llegar con «nueva consulta» todavía no hay estado). */
+    suspend fun escribeAlgunaAhora(): Boolean = escritura?.observar(pacienteId)?.first()?.escribeAlguna == true
+
+    /** Spec 104 (RF-10, RF-10b): crea la consulta propia (una sola por toque) y la abre; si ya no escribe ninguna sección, nada. */
+    fun nuevaConsultaPropia(onAbierta: (Consulta) -> Unit, onSinCrear: () -> Unit = {}) = viewModelScope.launch {
+        val e = escritura ?: return@launch
+        _creandoConsulta.value = true
+        try {
+            // Spec 104 (RF-72, RF-74): la HC puede decidir no crear nada (DNI que no sirve, más de una ficha): la vista de la 102.
+            val hecho = unaConsultaALaVez.correr { listOf(e.nuevaConsulta(pacienteId, medicoId)) } ?: return@launch
+            hecho.single()?.let(onAbierta) ?: onSinCrear()
+        } finally {
+            _creandoConsulta.value = unaConsultaALaVez.ocupada
+        }
+    }
 
     // Las especialidades de siempre la tienen ya; la HC general la arma con el perfil del médico, que puede tardar.
     private val _definicion = MutableStateFlow(definiciones.estatica(especialidad))
@@ -768,6 +902,30 @@ class HistoriaClinicaViewModel(
 
     /** true si la pantalla ofrece «Actualizar» (RF-57): solo donde el backend sabe leer a pedido. */
     val puedeActualizar: Boolean = hc.puedeActualizar(especialidad)
+
+    /**
+     * Spec 102 (RF-54): la vista que abre «Nueva consulta» en lugar de crear una (odontología con la lectura de la web); null en las
+     * demás HC y en odontología sin URL (la 101 crea la consulta como siempre).
+     */
+    val vistaSinConsulta: VistaSinConsulta? = registry.vistaSinConsulta(especialidad)?.takeIf {
+        nuevaConsultaAbreVista(tieneVista = true, leeDeLaWeb = soloLectura, soloLecturaConLaWeb = registry.definicion(especialidad)?.avisoSoloLecturaConLaWeb != null)
+    }
+
+    /**
+     * Spec 102 (RF-50): la HC se lee de la web y pasó entera a solo lectura (su definición declara `avisoSoloLecturaConLaWeb`; hoy,
+     * odontología con URL). La pantalla muestra entonces la lista de [consultasDeLaWeb] en lugar de los grupos de la HC general.
+     */
+    val soloLecturaConLaWeb: Boolean = soloLectura && registry.definicion(especialidad)?.avisoSoloLecturaConLaWeb != null
+
+    /** RF-41: las consultas de la web del médico, con «En curso», «Ya no figura en la web» y su fecha; null en las demás HC. */
+    val consultasDeLaWeb: StateFlow<List<FilaDeConsultaWeb>?> =
+        if (soloLecturaConLaWeb) {
+            combine(hc.observarConsultas(pacienteId, especialidad), pacientes.observarFilasExtra(pacienteId, especialidad)) { consultas, extras ->
+                listaDeConsultasDeOdontologia(consultas, medicoId, extras)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        } else {
+            MutableStateFlow(null)
+        }
 
     private val _visibles = MutableStateFlow(CONSULTAS_POR_VEZ)
 
@@ -818,7 +976,7 @@ class HistoriaClinicaViewModel(
                 throw e
             } catch (e: Throwable) {
                 _mensaje.value =
-                    if (soloLectura) motivoDeLaLectura(nombre, e).texto
+                    if (soloLectura) hc.motivoDeLaLectura(especialidad, nombre, e).texto
                     else "No se pudo traer la historia clínica del servidor: ${e.message}"
             } finally {
                 _leyendo.value = false

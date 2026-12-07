@@ -40,6 +40,8 @@ data class EstadoSync(
  *    aplica localmente (última escritura gana; si hay un cambio local más nuevo se conserva).
  * Las tablas de HC con contenido clínico no pasan por acá (`TABLAS_CLINICAS_DE_CONTENIDO`, spec 005, T30): tienen envío propio o no se
  * envían, así que tampoco se suben sus adjuntos (los de pediatría los sube `HcApiSync`). Sí se descarga un adjunto a pedido.
+ * Especialidades y consultorios tampoco (`TABLAS_DE_TURNOS_DEL_ADMINISTRADOR`, spec 007): su dueño es turnos y se cambian con sus
+ * pedidos del administrador.
  *
  * Se ejecuta al iniciar sesión, periódicamente y cuando la app vuelve a primer plano.
  */

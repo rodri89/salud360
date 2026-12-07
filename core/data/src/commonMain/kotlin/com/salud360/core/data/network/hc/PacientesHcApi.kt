@@ -20,6 +20,13 @@ interface PacientesHcApi {
 
     /** `POST pacientes/resolver`; [elegida] solo cuando el médico eligió una de las candidatas. */
     suspend fun resolver(pedido: HcPacienteRequest, elegida: Long?): HcResolverRespuesta
+
+    /**
+     * `GET pacientes?dni=`: las fichas activas de la cartera con ese DNI. Solo la tienen las HC que vinculan por DNI
+     * (odontología, spec 102); las demás no la implementan.
+     */
+    suspend fun buscarPorDni(dni: String): List<HcPacienteFicha> =
+        throw TobbException(0, "sin_busqueda_por_dni", "Esta historia clínica no busca pacientes por DNI")
 }
 
 /**

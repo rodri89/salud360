@@ -195,9 +195,10 @@ private fun LaboratorioVariasCargas(s: SeccionDef, ctx: SeccionContext, ui: Cons
     val cerrar = { guardar(); abierta = false; idAbierta = null; valores = emptyMap() }
     // Autoguardado de la columna abierta (Q-E3-1): lo escrito va al dispositivo a los 600 ms, como los textos y los estudios, y la
     // cola de envío lo lleva a la web. Con el id de la columna, cada guardado actualiza la misma carga (RF-41).
-    LaunchedEffect(abierta, idAbierta, fecha, valores) {
+    val guardando = LocalGuardandoConsulta.current
+    LaunchedEffect(abierta, idAbierta, fecha, valores, guardando) {
         if (!abierta || idAbierta == null || !cargaNuevaValida(valores)) return@LaunchedEffect
-        delay(600)
+        if (!guardando) delay(600)
         guardar()
     }
 

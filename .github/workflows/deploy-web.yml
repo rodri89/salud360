@@ -5,7 +5,7 @@
 # (Settings → Secrets and variables → Actions):
 #   HOSTINGER_SSH_HOST      IP o host SSH que muestra hPanel (ej. 195.179.239.54)
 #   HOSTINGER_SSH_PORT      puerto SSH (Hostinger usa 65002)
-#   HOSTINGER_SSH_USER      usuario del hosting (ej. u895805914)
+#   HOSTINGER_SSH_USER      usuario del hosting de producción
 #   HOSTINGER_SSH_PASSWORD  su contraseña
 #   HOSTINGER_WEB_DIR       carpeta del subdominio, relativa al home (ej. domains/salud360.turnosonlinebb.com/public_html)
 name: Web → Hostinger

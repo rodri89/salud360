@@ -1,5 +1,14 @@
 package com.salud360.features.admin
 
+import com.salud360.core.data.admin.OpcionDelSelector
+import com.salud360.core.data.admin.valorDelSelector
+import com.salud360.core.data.admin.opcionesDelSelector
+import com.salud360.core.data.admin.idDeEtiqueta
+import com.salud360.core.data.admin.avisoSinElegibles
+import com.salud360.core.data.odontologia.TextosLicenciaOdontologia
+import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
+import com.salud360.core.data.odontologia.LicenciaOdontologiaDelPanel
+import com.salud360.core.data.odontologia.EstadoLicenciasOdontologia
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +78,7 @@ import com.salud360.core.ui.components.ActionRow
 import com.salud360.core.ui.components.CheckboxField
 import com.salud360.core.ui.components.DataTable
 import com.salud360.core.ui.components.DateField
+import com.salud360.core.ui.components.ConfirmDialog
 import com.salud360.core.ui.components.EmptyState
 import com.salud360.core.ui.components.LinkButton
 import com.salud360.core.ui.components.NumberField
@@ -159,8 +169,10 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var rol by remember { mutableStateOf(Rol.MEDICO) }
-    val consultorios by vm.consultorios.collectAsState()
-    val especialidades by vm.especialidades.collectAsState()
+    // Spec 007 (RF-1, RF-10): solo lo elegible, elegido por identidad y con nombres repetidos distinguibles.
+    val opcionesEspecialidad = opcionesDelSelector(vm.especialidadesElegibles.collectAsState().value)
+    val opcionesConsultorio = opcionesDelSelector(vm.consultoriosElegibles.collectAsState().value)
+    val avisoDeOtroTurnos by vm.avisoDeOtroTurnos.collectAsState()
     var consultorioId by remember { mutableStateOf<String?>(null) }
     var especialidadId by remember { mutableStateOf<String?>(null) }
     // Por defecto sin agenda y sin publicar: el que se da de alta desde acá suele ser el que solo usa
@@ -169,8 +181,10 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
     var mostrarEnTurnos by remember { mutableStateOf(false) }
     var hcElegidas by remember { mutableStateOf(emptySet<String>()) }
     val esMedico = rol == Rol.MEDICO
+    // RF-12: sin especialidades o consultorios elegibles no se puede dar de alta un médico (sí una secretaria o un administrador).
+    val sinElegibles = avisoSinElegibles(rol, opcionesEspecialidad.isNotEmpty(), opcionesConsultorio.isNotEmpty())
     val completo = nombre.isNotBlank() && apellido.isNotBlank() && email.contains('@') && password.length >= 6 &&
-        (!esMedico || (consultorioId != null && especialidadId != null))
+        (!esMedico || (sinElegibles == null && consultorioId != null && especialidadId != null))
     SectionCard("Nuevo usuario", collapsible = false) {
         Text("El alta se hace en turnos, que es donde vive la contraseña con la que se entra a la app y a la historia clínica.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -185,11 +199,13 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
         if (esMedico) {
             // Las dos son obligatorias del otro lado. El consultorio es dónde figura, no dónde
             // atiende: el que solo usa historia clínica no tiene horarios en ninguno.
+            avisoDeOtroTurnos?.let { Text(it, color = Salud360Colors.Danger) }
+            sinElegibles?.let { Text(it, color = Salud360Colors.Danger) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SelectField("Especialidad (turnos)", especialidades.firstOrNull { it.id == especialidadId }?.nombre, especialidades.map { it.nombre },
-                    { v -> especialidadId = especialidades.firstOrNull { it.nombre == v }?.id }, Modifier.weight(1f))
-                SelectField("Consultorio", consultorios.firstOrNull { it.id == consultorioId }?.nombre, consultorios.map { it.nombre },
-                    { v -> consultorioId = consultorios.firstOrNull { it.nombre == v }?.id }, Modifier.weight(1f))
+                SelectField("Especialidad (turnos)", valorDelSelector(especialidadId, opcionesEspecialidad, emptyMap()), opcionesEspecialidad.map { it.etiqueta },
+                    { v -> especialidadId = idDeEtiqueta(v, opcionesEspecialidad) }, Modifier.weight(1f))
+                SelectField("Consultorio", valorDelSelector(consultorioId, opcionesConsultorio, emptyMap()), opcionesConsultorio.map { it.etiqueta },
+                    { v -> consultorioId = idDeEtiqueta(v, opcionesConsultorio) }, Modifier.weight(1f))
             }
             Text("Historias clínicas habilitadas", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -207,9 +223,11 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
         ActionRow {
             PillButton("Crear usuario", enabled = completo, onClick = {
                 val perfil = perfilId.takeIf { esMedico && CodigosHc.GENERAL in hcElegidas }
-                vm.crearUsuario(nombre, apellido, email, password, rol, especialidadId, consultorioId, mostrarEnTurnos, hcElegidas.toList(), perfil, tieneAgenda)
-                nombre = ""; apellido = ""; email = ""; password = ""
-                especialidadId = null; consultorioId = null; tieneAgenda = false; mostrarEnTurnos = false; hcElegidas = emptySet(); perfilId = null
+                // Spec 007: el formulario se vacía solo si el alta salió (si se frenó por RF-11 o falló, queda lo escrito).
+                vm.crearUsuario(nombre, apellido, email, password, rol, especialidadId, consultorioId, mostrarEnTurnos, hcElegidas.toList(), perfil, tieneAgenda) {
+                    nombre = ""; apellido = ""; email = ""; password = ""
+                    especialidadId = null; consultorioId = null; tieneAgenda = false; mostrarEnTurnos = false; hcElegidas = emptySet(); perfilId = null
+                }
             })
         }
     }
@@ -232,12 +250,19 @@ private fun MedicosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel, onCo
     val medicos by vm.medicosActivos.collectAsState()
     val consultorios by vm.consultorios.collectAsState()
     val especialidades by vm.especialidades.collectAsState()
+    // Spec 007 (RF-1, RF-7, RF-10): los selectores de la tarjeta ofrecen solo lo elegible; lo que el médico ya tenía y no es
+    // elegible se sigue viendo por su nombre.
+    val opcionesEspecialidad = opcionesDelSelector(vm.especialidadesElegibles.collectAsState().value)
+    val opcionesConsultorio = opcionesDelSelector(vm.consultoriosElegibles.collectAsState().value)
+    val nombres = especialidades.associate { it.id to it.nombre } + consultorios.associate { it.id to it.nombre }
+    val avisoDeOtroTurnos by vm.avisoDeOtroTurnos.collectAsState()
+    avisoDeOtroTurnos?.let { Text(it, color = Salud360Colors.Danger) }
     val perfiles by perfilesVm.state.collectAsState()
     // Lo que respondió hclinica al cambiar un perfil desde una ficha (RF-13).
     perfiles.mensaje?.let { Text(it, color = Salud360Colors.Indigo) }
     if (medicos.isEmpty()) EmptyState("No hay médicos activos. Creá un usuario con rol Médico.")
     medicos.forEach { m ->
-        MedicoCard(m, vm, perfiles, perfilesVm, consultorios.map { it.id to it.nombre }, especialidades.map { it.id to it.nombre }, onConfig, onHorarios)
+        MedicoCard(m, vm, perfiles, perfilesVm, opcionesConsultorio, opcionesEspecialidad, nombres, onConfig, onHorarios)
     }
 }
 
@@ -257,8 +282,9 @@ private fun MedicoCard(
     vm: AdminViewModel,
     perfiles: PerfilesHcUi,
     perfilesVm: PerfilesHcViewModel,
-    consultorios: List<Pair<String, String>>,
-    especialidades: List<Pair<String, String>>,
+    consultorios: List<OpcionDelSelector>,
+    especialidades: List<OpcionDelSelector>,
+    nombres: Map<String, String>,
     onConfig: (String) -> Unit,
     onHorarios: (String, String) -> Unit,
 ) {
@@ -297,10 +323,10 @@ private fun MedicoCard(
             Text("Visible para pacientes en la web")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SelectField("Consultorio", consultorios.firstOrNull { it.first == m.consultorioId }?.second, consultorios.map { it.second },
-                { v -> vm.guardarMedico(m.copy(consultorioId = consultorios.firstOrNull { it.second == v }?.first)) }, Modifier.weight(1f))
-            SelectField("Especialidad (turnos)", especialidades.firstOrNull { it.first == m.especialidadId }?.second, especialidades.map { it.second },
-                { v -> vm.guardarMedico(m.copy(especialidadId = especialidades.firstOrNull { it.second == v }?.first)) }, Modifier.weight(1f))
+            SelectField("Consultorio", valorDelSelector(m.consultorioId, consultorios, nombres), consultorios.map { it.etiqueta },
+                { v -> vm.cambiarConsultorioDelMedico(m, idDeEtiqueta(v, consultorios)) }, Modifier.weight(1f))
+            SelectField("Especialidad (turnos)", valorDelSelector(m.especialidadId, especialidades, nombres), especialidades.map { it.etiqueta },
+                { v -> vm.cambiarEspecialidadDelMedico(m, idDeEtiqueta(v, especialidades)) }, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField("Teléfono", m.telefono, { vm.guardarMedico(m.copy(telefono = it)) }, Modifier.weight(1f))
@@ -408,48 +434,81 @@ private fun SecretariasTab(vm: AdminViewModel) {
     }
 }
 
+/**
+ * Spec 007 (T9b): los consultorios **de turnos**. Todo se pide a turnos y la lista cambia con su respuesta (nada local, RF-44);
+ * las reglas están en `PanelConsultorios` (core/data, con tests). La foto y el estilo no se piden ni se cambian.
+ */
 @Composable
 private fun ConsultoriosTab(vm: AdminViewModel) {
-    val consultorios by vm.consultorios.collectAsState()
+    val panel = vm.panelConsultorios
+    val consultorios by vm.consultoriosDeLaPestania.collectAsState()
+    val agregando by panel.agregando.collectAsState()
+    val enCurso by panel.enCurso.collectAsState()
+    val confirmacion by panel.confirmacion.collectAsState()
+    val actualizando by vm.actualizandoCatalogos.collectAsState()
+    val avisoDeOtroTurnos by vm.avisoDeOtroTurnos.collectAsState()
     var nombre by remember { mutableStateOf("") }
     var direccion by remember { mutableStateOf("") }
     var telefono by remember { mutableStateOf("") }
+    avisoDeOtroTurnos?.let { Text(it, color = Salud360Colors.Danger) }
+    ActionRow { AcceptButton(if (actualizando) "Actualizando…" else "Actualizar", enabled = !actualizando, onClick = vm::actualizarCatalogos) }
     SectionCard("Nuevo consultorio", collapsible = false) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField("Nombre", nombre, { nombre = it }, Modifier.weight(1f))
             TextField("Dirección", direccion, { direccion = it }, Modifier.weight(1f))
-            TextField("Teléfono", telefono, { telefono = it }, Modifier.weight(0.7f))
+            TextField("Teléfono", telefono, { telefono = it }, Modifier.weight(0.7f), keyboardType = KeyboardType.Phone)
         }
-        ActionRow { AcceptButton("Agregar", enabled = nombre.isNotBlank(), onClick = { vm.nuevoConsultorio(nombre, direccion, telefono); nombre = ""; direccion = ""; telefono = "" }) }
+        panel.avisoDelTelefono(telefono)?.let { Text(it, color = Salud360Colors.Danger) }
+        // Los campos se vacían solo si turnos lo agregó o lo reactivó.
+        ActionRow {
+            AcceptButton(
+                if (agregando) "Agregando…" else "Agregar en turnos",
+                enabled = panel.puedeAgregar(nombre, direccion, telefono) && !agregando,
+                onClick = { panel.agregar(nombre, direccion, telefono) { nombre = ""; direccion = ""; telefono = "" } },
+            )
+        }
     }
-    consultorios.forEach { c ->
-        PlainCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(c.nombre, fontWeight = FontWeight.SemiBold); Text("${c.direccion} · ${c.telefono}", style = MaterialTheme.typography.bodyMedium) }
-                Switch(checked = c.activo, onCheckedChange = { vm.guardarConsultorio(c.copy(activo = it)) })
-            }
-        }
+    if (consultorios.isEmpty()) EmptyState("No hay consultorios de este turnos. Tocá Actualizar.")
+    DataTable(
+        columns = listOf(TableColumn("Consultorio", 220.dp), TableColumn("Dirección", 220.dp), TableColumn("Teléfono", 130.dp), TableColumn("Estado", 100.dp)),
+        rows = consultorios, cells = { c -> listOf(c.nombre, c.direccion, c.telefono, if (c.activo) "Activo" else "Inactivo") },
+        trailing = { c -> LinkButton(if (c.activo) "Desactivar" else "Activar", onClick = { panel.pedirCambio(c) }, enabled = c.id !in enCurso) },
+    )
+    confirmacion?.let { c ->
+        ConfirmDialog("Desactivar «${c.nombre}»", c.texto, onConfirm = panel::confirmar, onDismiss = panel::cancelar, confirmText = "Desactivar", destructive = true)
     }
 }
 
+/**
+ * Spec 007 (T9): las especialidades **de turnos**. Todo se pide a turnos y la lista cambia con su respuesta (nada local);
+ * las reglas (duplicado, confirmación, en curso, avisos) están en `PanelEspecialidades` (core/data, con tests).
+ */
 @Composable
 private fun EspecialidadesTab(vm: AdminViewModel) {
-    val especialidades by vm.especialidades.collectAsState()
+    val panel = vm.panelEspecialidades
+    val filas by vm.especialidadesDeLaPestania.collectAsState()
+    val agregando by panel.agregando.collectAsState()
+    val enCurso by panel.enCurso.collectAsState()
+    val confirmacion by panel.confirmacion.collectAsState()
+    val actualizando by vm.actualizandoCatalogos.collectAsState()
+    val avisoDeOtroTurnos by vm.avisoDeOtroTurnos.collectAsState()
     var nombre by remember { mutableStateOf("") }
-    var codigoHc by remember { mutableStateOf<String?>(null) }
-    SectionCard("Nueva especialidad (para la agenda de turnos)", collapsible = false) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextField("Nombre", nombre, { nombre = it }, Modifier.weight(1f))
-            SelectField("Historia clínica asociada", vm.especialidadesHc.firstOrNull { it.first == codigoHc }?.second, vm.especialidadesHc.map { it.second },
-                { v -> codigoHc = vm.especialidadesHc.firstOrNull { it.second == v }?.first }, Modifier.weight(1f))
-        }
-        ActionRow { AcceptButton("Agregar", enabled = nombre.isNotBlank(), onClick = { vm.nuevaEspecialidad(nombre, codigoHc); nombre = "" }) }
+    avisoDeOtroTurnos?.let { Text(it, color = Salud360Colors.Danger) }
+    ActionRow { AcceptButton(if (actualizando) "Actualizando…" else "Actualizar", enabled = !actualizando, onClick = vm::actualizarCatalogos) }
+    SectionCard("Nueva especialidad", collapsible = false) {
+        TextField("Nombre", nombre, { nombre = it }, Modifier.fillMaxWidth())
+        // El campo se vacía solo si turnos la agregó o la reactivó (RF-14, RF-19).
+        ActionRow { AcceptButton(if (agregando) "Agregando…" else "Agregar en turnos", enabled = panel.puedeAgregar(nombre) && !agregando, onClick = { panel.agregar(nombre) { nombre = "" } }) }
     }
+    if (filas.isEmpty()) EmptyState("No hay especialidades de este turnos. Tocá Actualizar.")
     DataTable(
-        columns = listOf(TableColumn("Especialidad", 240.dp), TableColumn("Historia clínica", 200.dp), TableColumn("Activa", 80.dp)),
-        rows = especialidades, cells = { e -> listOf(e.nombre, vm.especialidadesHc.firstOrNull { it.first == e.codigoHc }?.second ?: "—", if (e.activo) "Sí" else "No") },
-        trailing = { e -> LinkButton(if (e.activo) "Desactivar" else "Activar", onClick = { vm.guardarEspecialidad(e.copy(activo = !e.activo)) }) },
+        columns = listOf(TableColumn("Especialidad", 280.dp), TableColumn("Estado", 120.dp)),
+        rows = filas, cells = { f -> listOf(f.nombre, f.estado) },
+        trailing = { f -> LinkButton(if (f.activo) "Desactivar" else "Activar", onClick = { panel.pedirCambio(f) }, enabled = f.id !in enCurso) },
     )
+    confirmacion?.let { c ->
+        ConfirmDialog("Desactivar «${c.nombre}»", c.texto, onConfirm = panel::confirmar, onDismiss = panel::cancelar, confirmText = "Desactivar", destructive = true)
+    }
 }
 
 @Composable
@@ -520,6 +579,77 @@ private fun LicenciasTab(vm: AdminViewModel) {
                     // Suma un mes a «Vence» y a «Aviso desde»; queda quieto mientras se guarda esta licencia.
                     PillButton("Renovar", onClick = { vm.renovarLicencia(l) }, enabled = m.id !in guardandoLicencias)
                     Switch(checked = l.activo, onCheckedChange = { vm.guardarLicencia(l.copy(activo = it)) })
+                    Text("Activa")
+                }
+            }
+        }
+    }
+    LicenciasDeOdontologia(vm.licenciasOdontologia, medicos)
+}
+
+/**
+ * Spec 102 (T19, RF-35 a RF-37): la sección «Odontología», leída de la web al abrir el panel y guardada allá (en memoria, no en el
+ * dispositivo). Sin URL de odontología no se dibuja. Cada cambio se guarda en la web y se muestra lo que quedó; un error lo dice
+ * el snackbar del panel. Un médico sin vínculo (o con más de uno) se muestra con el motivo y sin controles.
+ */
+@Composable
+private fun LicenciasDeOdontologia(panel: PanelLicenciasOdontologia, medicos: List<Medico>) {
+    val estado by panel.estado.collectAsState()
+    val guardando by panel.guardando.collectAsState()
+    if (estado == EstadoLicenciasOdontologia.Oculta) return
+    Spacer(Modifier.height(8.dp))
+    Text(TextosLicenciaOdontologia.TITULO, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    when (val e = estado) {
+        EstadoLicenciasOdontologia.Oculta -> Unit
+        EstadoLicenciasOdontologia.Leyendo -> Text(TextosLicenciaOdontologia.LEYENDO, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        is EstadoLicenciasOdontologia.NoSePudoLeer -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(e.motivo, color = Salud360Colors.Danger, modifier = Modifier.weight(1f))
+            TextButton(onClick = panel::cargar) { Text("Reintentar") }
+        }
+        is EstadoLicenciasOdontologia.Leidas -> {
+            // Solo los médicos que muestra el panel (sin los desactivados), en el orden de la web.
+            val filas = e.filas.mapNotNull { f -> medicos.firstOrNull { it.id == f.medicoId }?.let { it to f } }
+            if (filas.isEmpty()) Text(TextosLicenciaOdontologia.SIN_MEDICOS, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            filas.forEach { (m, f) -> LicenciaDeOdontologia(panel, m, f, m.id in guardando) }
+        }
+    }
+}
+
+@Composable
+private fun LicenciaDeOdontologia(panel: PanelLicenciasOdontologia, m: Medico, f: LicenciaOdontologiaDelPanel, guardando: Boolean) {
+    PlainCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(m.nombreCompleto, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            when (f) {
+                // Vencida o por vencer, según la web (RF-30b), que es la que decide.
+                is LicenciaOdontologiaDelPanel.ConLicencia -> when {
+                    !f.licencia.activo || f.vencida -> StatusChip("Vencida", Salud360Colors.Danger)
+                    f.porVencer -> StatusChip("Por vencer", Salud360Colors.Warning)
+                    else -> StatusChip("Vigente", Salud360Colors.Success)
+                }
+                is LicenciaOdontologiaDelPanel.SinLicencia -> StatusChip("Sin licencia", Salud360Colors.Grey)
+                is LicenciaOdontologiaDelPanel.NoVinculado -> StatusChip("Sin vínculo", Salud360Colors.Danger)
+            }
+        }
+        when (f) {
+            is LicenciaOdontologiaDelPanel.NoVinculado -> Text(f.motivo, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            is LicenciaOdontologiaDelPanel.SinLicencia -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(TextosLicenciaOdontologia.SIN_LICENCIA, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = { panel.nueva(m.id) }, enabled = !guardando) { Text("Cargar licencia") }
+            }
+            is LicenciaOdontologiaDelPanel.ConLicencia -> {
+                val l = f.licencia
+                f.aviso?.let { Text(it, color = Salud360Colors.Warning) }
+                var importe by remember(m.id) { mutableStateOf(textoDelImporte(l.importe, "")) }
+                LaunchedEffect(l.importe) { importe = textoDelImporte(l.importe, importe) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DateField("Vence", runCatching { LocalDate.parse(l.fechaExpiracion) }.getOrNull(), { it?.let { d -> panel.guardar(l.copy(fechaExpiracion = d.toString())) } }, Modifier.width(180.dp))
+                    DateField("Aviso desde", runCatching { LocalDate.parse(l.fechaAviso) }.getOrNull(), { it?.let { d -> panel.guardar(l.copy(fechaAviso = d.toString())) } }, Modifier.width(180.dp))
+                    NumberField("Importe", importe, { importe = it; importeEscrito(it)?.let { v -> panel.guardarImporte(m.id, v) } }, Modifier.width(140.dp), suffix = "$")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton("Renovar", onClick = { panel.renovar(l) }, enabled = !guardando)
+                    Switch(checked = l.activo, onCheckedChange = { panel.guardar(l.copy(activo = it)) })
                     Text("Activa")
                 }
             }

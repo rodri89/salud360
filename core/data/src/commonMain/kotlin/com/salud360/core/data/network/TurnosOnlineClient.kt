@@ -87,7 +87,8 @@ class TurnosOnlineClient(baseUrl: String = "https://turnosonlinebb.com", engine:
             val mensaje = obj?.get("mensaje")?.jsonPrimitive?.contentOrNull
                 ?: obj?.get("message")?.jsonPrimitive?.contentOrNull
                 ?: texto.ifBlank { "turnosonlinebb respondió ${r.status.value}" }
-            throw TobbException(r.status.value, obj?.get("codigo")?.jsonPrimitive?.contentOrNull, mensaje)
+            // El cuerpo va con la excepción (spec 007: `con_turnos` trae `turnos_por_delante`); quien no lo usa no cambia.
+            throw TobbException(r.status.value, obj?.get("codigo")?.jsonPrimitive?.contentOrNull, mensaje, cuerpo = obj)
         }
         return obj
     }

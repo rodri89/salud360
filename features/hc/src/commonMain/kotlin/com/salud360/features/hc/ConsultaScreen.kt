@@ -1,5 +1,17 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.repos.vistaDeLaConsulta
+import com.salud360.core.data.repos.VistaDeLaConsulta
+import androidx.compose.material3.LinearProgressIndicator
+import com.salud360.features.hc.secciones.LocalGuardandoConsulta
+import com.salud360.core.data.repos.muestraBotonGuardar
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.foundation.layout.Box
+import com.salud360.core.data.odontologia.textoDePendientes
+import com.salud360.core.data.odontologia.marcasDeConsultaDeOdontologia
+import com.salud360.core.ui.components.EmptyState
+import com.salud360.core.data.hcgeneral.TEXTO_CONSULTA_OCULTA
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +53,8 @@ import com.salud360.core.data.hcgeneral.avisoDeEnvioDeLaSeccion
 import com.salud360.core.data.hcgeneral.confirmacionDeAnular
 import com.salud360.core.data.hcgeneral.ETIQUETA_WEB
 import com.salud360.core.data.hcgeneral.esDeLaWeb
+import com.salud360.core.data.hcgeneral.CabeceraDeConsulta
+import com.salud360.core.data.hcgeneral.cabeceraDeConsulta
 import com.salud360.core.data.hcgeneral.etiquetaDeEstadoEnLectura
 import com.salud360.core.data.hcgeneral.marcaDeSeccion
 import com.salud360.core.data.hcgeneral.mensajeDeLaLecturaDeConsulta
@@ -97,15 +111,31 @@ fun ConsultaScreen(
     onVolver: () -> Unit,
     vm: ConsultaViewModel = koinViewModel(key = "consulta-$consultaId") { parametersOf(consultaId, medicoId) },
 ) {
-    val ui by vm.ui.collectAsState()
+    val uiActual by vm.ui.collectAsState()
+    // Bug del 2026-12-05: la carga de pantalla completa va solo antes de ver las secciones; si después el contenido se rearma, se
+    // siguen viendo las últimas con una barra fina arriba (`vistaDeLaConsulta`).
+    val ultimaLista = remember(consultaId) { arrayOfNulls<ConsultaUi>(1) }
+    val estaLista = uiActual.let { it.consulta != null && it.definicion != null && it.tipo != null && it.paciente != null }
+    if (estaLista) ultimaLista[0] = uiActual
+    val vista = vistaDeLaConsulta(estaLista, ultimaLista[0] != null)
+    val ui = if (estaLista) uiActual else ultimaLista[0] ?: uiActual
     val valores by vm.valores.collectAsState()
     val guardadoEn by vm.guardadoEn.collectAsState()
+    val falloLocal by vm.falloLocal.collectAsState()
     val lecturaWeb by vm.lecturaWeb.collectAsState()
     val registry = koinInject<EspecialidadRegistry>()
     val consulta = ui.consulta
     val def = ui.definicion
     val tipo = ui.tipo
-    if (consulta == null || def == null || tipo == null || ui.paciente == null) { LoadingIndicator(); return }
+    if (vista == VistaDeLaConsulta.CARGANDO || consulta == null || def == null || tipo == null || ui.paciente == null) { LoadingIndicator(); return }
+    // Spec 102 (RF-53): una consulta que su HC oculta (las de la 101 con la lectura de odontología) no se abre ni se continúa.
+    if (vm.oculta(consulta)) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            EmptyState(TEXTO_CONSULTA_OCULTA)
+            BackButton(onClick = onVolver)
+        }
+        return
+    }
 
     var pestania by remember { mutableIntStateOf(0) }
     var mostrarCierre by remember { mutableStateOf(false) }
@@ -134,7 +164,8 @@ fun ConsultaScreen(
         haySeccionesParaElegir = seccionesParaElegir.isNotEmpty(),
     )
 
-    val ctx = remember(consulta.id, soloLectura, ui.edadMeses, ui.paciente?.sexo) {
+    val soloLecturaConLaWeb = ui.soloLecturaConLaWeb
+    val ctx = remember(consulta.id, soloLectura, soloLecturaConLaWeb, ui.edadMeses, ui.paciente?.sexo) {
         object : SeccionContext {
             override val consultaId = consulta.id
             override val pacienteId = consulta.pacienteId
@@ -143,6 +174,7 @@ fun ConsultaScreen(
             override val edadMeses = ui.edadMeses
             override val sexo = ui.paciente?.sexo?.name
             override val vm = vm
+            override val soloLecturaDeLaWeb = soloLecturaConLaWeb
             override fun valor(seccion: String, campo: String) = vm.valor(seccion, campo)
             override fun setValor(seccion: String, campo: String, valor: String) = vm.setValor(seccion, campo, valor)
         }
@@ -156,145 +188,178 @@ fun ConsultaScreen(
     }
     AvisoSeccionesDesconocidas(ui.resuelta)
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // ---- cabecera ----
-        BrandPanel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                InitialsAvatar(ui.paciente!!.nombreCompleto, size = 48, color = Color.White.copy(alpha = 0.25f))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(ui.paciente!!.nombreCompleto, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                    Text("${def.nombre} · ${tipo.nombre} · ${consulta.edadMostrar}".trimEnd(' ', '·'), color = Color.White.copy(alpha = 0.9f))
-                }
-                if (soloLectura) {
-                    Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    StatusChip(etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb), Color.White)
-                } else {
-                    StatusChip(guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DateField("Fecha de consulta", consulta.fecha, { it?.let(vm::cambiarFecha) }, Modifier.width(220.dp), readOnly = soloLectura, sobreMarca = true)
-                if (pendientesPrevios.isNotEmpty()) {
-                    Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Salud360Colors.Warning)
-                    Text("Con pendientes", color = Color.White)
-                }
-            }
-        }
-
-        // Una consulta de la web: sus avisos (RF-43 a RF-45, RF-63) y, si la lectura falló, el motivo con «Reintentar» (RF-56, RF-58).
-        // Lo que ya estaba en el dispositivo se ve igual debajo, mientras se lee y después de un fallo.
-        AvisosDeLaConsulta(ui.avisos)
-        if (ui.soloLecturaWeb) {
-            val mensaje = lecturaWeb.error?.let { mensajeDeLaLecturaDeConsulta(def.nombre, it) }
-            if (mensaje != null) FalloDeLaLecturaDeLaConsulta(mensaje, lecturaWeb.leyendo, vm::reintentarLectura)
-            else if (lecturaWeb.leyendo) LeyendoLaConsulta()
-        }
-
-        // Spec 005, T37: el estado de envío de una consulta propia de la HC general (RF-24, RF-30, RF-55): «Falta enviar», «En espera: .»,
-        // «No se pudo enviar: .» con Reintentar y Descartar, «Descartado: no se envió a la web» y «Enviando el cierre.». Las franjas y sus
-        // acciones las decide `bannersDeEnvio`; el histórico, lo de la web, pediatría y las demás historias no las tienen.
-        EstadoDeEnvioDeLaConsulta(ui.banners, onReintentar = vm::reintentarEnvio, onDescartar = vm::descartarEnvio)
-
-        pendientesPrevios.takeIf { it.isNotEmpty() }?.let { lista ->
-            SectionCard("Pendientes de la consulta anterior", icon = Icons.Default.NotificationsActive, initiallyExpanded = true) {
-                lista.forEach { p ->
-                    Row(verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            p.texto.lines().filter { it.isNotBlank() }.forEach { Text("• $it") }
-                            // El de la web no se resuelve desde acá (RF-62) y, si la web ya no lo tiene, sigue a la vista con la marca (RF-63).
-                            if (p.esDeLaWeb()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                StatusChip(ETIQUETA_WEB, MaterialTheme.colorScheme.onSurfaceVariant, pequeno = true)
-                                if (ui.ausencias.pendiente(p.id)) MarcaYaNoFigura()
-                            }
+    val guardando by vm.guardando.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm) { vm.avisosDeGuardado.collect { snackbar.showSnackbar(it) } }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalGuardandoConsulta provides guardando) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // ---- cabecera ----
+                BrandPanel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        InitialsAvatar(ui.paciente!!.nombreCompleto, size = 48, color = Color.White.copy(alpha = 0.25f))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(ui.paciente!!.nombreCompleto, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            Text("${def.nombre} · ${tipo.nombre} · ${consulta.edadMostrar}".trimEnd(' ', '·'), color = Color.White.copy(alpha = 0.9f))
                         }
-                        if (!soloLectura && p.puedeResolverse()) LinkButton("Resuelto", onClick = { vm.resolverPendiente(p) })
+                        // Una HC cuyas secciones se editan también en lectura (odontología) muestra el indicador de guardado (RF-8c); si pasó
+                        // entera a solo lectura con la web (spec 102, RF-50b), el candado con «Solo lectura» en cualquier consulta.
+                        // Spec 104 (RF-30, RF-51): con alguna sección que escribe, en lugar del candado, cuántos envíos faltan del paciente.
+                        when (cabeceraDeConsulta(soloLectura, def.seccionesEditablesEnLectura, soloLecturaConLaWeb, ui.escritura.escribeAlguna)) {
+                            CabeceraDeConsulta.CANDADO -> {
+                                Icon(Icons.Default.Lock, contentDescription = null, tint = Color.White)
+                                Spacer(Modifier.width(6.dp))
+                                StatusChip(
+                                    etiquetaDeEstadoEnLectura(consulta.estado, ui.soloLecturaPorTipo, ui.soloLecturaWeb, siempreSoloLectura = soloLecturaConLaWeb),
+                                    Color.White,
+                                )
+                            }
+                            CabeceraDeConsulta.PENDIENTES_DE_ENVIO -> StatusChip(
+                                if (falloLocal) "Error al guardar" else textoDePendientes(ui.escritura.pendientes), Color.White,
+                            )
+                            CabeceraDeConsulta.INDICADOR_DE_GUARDADO ->
+                                StatusChip(if (falloLocal) "Error al guardar" else guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DateField("Fecha de consulta", consulta.fecha, { it?.let(vm::cambiarFecha) }, Modifier.width(220.dp), readOnly = soloLectura, sobreMarca = true)
+                        // Spec 102 (RF-41b): una consulta de la web de odontología dice «De la web» y, si sigue allá, «En curso».
+                        if (soloLecturaConLaWeb && ui.soloLecturaWeb) marcasDeConsultaDeOdontologia(consulta).forEach { StatusChip(it, Color.White, pequeno = true) }
+                        if (pendientesPrevios.isNotEmpty()) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Salud360Colors.Warning)
+                            Text("Con pendientes", color = Color.White)
+                        }
                     }
                 }
-            }
-        }
 
-        // Sin perfil (RF-19) o sin la configuración la primera vez (RF-26): no hay secciones, solo "Datos" (C10).
-        ui.resuelta?.let { r ->
-            if (r.sinPerfil) SectionCard("Falta que el administrador te asigne un perfil", collapsible = false) {
-                Text(if (soloLectura) "Las consultas anteriores se pueden leer." else "Podés seguir esta consulta en \"Datos\" y cerrarla, o anularla desde la historia clínica.")
-            }
-            r.primeraVezSinConexion?.let { p ->
-                SectionCard("La primera vez hace falta conexión", icon = Icons.Default.CloudOff, collapsible = false) {
-                    Text(p.mensaje, color = Salud360Colors.Danger)
-                    Text(
-                        "Hasta recibir la configuración de tu historia clínica solo se ve \"Datos\". Lo cargado en este dispositivo no se pierde.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                // Spec 102 (RF-50b): el aviso de que la HC se consulta y la carga se hace en la web.
+                def.avisoSoloLecturaConLaWeb?.takeIf { soloLecturaConLaWeb && !ui.escritura.escribeAlguna }?.let { aviso ->
+                    Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+
+                // Una consulta de la web: sus avisos (RF-43 a RF-45, RF-63) y, si la lectura falló, el motivo con «Reintentar» (RF-56, RF-58).
+                // Lo que ya estaba en el dispositivo se ve igual debajo, mientras se lee y después de un fallo.
+                // Con la HC entera en solo lectura (odontología) sus marcas van en la cabecera (RF-41b): los avisos de la HC general no corresponden.
+                if (!soloLecturaConLaWeb) AvisosDeLaConsulta(ui.avisos)
+                if (ui.soloLecturaWeb) {
+                    val mensaje = lecturaWeb.error?.let { mensajeDeLaLecturaDeConsulta(def.nombre, it) }
+                    if (mensaje != null) FalloDeLaLecturaDeLaConsulta(mensaje, lecturaWeb.leyendo, vm::reintentarLectura)
+                    else if (lecturaWeb.leyendo) LeyendoLaConsulta()
+                }
+
+                // Spec 005, T37: el estado de envío de una consulta propia de la HC general (RF-24, RF-30, RF-55): «Falta enviar», «En espera: .»,
+                // «No se pudo enviar: .» con Reintentar y Descartar, «Descartado: no se envió a la web» y «Enviando el cierre.». Las franjas y sus
+                // acciones las decide `bannersDeEnvio`; el histórico, lo de la web, pediatría y las demás historias no las tienen.
+                EstadoDeEnvioDeLaConsulta(ui.banners, onReintentar = vm::reintentarEnvio, onDescartar = vm::descartarEnvio)
+
+                pendientesPrevios.takeIf { it.isNotEmpty() }?.let { lista ->
+                    SectionCard("Pendientes de la consulta anterior", icon = Icons.Default.NotificationsActive, initiallyExpanded = true) {
+                        lista.forEach { p ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    p.texto.lines().filter { it.isNotBlank() }.forEach { Text("• $it") }
+                                    // El de la web no se resuelve desde acá (RF-62) y, si la web ya no lo tiene, sigue a la vista con la marca (RF-63).
+                                    if (p.esDeLaWeb()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StatusChip(ETIQUETA_WEB, MaterialTheme.colorScheme.onSurfaceVariant, pequeno = true)
+                                        if (ui.ausencias.pendiente(p.id)) MarcaYaNoFigura()
+                                    }
+                                }
+                                if (!soloLectura && p.puedeResolverse()) LinkButton("Resuelto", onClick = { vm.resolverPendiente(p) })
+                            }
+                        }
+                    }
+                }
+
+                // Sin perfil (RF-19) o sin la configuración la primera vez (RF-26): no hay secciones, solo "Datos" (C10).
+                ui.resuelta?.let { r ->
+                    if (r.sinPerfil) SectionCard("Falta que el administrador te asigne un perfil", collapsible = false) {
+                        Text(if (soloLectura) "Las consultas anteriores se pueden leer." else "Podés seguir esta consulta en \"Datos\" y cerrarla, o anularla desde la historia clínica.")
+                    }
+                    r.primeraVezSinConexion?.let { p ->
+                        SectionCard("La primera vez hace falta conexión", icon = Icons.Default.CloudOff, collapsible = false) {
+                            Text(p.mensaje, color = Salud360Colors.Danger)
+                            Text(
+                                "Hasta recibir la configuración de tu historia clínica solo se ve \"Datos\". Lo cargado en este dispositivo no se pierde.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                // ---- pestañas del perfil (HC general): "Datos" y las del perfil, abriendo en "Datos" ----
+                val layout = vm.pestanias(ui)
+                val agrupadas = layout.pestanias
+                if (agrupadas.isNotEmpty()) {
+                    val i = pestania.coerceIn(0, agrupadas.lastIndex)
+                    ScrollableTabRow(selectedTabIndex = i, edgePadding = 0.dp, containerColor = Color.Transparent, contentColor = color) {
+                        agrupadas.forEachIndexed { j, p -> Tab(selected = i == j, onClick = { pestania = j }, text = { Text(p.titulo, fontWeight = FontWeight.SemiBold) }) }
+                    }
+                    val actual = agrupadas[i]
+                    if (actual.id == SeccionesComunes.DATOS_PACIENTE) {
+                        CompositionLocalProvider(LocalSeccionEnPestania provides true) { DatosPacienteSeccion(ui.paciente!!, def, ctx) }
+                        // Spec 003 (RF-6, RF-7): las enfermedades del paciente cuando la sección no se muestra, solo HC general y médico.
+                        if (vm.enfermedadesEnDatos(ui)) EnfermedadesEnDatos(ctx)
+                        SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.enDatos, ctxLectura, registry, valores)
+                    } else {
+                        actual.secciones.mapNotNull { def.seccion(it) }.forEach { s -> RenderSeccion(s, ctx, registry, valores) }
+                    }
+                    // El cuerpo de la consulta (la pestaña "Consulta" del perfil): debajo y siempre visible, como las
+                    // secciones sueltas de pediatría (RF-35).
+                    layout.cuerpo.mapNotNull { def.seccion(it) }.forEach { s -> RenderSeccion(s, ctx, registry, valores) }
+                }
+
+                // ---- pestañas superiores ----
+                val pestanias = if (agrupadas.isNotEmpty()) emptyList() else tipo.pestanias.mapNotNull { id -> if (id == SeccionesComunes.DATOS_PACIENTE) SeccionDef(id, "Datos", TipoSeccion.CUSTOM) else def.seccion(id) }
+                if (pestanias.isNotEmpty()) {
+                    ScrollableTabRow(selectedTabIndex = pestania.coerceIn(0, pestanias.lastIndex), edgePadding = 0.dp, containerColor = Color.Transparent, contentColor = color) {
+                        pestanias.forEachIndexed { i, s -> Tab(selected = pestania == i, onClick = { pestania = i }, text = { Text(s.titulo, fontWeight = FontWeight.SemiBold) }) }
+                    }
+                    val actual = pestanias[pestania.coerceIn(0, pestanias.lastIndex)]
+                    // Dentro de una pestaña, una sección sin datos en modo lectura muestra un aviso en lugar de desaparecer.
+                    CompositionLocalProvider(LocalSeccionEnPestania provides true) {
+                        if (actual.id == SeccionesComunes.DATOS_PACIENTE) DatosPacienteSeccion(ui.paciente!!, def, ctx) else RenderSeccion(actual, ctx, registry, valores)
+                    }
+                    // HC general sin perfil o "HC digitalizada": la única pestaña es "Datos". Ahí también van las enfermedades del
+                    // paciente (RF-6: el médico sin perfil no tiene la sección), antes de lo de fuera del perfil.
+                    if (actual.id == SeccionesComunes.DATOS_PACIENTE) {
+                        if (vm.enfermedadesEnDatos(ui)) EnfermedadesEnDatos(ctx)
+                        SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.enDatos, ctxLectura, registry, valores)
+                    }
+                }
+
+                // ---- secciones (agrupada: ya están en sus pestañas o en el cuerpo, no queda nada suelto) ----
+                if (agrupadas.isEmpty()) vm.seccionesVisibles(ui).filter { it.id !in tipo.pestanias }.forEach { s -> RenderSeccion(s, ctx, registry, valores) }
+
+                // ---- HC general: lo cargado en esta consulta fuera del perfil, al final con cualquier pestaña (RF-22, RF-37) ----
+                SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.alFinal, ctxLectura, registry, valores)
+
+                // ---- «Guardar» (todas las HC, 2026-12-05): guarda ya lo pendiente y lo manda ya; la consulta sigue abierta ----
+                if (muestraBotonGuardar(cabeceraDeConsulta(soloLectura, def.seccionesEditablesEnLectura, soloLecturaConLaWeb, ui.escritura.escribeAlguna))) {
+                    PillButton(if (guardando) "Guardando…" else "Guardar", onClick = { vm.guardarYa() }, enabled = !guardando)
+                }
+
+                // ---- acciones ----
+                ActionRow {
+                    BackButton(onClick = onVolver)
+                    // Lo decide `edicionDeConsulta`: una consulta de la web no tiene ni «Guardar y cerrar» ni «Reabrir para editar» (RF-45).
+                    if (ui.edicion.puedeCerrar) {
+                        PillButton("Guardar y cerrar consulta", onClick = { mostrarCierre = true })
+                    } else if (ui.edicion.puedeReabrir) {
+                        // Sin perfil, sin configuración o "HC digitalizada" de la HC general: solo para leer.
+                        AcceptButton("Reabrir para editar", onClick = { vm.reabrir() })
+                    }
+                    // Spec 005, T37 (RF-26): «Anular consulta» solo si la cola lo permite (`puedeAnular`): no una cerrada con el cierre enviado ni mientras
+                    // el cierre viaja. Pide confirmación y avisa lo que se pierde.
+                    if (ui.seEnviaALaWeb && ui.envio?.puedeAnular == true) LinkButton(TEXTO_ANULAR_CONSULTA, onClick = { mostrarAnular = true })
+                }
+                Spacer(Modifier.height(32.dp))
             }
         }
-
-        // ---- pestañas del perfil (HC general): "Datos" y las del perfil, abriendo en "Datos" ----
-        val layout = vm.pestanias(ui)
-        val agrupadas = layout.pestanias
-        if (agrupadas.isNotEmpty()) {
-            val i = pestania.coerceIn(0, agrupadas.lastIndex)
-            ScrollableTabRow(selectedTabIndex = i, edgePadding = 0.dp, containerColor = Color.Transparent, contentColor = color) {
-                agrupadas.forEachIndexed { j, p -> Tab(selected = i == j, onClick = { pestania = j }, text = { Text(p.titulo, fontWeight = FontWeight.SemiBold) }) }
-            }
-            val actual = agrupadas[i]
-            if (actual.id == SeccionesComunes.DATOS_PACIENTE) {
-                CompositionLocalProvider(LocalSeccionEnPestania provides true) { DatosPacienteSeccion(ui.paciente!!, def, ctx) }
-                // Spec 003 (RF-6, RF-7): las enfermedades del paciente cuando la sección no se muestra, solo HC general y médico.
-                if (vm.enfermedadesEnDatos(ui)) EnfermedadesEnDatos(ctx)
-                SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.enDatos, ctxLectura, registry, valores)
-            } else {
-                actual.secciones.mapNotNull { def.seccion(it) }.forEach { s -> RenderSeccion(s, ctx, registry, valores) }
-            }
-            // El cuerpo de la consulta (la pestaña "Consulta" del perfil): debajo y siempre visible, como las
-            // secciones sueltas de pediatría (RF-35).
-            layout.cuerpo.mapNotNull { def.seccion(it) }.forEach { s -> RenderSeccion(s, ctx, registry, valores) }
-        }
-
-        // ---- pestañas superiores ----
-        val pestanias = if (agrupadas.isNotEmpty()) emptyList() else tipo.pestanias.mapNotNull { id -> if (id == SeccionesComunes.DATOS_PACIENTE) SeccionDef(id, "Datos", TipoSeccion.CUSTOM) else def.seccion(id) }
-        if (pestanias.isNotEmpty()) {
-            ScrollableTabRow(selectedTabIndex = pestania.coerceIn(0, pestanias.lastIndex), edgePadding = 0.dp, containerColor = Color.Transparent, contentColor = color) {
-                pestanias.forEachIndexed { i, s -> Tab(selected = pestania == i, onClick = { pestania = i }, text = { Text(s.titulo, fontWeight = FontWeight.SemiBold) }) }
-            }
-            val actual = pestanias[pestania.coerceIn(0, pestanias.lastIndex)]
-            // Dentro de una pestaña, una sección sin datos en modo lectura muestra un aviso en lugar de desaparecer.
-            CompositionLocalProvider(LocalSeccionEnPestania provides true) {
-                if (actual.id == SeccionesComunes.DATOS_PACIENTE) DatosPacienteSeccion(ui.paciente!!, def, ctx) else RenderSeccion(actual, ctx, registry, valores)
-            }
-            // HC general sin perfil o "HC digitalizada": la única pestaña es "Datos". Ahí también van las enfermedades del
-            // paciente (RF-6: el médico sin perfil no tiene la sección), antes de lo de fuera del perfil.
-            if (actual.id == SeccionesComunes.DATOS_PACIENTE) {
-                if (vm.enfermedadesEnDatos(ui)) EnfermedadesEnDatos(ctx)
-                SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.enDatos, ctxLectura, registry, valores)
-            }
-        }
-
-        // ---- secciones (agrupada: ya están en sus pestañas o en el cuerpo, no queda nada suelto) ----
-        if (agrupadas.isEmpty()) vm.seccionesVisibles(ui).filter { it.id !in tipo.pestanias }.forEach { s -> RenderSeccion(s, ctx, registry, valores) }
-
-        // ---- HC general: lo cargado en esta consulta fuera del perfil, al final con cualquier pestaña (RF-22, RF-37) ----
-        SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.alFinal, ctxLectura, registry, valores)
-
-        // ---- acciones ----
-        ActionRow {
-            BackButton(onClick = onVolver)
-            // Lo decide `edicionDeConsulta`: una consulta de la web no tiene ni «Guardar y cerrar» ni «Reabrir para editar» (RF-45).
-            if (ui.edicion.puedeCerrar) {
-                PillButton("Guardar y cerrar consulta", onClick = { mostrarCierre = true })
-            } else if (ui.edicion.puedeReabrir) {
-                // Sin perfil, sin configuración o "HC digitalizada" de la HC general: solo para leer.
-                AcceptButton("Reabrir para editar", onClick = { vm.reabrir() })
-            }
-            // Spec 005, T37 (RF-26): «Anular consulta» solo si la cola lo permite (`puedeAnular`): no una cerrada con el cierre enviado ni mientras
-            // el cierre viaja. Pide confirmación y avisa lo que se pierde.
-            if (ui.seEnviaALaWeb && ui.envio?.puedeAnular == true) LinkButton(TEXTO_ANULAR_CONSULTA, onClick = { mostrarAnular = true })
-        }
-        Spacer(Modifier.height(32.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+        if (vista == VistaDeLaConsulta.SECCIONES_ACTUALIZANDO) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
     }
 
     if (mostrarCierre && ui.edicion.puedeCerrar) PendientesCierreDialog(

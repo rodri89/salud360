@@ -18,6 +18,8 @@ consultoriosPorIds: SELECT * FROM consultorio WHERE id IN ? AND deleted = 0 ORDE
 upsertConsultorio: INSERT OR REPLACE INTO consultorio VALUES ?;
 consultoriosDirty: SELECT * FROM consultorio WHERE dirty = 1;
 limpiarConsultorio: UPDATE consultorio SET dirty = 0 WHERE id = ?;
+-- Spec 007 (T5, RF-32): limpieza única; sin cambio de esquema.
+limpiarConsultoriosDirty: UPDATE consultorio SET dirty = 0 WHERE dirty = 1;
 
 CREATE TABLE horario (
     id TEXT NOT NULL PRIMARY KEY,

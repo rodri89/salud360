@@ -42,9 +42,14 @@ class LoginViewModel(
     ))
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
 
+    // Spec 008 (RF-22): si la sesión se cerró por la licencia (también al restaurar o con la app abierta), el ingreso lo dice.
+    init {
+        viewModelScope.launch { auth.cerradaPorLicencia.collect { v -> if (v) _state.update { it.copy(licenciaVencida = true) } } }
+    }
+
     // Al tocar los campos se limpia el aviso anterior: si no, el cartel de licencia queda al probar con otro usuario.
-    fun onEmail(v: String) = _state.update { it.copy(email = v, error = null, licenciaVencida = false) }
-    fun onPassword(v: String) = _state.update { it.copy(password = v, error = null, licenciaVencida = false) }
+    fun onEmail(v: String) { auth.olvidarAvisoDeLicencia(); _state.update { it.copy(email = v, error = null, licenciaVencida = false) } }
+    fun onPassword(v: String) { auth.olvidarAvisoDeLicencia(); _state.update { it.copy(password = v, error = null, licenciaVencida = false) } }
 
     /** Al destildar se olvida enseguida; al tildar se guarda recién cuando el ingreso sale bien. */
     fun onRecordarEmail(v: Boolean) {

@@ -16,8 +16,8 @@ sealed interface EstadoLicenciaRemoto {
     data object Vencida : EstadoLicenciaRemoto
 
     /**
-     * El servidor rechazó con `licencia_vencida` y `licencia` nula: el médico no tiene ninguna fila. No bloquea el ingreso
-     * (solo la HC de esa especialidad, que el servidor ya frena).
+     * El servidor rechazó con `licencia_vencida` y `licencia` nula: el médico no tiene ninguna fila. Spec 008 (RF-28): cuenta
+     * como vencida (antes no bloqueaba el ingreso); se distingue de [Vencida] solo para no tocar la copia local.
      */
     data object SinLicencia : EstadoLicenciaRemoto
 
@@ -32,18 +32,19 @@ sealed interface EstadoLicenciaRemoto {
 fun licenciaBloqueadaSegun(estado: EstadoLicenciaRemoto, sesion: Sesion): Boolean = when (estado) {
     is EstadoLicenciaRemoto.Vigente -> false
     EstadoLicenciaRemoto.Vencida -> true
-    EstadoLicenciaRemoto.SinLicencia -> false
+    EstadoLicenciaRemoto.SinLicencia -> true
     EstadoLicenciaRemoto.SinDato -> sesion.licenciaBloqueada()
 }
 
 /**
- * Junta lo que contestaron varias HC con licencia (hoy solo pediatría) en una sola respuesta: una vencida bloquea, si no
- * manda la primera vigente, si no «sin licencia» y, si ninguna fue concluyente, [EstadoLicenciaRemoto.SinDato].
+ * Junta lo que contestaron varias HC con licencia (hoy solo pediatría) en una sola respuesta: una vencida bloquea; spec 008
+ * (RF-28): «sin licencia» también (como vencida); si no, manda la primera vigente y, si ninguna fue concluyente,
+ * [EstadoLicenciaRemoto.SinDato].
  */
 fun combinarEstadosDeLicencia(estados: List<EstadoLicenciaRemoto>): EstadoLicenciaRemoto =
     estados.firstOrNull { it == EstadoLicenciaRemoto.Vencida }
-        ?: estados.firstOrNull { it is EstadoLicenciaRemoto.Vigente }
         ?: estados.firstOrNull { it == EstadoLicenciaRemoto.SinLicencia }
+        ?: estados.firstOrNull { it is EstadoLicenciaRemoto.Vigente }
         ?: EstadoLicenciaRemoto.SinDato
 
 /**

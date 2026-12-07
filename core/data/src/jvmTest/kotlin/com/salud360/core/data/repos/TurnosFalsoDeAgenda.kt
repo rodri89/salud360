@@ -81,6 +81,13 @@ class TurnosFalsoDeAgenda : AutoCloseable {
     @Volatile
     var respuestaDeEdicionDePaciente: Pair<Int, String> = 404 to """{"ok":false,"mensaje":"la ruta de pacientes no está en el servidor falso"}"""
 
+    /** Spec 007: las especialidades y los consultorios que informa `GET catalogos` (texto JSON de la lista). */
+    @Volatile
+    var especialidadesDelCatalogo: String = "[]"
+
+    @Volatile
+    var consultoriosDelCatalogo: String = """[{"id":5,"nombre":"Consultorio de prueba"}]"""
+
     private val rutasLibres = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, String>>()
 
     /**
@@ -151,8 +158,7 @@ class TurnosFalsoDeAgenda : AutoCloseable {
     private fun catalogos(): String {
         // Como el servidor real: `GET catalogos` no trae a los médicos con `activo = 0` (`GET usuarios` sí los informa).
         val lista = medicos.filter { it.activo == 1 }.joinToString(",") { medicoJson(it) }
-        val consultorio = """{"id":5,"nombre":"Consultorio de prueba"}"""
-        return """{"medicos":[$lista],"consultorios":[$consultorio],"especialidades":[],"obras_sociales":[]}"""
+        return """{"medicos":[$lista],"consultorios":$consultoriosDelCatalogo,"especialidades":$especialidadesDelCatalogo,"obras_sociales":[]}"""
     }
 
     private fun usuarios(): String =

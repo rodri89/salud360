@@ -63,7 +63,8 @@ fun DibujoSeccion(s: SeccionDef, ctx: SeccionContext, fondo: Painter?, colorInic
     var color by remember { mutableStateOf(colorInicial) }
     var actual by remember { mutableStateOf<List<Float>>(emptyList()) }
     var dirty by remember { mutableStateOf(false) }
-    LaunchedEffect(trazos, dirty) { if (dirty) { delay(500); ctx.setValor(s.id, "trazos", json.encodeToString(trazos)); dirty = false } }
+    val guardando = LocalGuardandoConsulta.current
+    LaunchedEffect(trazos, dirty, guardando) { if (dirty) { if (!guardando) delay(500); ctx.setValor(s.id, "trazos", json.encodeToString(trazos)); dirty = false } }
     val paleta = listOf(colorInicial, Color(0xFFE53935), Color(0xFF1E88E5), Color(0xFF43A047), Color(0xFFFB8C00), Color(0xFF8E24AA), Color.Black)
     val resultado = campoResultado?.let { ctx.valor(s.id, it) } ?: ""
 

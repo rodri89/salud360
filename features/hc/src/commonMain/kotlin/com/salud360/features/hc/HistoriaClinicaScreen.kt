@@ -1,5 +1,7 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.odontologia.textoSinConsultas
+import com.salud360.core.data.odontologia.TEXTO_BAJO_EL_MOTIVO
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -113,8 +115,16 @@ fun HistoriaClinicaScreen(
     // Solo la HC que lee de la web (clínica) usa estos dos; las demás siguen con la lista de siempre.
     val vista by vm.vista.collectAsState()
     val leyendo by vm.leyendo.collectAsState()
+    // Spec 102 (RF-41): con la HC entera en solo lectura con la web (odontología), su propia lista de consultas de la web.
+    val consultasDeLaWeb by vm.consultasDeLaWeb.collectAsState()
     var elegirTipo by remember { mutableStateOf(false) }
     var anular by remember { mutableStateOf<Consulta?>(null) }
+    // Spec 102 (RF-54): la vista sin consulta de odontología con la lectura de la web; no se guarda en la ruta (no crea nada).
+    val vistaSinConsulta = vm.vistaSinConsulta
+    var enVistaSinConsulta by remember { mutableStateOf(false) }
+    // Spec 104 (RF-10 a RF-12): con alguna sección que escribe, «Nueva consulta» crea una consulta; sin ninguna, la vista de la 102.
+    val escritura by vm.estadoDeEscritura.collectAsState()
+    val creandoConsulta by vm.creandoConsulta.collectAsState()
     val color = Salud360Colors.especialidad(especialidad)
     AvisoSeccionesDesconocidas(resuelta)
 
@@ -125,8 +135,10 @@ fun HistoriaClinicaScreen(
         if (!iniciarNueva) return@LaunchedEffect
         val definicion = resuelta?.definicion
         if (definicion == null) return@LaunchedEffect onNuevaConsultaAtendida()
-        when (alLlegarConNuevaConsulta(consultasLeidas != null, consultas.any { it.estado == EstadoConsulta.ABIERTA }, definicion.tiposConsulta.size)) {
+        when (alLlegarConNuevaConsulta(consultasLeidas != null, consultas.any { it.estado == EstadoConsulta.ABIERTA }, definicion.tiposConsulta.size, vistaSinConsulta != null, creaPropia = vm.escribeAlgunaAhora())) {
             AlLlegarConNuevaConsulta.ESPERAR -> return@LaunchedEffect
+            AlLlegarConNuevaConsulta.CREAR_PROPIA -> vm.nuevaConsultaPropia(onAbrirConsulta) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
+            AlLlegarConNuevaConsulta.ABRIR_VISTA -> enVistaSinConsulta = true
             AlLlegarConNuevaConsulta.ELEGIR_TIPO -> elegirTipo = true
             AlLlegarConNuevaConsulta.CREAR_DEL_UNICO_TIPO -> vm.nuevaConsulta(definicion.tiposConsulta.first().codigo, onAbrirConsulta)
             AlLlegarConNuevaConsulta.NADA -> Unit
@@ -164,7 +176,8 @@ fun HistoriaClinicaScreen(
                     modifier = if (vm.soloLectura) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
                 )
                 Text(
-                    "Lo que está cargado en este dispositivo se sigue viendo y nada se pierde.",
+                    // Spec 102 (RF-60): con la HC entera en solo lectura lo del dispositivo está oculto; se ve lo traído de la web.
+                    if (vm.soloLecturaConLaWeb) TEXTO_BAJO_EL_MOTIVO else "Lo que está cargado en este dispositivo se sigue viendo y nada se pierde.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -173,7 +186,10 @@ fun HistoriaClinicaScreen(
         }
 
         val r = resuelta
-        if (!vm.existe) {
+        if (enVistaSinConsulta && vistaSinConsulta != null) {
+            // Spec 102 (RF-54, RF-54b): arriba quedan el paciente y el motivo si la lectura falló; la vista trae su «Volver».
+            vistaSinConsulta(pacienteId) { enVistaSinConsulta = false }
+        } else if (!vm.existe) {
             EmptyState("La especialidad \"$especialidad\" no está disponible en esta versión de la app.")
         } else if (r == null || (vm.soloLectura && vista == null)) {
             // HC general: esperando la configuración del médico (a lo sumo unos segundos, después vale la guardada) o la
@@ -199,7 +215,8 @@ fun HistoriaClinicaScreen(
                 }
             }
             if (lectura != null) {
-                AvisosDeLaLectura(lectura.avisos.todos)
+                // Los avisos de la HC general (vínculo con su ficha, omitidas) no son de odontología (spec 102).
+                if (!vm.soloLecturaConLaWeb) AvisosDeLaLectura(lectura.avisos.todos)
                 if (vm.puedeActualizar) AccionesDeLaLectura(leyendo, onActualizar = vm::actualizar)
             }
             val abierta = consultas.firstOrNull { it.estado == EstadoConsulta.ABIERTA }
@@ -220,8 +237,10 @@ fun HistoriaClinicaScreen(
                     }
                 }
             } else if (!elegirTipo && !iniciarNueva && tipos.isNotEmpty()) {
-                PillButton("Nueva consulta", icon = Icons.Default.Add, modifier = if (lectura != null) Modifier.heightIn(min = 48.dp) else Modifier, onClick = {
-                    if (tipos.size == 1) vm.nuevaConsulta(tipos.first().codigo, onAbrirConsulta) else elegirTipo = true
+                PillButton("Nueva consulta", icon = Icons.Default.Add, modifier = if (lectura != null) Modifier.heightIn(min = 48.dp) else Modifier, enabled = !creandoConsulta, onClick = {
+                    if (escritura.escribeAlguna) vm.nuevaConsultaPropia(onAbrirConsulta) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
+                    else if (vistaSinConsulta != null) enVistaSinConsulta = true
+                    else if (tipos.size == 1) vm.nuevaConsulta(tipos.first().codigo, onAbrirConsulta) else elegirTipo = true
                 })
             }
             if (elegirTipo) SectionCard("¿Qué tipo de consulta querés cargar?", collapsible = false, trailing = { TextButton(onClick = { elegirTipo = false }) { Text("Cancelar") } }) {
@@ -234,7 +253,10 @@ fun HistoriaClinicaScreen(
                 }
             }
 
-            if (lectura != null) {
+            val filasDeLaWeb = consultasDeLaWeb
+            if (filasDeLaWeb != null) {
+                ConsultasDeLaWebEnLectura(filasDeLaWeb, textoSinConsultas(leyendo, conMotivo = mensaje != null), def, color, onAbrirConsulta)
+            } else if (lectura != null) {
                 AbiertasEnLaWeb(lectura, def, color, onAbrirConsulta)
                 AnterioresDeLaLectura(lectura, def, color, onAbrirConsulta, onVerMas = vm::verMas)
             } else SectionCard("Consultas anteriores (${consultas.count { it.estado == EstadoConsulta.CERRADA }})", collapsible = false) {
@@ -254,7 +276,7 @@ fun HistoriaClinicaScreen(
                 }
             }
         }
-        BackButton(onClick = onVolver)
+        if (!enVistaSinConsulta) BackButton(onClick = onVolver)
         Spacer(Modifier.height(24.dp))
     }
 

@@ -24,11 +24,13 @@ fun hcFeatureModule(contribuciones: List<EspecialidadContribution>) = module {
             // Los renderers propios del motor (curvas de crecimiento) van primero: cualquier especialidad puede usarlos.
             renderers = renderersBase + contribuciones.flatMap { it.renderers.entries }.associate { it.key to it.value },
             catalogos = contribuciones.mapNotNull { c -> c.catalogo?.let { c.definicion.codigo to it } }.toMap(),
+            vistasSinConsulta = contribuciones.mapNotNull { c -> c.vistaSinConsulta?.let { c.definicion.codigo to it } }.toMap(),
+            escrituras = contribuciones.mapNotNull { c -> c.escritura?.let { c.definicion.codigo to it(this) } }.toMap(),
         )
     }
     single { DefinicionesHc(get(), get()) }
     single { AvisosHcGeneral() }
-    viewModel { (consultaId: Id, medicoId: Id) -> ConsultaViewModel(get(), get(), get(), get(), get(), get(), get(), consultaId, medicoId) }
+    viewModel { (consultaId: Id, medicoId: Id) -> ConsultaViewModel(get(), get(), get(), get(), get(), get(), get(), consultaId, medicoId, get()) }
     viewModel { (pacienteId: Id) -> EnfermedadesViewModel(get(), get(), get(), pacienteId) }
     viewModel { (pacienteId: Id, especialidad: String, medicoId: Id) -> HistoriaClinicaViewModel(get(), get(), get(), get(), pacienteId, especialidad, medicoId) }
     viewModel { (medicoId: Id, especialidades: List<String>) -> ConfigSeccionesHcViewModel(get(), get(), get(), medicoId, especialidades) }

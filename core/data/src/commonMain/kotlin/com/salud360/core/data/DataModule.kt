@@ -1,5 +1,14 @@
 package com.salud360.core.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import com.salud360.core.data.sync.RevisionDeLicencia
+import com.salud360.core.data.repos.DeudoresRepository
+import com.salud360.core.data.odontologia.DeudoresGuardados
+import com.salud360.core.data.admin.comoAlmacenDeTexto
+import com.salud360.core.data.admin.VigenciaDelCatalogo
+import com.salud360.core.data.admin.LimpiezaCatalogo007
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.hcgeneral.medicoParaEnfermedades
 import com.salud360.core.data.network.ApiClient
@@ -8,18 +17,24 @@ import com.salud360.core.data.network.hc.ClinicaAdjuntosApiRemota
 import com.salud360.core.data.network.hc.EnfermedadesApiRemota
 import com.salud360.core.data.network.hc.HcApiClient
 import com.salud360.core.data.network.hc.HcApiClients
+import com.salud360.core.data.network.hc.OdontologiaApiRemota
 import com.salud360.core.data.network.hc.PacientesHcApiRemota
 import com.salud360.core.data.network.hc.PacientesHcApis
+import com.salud360.core.data.network.hc.PacientesOdontologiaApi
 import com.salud360.core.data.repos.AdminRepository
 import com.salud360.core.data.repos.AgendaTurnosOnline
 import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.repos.ConfigHcApiRemota
 import com.salud360.core.data.repos.ConfigHcRepository
 import com.salud360.core.data.repos.EnfermedadesRepository
+import com.salud360.core.data.repos.EscrituraDelRepositorio
+import com.salud360.core.data.repos.EstrategiaCartera
 import com.salud360.core.data.repos.HcBackends
 import com.salud360.core.data.repos.HcClinicaBackend
 import com.salud360.core.data.repos.HcPediatriaBackend
 import com.salud360.core.data.repos.HcRepository
+import com.salud360.core.data.repos.OdontologiaBackend
+import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.PerfilesHcRepository
@@ -72,6 +87,11 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single { ApiClient(config.apiBaseUrl) }
     single { TurnosOnlineClient(config.turnosUrl) }
     single { SyncEngine(get(), get(), get(), get<Settings>().idDelDispositivo()) }
+    // Spec 007 (T5): la vigencia de los catálogos del administrador (en Settings, sin migración) y su limpieza única.
+    single { VigenciaDelCatalogo(get<Settings>().comoAlmacenDeTexto()) }
+    // Spec 104: la cola de envíos de odontología del dispositivo (en `paciente_extra`, dirty = 0).
+    single { com.salud360.core.data.odontologia.ColaOdontologia(get()) }
+    single { LimpiezaCatalogo007(get(), get<Settings>().comoAlmacenDeTexto(), get()) }
     // Clientes de las historias clínicas que ya tienen API propia (`salud360.entorno.*.hc.<codigo>`).
     // Las que no están configuradas siguen guardando solo en el dispositivo, sin cambiar nada.
     single {
@@ -95,6 +115,8 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
                 when (codigo) {
                     "pediatria" -> codigo to HcPediatriaBackend(get(), cliente)
                     CodigosHc.GENERAL -> codigo to HcClinicaBackend(get(), cliente, get<PacientesHcRepository>(), turnos = get())
+                    // Spec 102: odontología, de solo lectura (sin URL en el entorno, no se registra y queda como en la 101).
+                    OdontologiaRepository.ESPECIALIDAD -> codigo to OdontologiaBackend(get(), cliente, get<PacientesHcRepository>(), cola = get())
                     else -> null
                 }
             }.toMap(),
@@ -108,11 +130,19 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             listOfNotNull(
                 clientes["pediatria"]?.let { "pediatria" to PacientesHcApiRemota(it, "pediatria_paciente_id") },
                 clientes[CodigosHc.GENERAL]?.let { CodigosHc.GENERAL to PacientesHcApiRemota(it, "hc_paciente_id") },
+                clientes[OdontologiaRepository.ESPECIALIDAD]?.let { OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(OdontologiaApiRemota(it)) },
             ).toMap(),
         )
     }
-    single { PacientesHcRepository(get(), get(), nombresHc) }
-    single { HcApiSync(get(), get<HcBackends>().porEspecialidad, get()) }
+    // Odontología vincula y empareja solo por DNI (spec 102); las demás, como siempre.
+    single {
+        PacientesHcRepository(get(), get(), nombresHc, estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI))
+    }
+    // Spec 008 (RF-29): solo lo del médico de la sesión (pediatría). Se pregunta al enviar.
+    single {
+        val auth = lazy { get<AuthRepository>() }
+        HcApiSync(get(), get<HcBackends>().porEspecialidad, get(), medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) })
+    }
     // El observador de conexión (spec 005, T31, RF-57): lo aporta cada plataforma con `ObservadorDeConexionDelSistema` (como `ArchivoStore`)
     // y `App` lo conecta con la cola de envío cuando hay sesión.
     single<ObservadorDeConexion> { get<ObservadorDeConexionDelSistema>() }
@@ -148,14 +178,78 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             get(), get(), turnos, get(), clientes, enfermedades::cerrarSesion,
             revocar = listOf(RevocaSesion(turnos::cerrarSesion)) + clientes.values.map { RevocaSesion(it::salir) },
             backendsHc = get<HcBackends>().porEspecialidad,
+            vigenciaDelCatalogo = get(),
+            turnosActual = config.turnosUrl,
         )
+    }
+    // Spec 008 (RF-20 a RF-24): la licencia se vuelve a consultar con la app abierta. Al crearse escucha el `403 licencia_vencida`
+    // de cada cliente de HC; `App` le avisa el primer plano. Una HC que vuelve a estar vigente destraba su cola.
+    single {
+        val auth = get<AuthRepository>()
+        val clientes = get<HcApiClients>().porEspecialidad
+        RevisionDeLicencia(
+            CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            revisar = auth::revisarLicencia,
+            destrabar = { esp ->
+                when (esp) {
+                    OdontologiaRepository.ESPECIALIDAD -> get<com.salud360.core.data.sync.OdontologiaEnvio>().alAbrirOIniciar()
+                    CodigosHc.GENERAL -> get<HcClinicaEnvio>().alAbrirOIniciar()
+                    else -> get<HcApiSync>().empujarTodo()
+                }
+            },
+        ).also { r -> clientes.values.forEach { it.alRechazarLicencia = r::alRechazarLicencia } }
     }
     single { PacientesRepository(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
-    single { AgendaTurnosOnline(get(), get()) }
+    // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
+    // Spec 104: el motor de envío de odontología (cola propia; `HcApiSync` no la atiende). Sin URL de odontología no manda nada.
+    single {
+        val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD] as? OdontologiaBackend
+        val pacientes = get<PacientesHcRepository>()
+        val auth = lazy { get<AuthRepository>() }
+        com.salud360.core.data.sync.OdontologiaEnvio(
+            get(), get(), backend?.escritura,
+            fichaDe = { p -> pacientes.fichaConocida(p, OdontologiaRepository.ESPECIALIDAD) },
+            archivos = getOrNull<ArchivoStore>(),
+            // Spec 008 (RF-29): solo lo del médico de la sesión. Se pregunta al enviar: la sesión cambia con cada ingreso.
+            medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) },
+        )
+    }
+    single {
+        val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
+        val envio = lazy { get<com.salud360.core.data.sync.OdontologiaEnvio>() }
+        val auth = lazy { get<AuthRepository>() }
+        OdontologiaRepository(
+            get(), get(),
+            // Spec 104: con backend (URL en el entorno) se lee de la web, escriba alguna sección o no.
+            lecturaDeLaWeb = backend != null,
+            bajarDeLaWeb = backend?.let { b -> { archivo -> b.bajarArchivo("", archivo) } },
+            // Spec 104: las secciones que escriben (la app y la web) encolan su envío; sin backend, como la 101.
+            escritura = (backend as? OdontologiaBackend)?.let { b ->
+                EscrituraDelRepositorio(get(), escribe = b::escribe, dispositivo = get<Settings>().idDelDispositivo(), avisar = { p -> envio.value.avisarCambio(p) },
+                    medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) })
+            },
+        )
+    }
+    // Spec 103: Deudores de odontología, solo con URL de odontología en el entorno (sin ella no se registra ni hay menú). El
+    // listado guardado va en Settings por servidor y médico.
+    config.hcUrl(OdontologiaRepository.ESPECIALIDAD)?.let { url ->
+        single {
+            val backend = get<HcBackends>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]
+            DeudoresRepository(
+                get(), OdontologiaApiRemota(get<HcApiClients>().porEspecialidad.getValue(OdontologiaRepository.ESPECIALIDAD)), get(),
+                DeudoresGuardados(get<Settings>().comoAlmacenDeTexto(), url), get(),
+                nombreHc = nombresHc[OdontologiaRepository.ESPECIALIDAD] ?: OdontologiaRepository.ESPECIALIDAD,
+                traerConsultas = { p, m -> backend?.traerConsultas(p, m) },
+            )
+        }
+    }
+    // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen.
+    single { AgendaTurnosOnline(get(), get(), get(), config.turnosUrl) }
     single { TurnosRepository(get(), get()) }
-    single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad) }
+    // Spec 007: especialidades y consultorios contra turnos, con la vigencia de sus catálogos y el turnos actual.
+    single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad, agenda = get(), vigencia = get(), turnosActual = config.turnosUrl) }
     // HC general (hclinica): configuración por perfiles, fuera de `HcBackends` (que solo lleva sus consultas, de la spec 002).
     // Sin URL de hclinica en el entorno los dos se comportan como sin conexión.
     single { ConfigHcRepository(get(), get<HcApiClients>().porEspecialidad[CodigosHc.GENERAL]?.let { ConfigHcApiRemota(it) }) }

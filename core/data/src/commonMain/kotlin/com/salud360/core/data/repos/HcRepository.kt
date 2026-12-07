@@ -1,5 +1,10 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.odontologia.esPropioOdontologia
+import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import com.salud360.core.data.hcgeneral.MotivoHc
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.flujoLista
@@ -118,6 +123,22 @@ class HcRepository(
     suspend fun traerConsultasRemotas(pacienteId: Id, medicoId: Id, especialidad: String): List<Consulta>? =
         backends[especialidad]?.traerConsultas(pacienteId, medicoId)
 
+    /** RF-60 (spec 102): el motivo de una lectura que falló, el de su backend (odontología tiene los suyos) o el de siempre. */
+    fun motivoDeLaLectura(especialidad: String, nombreHc: String, e: Throwable): MotivoHc =
+        backends[especialidad]?.motivoDeLaLectura(nombreHc, e) ?: com.salud360.core.data.hcgeneral.motivoDeLaLectura(nombreHc, e)
+
+    /**
+     * Al abrir la ficha del paciente: lee de la web, en paralelo, solo las HC de [historias] (código y nombre; las que el
+     * médico ve) que tienen API, y devuelve cómo terminó cada una con el motivo de su backend si falló ([motivoDeLaLectura]).
+     * Lo leído queda en la base (sin `dirty`, como siempre) y la ficha lo ve solo.
+     */
+    suspend fun traerConsultasDeLaFicha(pacienteId: Id, medicoId: Id, historias: List<Pair<String, String>>): List<LecturaDeLaFicha> =
+        leerHistoriasDeLaFicha(
+            paresALeer(historias, especialidadesConApi),
+            leer = { especialidad -> traerConsultasRemotas(pacienteId, medicoId, especialidad) },
+            motivo = { especialidad, nombre, e -> motivoDeLaLectura(especialidad, nombre, e).texto },
+        )
+
     /** true si esa especialidad sabe traer a pedido lo de la web ([Refrescable]): solo ahí la pantalla ofrece «Actualizar». */
     fun puedeActualizar(especialidad: String): Boolean = backends[especialidad] is Refrescable
 
@@ -187,6 +208,17 @@ class HcRepository(
     }
 
     /**
+     * El botón «Guardar» de la consulta (2026-12-05): una propia de la HC general se manda ya por su cola (`empujarYa`, el mismo envío de
+     * siempre), se espera y se dice cómo quedó. Las demás: «Guardado» (pediatría va por `HcApiSync`, que la pantalla llama aparte).
+     */
+    suspend fun enviarYa(consultaId: Id): ResultadoDeGuardar {
+        val cola = envio ?: return ResultadoDeGuardar.GUARDADO
+        val c = consulta(consultaId)?.takeIf { it.esPropiaDeLaGeneral() } ?: return ResultadoDeGuardar.GUARDADO
+        cola.empujarYa(c.id).join()
+        return resultadoDeLaHcGeneral(cola.estadoDeLaConsulta(c.id))
+    }
+
+    /**
      * «Reintentar» (RF-6, RF-30; spec 005, T37): pide a la cola que mande ya lo pendiente de [consultaId] y vuelva a incluir lo que la web
      * rechazó, con la misma clave y el mismo cuerpo. Sin lógica propia: la cola decide si la consulta es suya (propia y del médico de la sesión).
      * Sin cola no hace nada. Devuelve el trabajo, que termina con ese envío.
@@ -201,14 +233,43 @@ class HcRepository(
 
     // ---- consultas ----
 
+    /** Sin las que el backend de su HC oculta ([HcBackend.consultaVisible]; hoy, las de la 101 con la lectura de odontología). */
     fun observarConsultas(pacienteId: Id, especialidad: String): Flow<List<Consulta>> =
-        q.consultasDePaciente(pacienteId, especialidad).flujoLista { it.toModel() }
+        q.consultasDePaciente(pacienteId, especialidad).flujoLista { it.toModel() }.map { it.filter(::consultaVisible) }
 
     fun observarConsultasTodas(pacienteId: Id): Flow<List<Consulta>> =
-        q.consultasDePacienteTodas(pacienteId).flujoLista { it.toModel() }
+        q.consultasDePacienteTodas(pacienteId).flujoLista { it.toModel() }.map { it.filter(::consultaVisible) }
+
+    /** Spec 102 (RF-53): la consulta se lista y se puede abrir; `false` para las de la 101 con la lectura de odontología. */
+    fun consultaVisible(c: Consulta): Boolean = backends[c.especialidad]?.consultaVisible(c) ?: true
 
     fun observarConsulta(id: Id): Flow<Consulta?> = q.consultaPorId(id).flujoUno { it.toModel() }
     suspend fun consulta(id: Id): Consulta? = q.consultaPorId(id).uno { it.toModel() }
+
+    /**
+     * La consulta que abrió la pantalla, siguiendo a su reemplazo (bug del 2026-12-05): una consulta de odontología creada en el
+     * dispositivo (`odp-c…`) pasa a ser la de la web (`odw-c…`) cuando el motor confirma su alta, y la local queda borrada; sin esto la
+     * pantalla quedaba con la carga. Las demás, como [observarConsulta].
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observarConsultaVigente(id: Id): Flow<Consulta?> {
+        if (!esPropioOdontologia(id)) return observarConsulta(id)
+        val clave = PREFIJO_REEMPLAZO + id
+        return db.pacientesQueries.extrasConPrefijo(OdontologiaRepository.ESPECIALIDAD, clave).flujoLista { it.toModel() }
+            .map { extras -> extras.firstOrNull { it.clave == clave }?.valor?.takeIf { it.isNotBlank() } ?: id }
+            .distinctUntilChanged()
+            .flatMapLatest { observarConsulta(it) }
+    }
+
+    /** [consulta] siguiendo a su reemplazo, como [observarConsultaVigente]. */
+    suspend fun consultaVigente(id: Id): Consulta? {
+        consulta(id)?.let { return it }
+        if (!esPropioOdontologia(id)) return null
+        val clave = PREFIJO_REEMPLAZO + id
+        val nueva = db.pacientesQueries.extrasConPrefijo(OdontologiaRepository.ESPECIALIDAD, clave).lista { it.toModel() }
+            .firstOrNull { it.clave == clave }?.valor?.takeIf { it.isNotBlank() } ?: return null
+        return consulta(nueva)
+    }
     suspend fun ultimaConsulta(pacienteId: Id, especialidad: String): Consulta? = q.ultimaConsulta(pacienteId, especialidad).uno { it.toModel() }
 
     /**

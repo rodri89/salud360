@@ -1,5 +1,6 @@
 package com.salud360.features.pacientes
 
+import com.salud360.core.data.repos.textoSinConsultasEnLaFicha
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -314,10 +315,12 @@ fun PacienteDetalleScreen(
     onVerConsulta: (Consulta) -> Unit,
     onNuevoTurno: (() -> Unit)?,
     onVolver: () -> Unit,
-    vm: PacienteDetalleViewModel = koinViewModel(key = "paciente-$pacienteId") { parametersOf(pacienteId, medicoId) },
+    vm: PacienteDetalleViewModel = koinViewModel(key = "paciente-$pacienteId") { parametersOf(pacienteId, medicoId, especialidadesDisponibles) },
 ) {
     val paciente by vm.paciente.collectAsState()
     val consultas by vm.consultas.collectAsState()
+    val motivos by vm.motivos.collectAsState()
+    val leyendo by vm.leyendo.collectAsState()
     val turnos by vm.turnos.collectAsState()
     // Mientras la base responde se muestra el indicador; si el id no existe, un aviso en vez de una pantalla en blanco.
     val p = paciente ?: run {
@@ -387,7 +390,9 @@ fun PacienteDetalleScreen(
                     especialidadesDisponibles.forEach { (codigo, nombre) -> PillButton(nombre, onClick = { onAbrirHc(codigo) }) }
                 }
             }
-            if (consultas.isEmpty()) Text("Sin consultas registradas", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Por qué no llegó una HC (nombrándola); con un motivo a la vista, la lista vacía no dice «sin consultas».
+            motivos.forEach { Text(it, color = Salud360Colors.Danger, style = MaterialTheme.typography.bodyMedium) }
+            if (consultas.isEmpty()) textoSinConsultasEnLaFicha(motivos, leyendo)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             consultas.take(10).forEach { c ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(c.fecha.toDisplay(), fontWeight = FontWeight.SemiBold, modifier = Modifier.width(100.dp))

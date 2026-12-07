@@ -1,5 +1,8 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.admin.mismoTurnos
+import com.salud360.core.data.admin.fusionarDelInicioDeSesion
+import com.salud360.core.data.admin.VigenciaDelCatalogo
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.hcgeneral.codigoHcPorNombre
 import com.salud360.core.data.hcgeneral.normalizarCodigoHc
@@ -31,7 +34,18 @@ import kotlinx.datetime.DayOfWeek
  * historias clínicas habilitadas las manda turnos y solo se conservan si el servidor no informa el campo. Réplica en el cliente de `TurnosBridge` (server),
  * sin el registro de cambios de sincronización entre dispositivos (eso requiere el servidor propio).
  */
-class TurnosImportador(private val db: Salud360Db) {
+class TurnosImportador(
+    private val db: Salud360Db,
+    /** Spec 007 (RF-5): la vigencia de los catálogos del administrador, para saber si lo que llega ya es vigente. */
+    private val vigencia: VigenciaDelCatalogo? = null,
+    /** El turnos actual (su URL): lo vigente de otro turnos no cuenta como vigente. */
+    private val turnosActual: String? = null,
+) {
+    private fun vigente(catalogo: VigenciaDelCatalogo.Catalogo, id: String): Boolean {
+        val v = vigencia?.vigencia(catalogo) ?: return false
+        return mismoTurnos(v.origen, turnosActual) && id in v.ids
+    }
+
     /** Importa el perfil que devolvió turnosonlinebb. Devuelve el usuario local. */
     suspend fun importar(p: TobbPerfil): Usuario {
         val rol = when (p.rol) { "admin" -> Rol.ADMIN; "medico" -> Rol.MEDICO; "secretaria" -> Rol.SECRETARIA; else -> throw IllegalStateException("Rol desconocido: ${p.rol}") }
@@ -103,7 +117,9 @@ class TurnosImportador(private val db: Salud360Db) {
     private suspend fun importarConsultorio(c: TobbConsultorio): String {
         val id = "tobb-c${c.id}"
         val previo = db.turnosQueries.consultorioPorId(id).uno { it.toModel() }
-        val consultorio = Consultorio(id, c.nombre.ifBlank { previo?.nombre ?: "Consultorio ${c.id}" }, c.direccion ?: "", c.telefono ?: "", previo?.foto, previo?.colorPrimario, previo?.colorSecundario, true)
+        val informado = Consultorio(id, c.nombre.ifBlank { previo?.nombre ?: "Consultorio ${c.id}" }, c.direccion ?: "", c.telefono ?: "", previo?.foto, previo?.colorPrimario, previo?.colorSecundario, true)
+        // Spec 007 (RF-5): no cambia el estado de lo conocido (antes lo dejaba activo); si es vigente, tampoco sus datos.
+        val consultorio = fusionarDelInicioDeSesion(previo, informado, vigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, id))
         db.turnosQueries.upsertConsultorio(consultorio.toRow(ahoraMillis(), dirty = false))
         return id
     }
@@ -111,7 +127,11 @@ class TurnosImportador(private val db: Salud360Db) {
     private suspend fun importarEspecialidad(tobbId: Long, nombre: String?): String {
         val id = "tobb-e$tobbId"
         val previa = db.authQueries.especialidadPorId(id).uno { it.toModel() }
-        val esp = EspecialidadTurnos(id, nombre?.ifBlank { null } ?: previa?.nombre ?: "Especialidad $tobbId", codigoHc = normalizarCodigoHc(previa?.codigoHc) ?: codigoHcPorNombre(nombre), color = previa?.color, activo = true)
+        val informada = EspecialidadTurnos(id, nombre?.ifBlank { null } ?: previa?.nombre ?: "Especialidad $tobbId", codigoHc = normalizarCodigoHc(previa?.codigoHc) ?: codigoHcPorNombre(nombre), color = previa?.color, activo = true)
+        // Spec 007 (RF-5): no reactiva lo conocido (antes lo dejaba activo); si es vigente, tampoco cambia el nombre. El código
+        // de HC se completa como siempre.
+        val esp = fusionarDelInicioDeSesion(previa, informada, vigente(VigenciaDelCatalogo.Catalogo.ESPECIALIDADES, id))
+            .copy(codigoHc = informada.codigoHc)
         db.authQueries.upsertEspecialidad(esp.toRow(ahoraMillis(), dirty = false))
         return id
     }

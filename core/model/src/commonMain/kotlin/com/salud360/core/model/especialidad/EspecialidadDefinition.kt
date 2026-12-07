@@ -43,6 +43,18 @@ data class EspecialidadDefinition(
      * muestran solo para leer (HC general: frecuencia cardíaca y circunferencia abdominal de la clínica de antes).
      */
     val examenFisicoSoloLectura: Set<CampoExamenFisico> = emptySet(),
+    /**
+     * Las secciones son del paciente y se editan desde cualquier consulta, también una anterior o cerrada (odontología, spec
+     * 101, RF-6b): en esas consultas la cabecera muestra el indicador de guardado («Guardado» / «Error al guardar») en lugar del
+     * candado. Las demás HC lo dejan en `false` y su cabecera no cambia.
+     */
+    val seccionesEditablesEnLectura: Boolean = false,
+    /**
+     * Spec 102 (RF-50, RF-50b): si no es nulo, cuando esta HC se lee de la web (tiene backend que lee de la web) **toda** pasa a
+     * solo lectura —cabecera con candado y «Solo lectura» en cualquier consulta, secciones sin carga— y este texto se muestra
+     * debajo de la cabecera. Hoy solo odontología. Nulo por defecto: las demás HC no cambian.
+     */
+    val avisoSoloLecturaConLaWeb: String? = null,
 ) {
     fun tipoConsulta(codigo: String): TipoConsultaDef? = tiposConsulta.firstOrNull { it.codigo == codigo }
     fun seccion(id: String): SeccionDef? = secciones.firstOrNull { it.id == id }
