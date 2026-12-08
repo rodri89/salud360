@@ -94,6 +94,8 @@ fun iconoTipoConsulta(nombre: String): ImageVector = when (nombre) {
  * decide una sola vez qué hacer (`alLlegarConNuevaConsulta`: elegir el tipo, crearla si hay un único tipo, o nada si ya
  * hay una en curso) y se avisa con [onNuevaConsultaAtendida] para que quien la dio la apague. No viaja en la ruta, para
  * que recargar la página no cree una consulta sola.
+ *
+ * [fichaGemela]: el paciente tiene otras fichas de esta HC y se está viendo la elegida (spec 009, RF-18): cartel con «Cambiar».
  */
 @Composable
 fun HistoriaClinicaScreen(
@@ -104,6 +106,7 @@ fun HistoriaClinicaScreen(
     onVolver: () -> Unit,
     iniciarNueva: Boolean = false,
     onNuevaConsultaAtendida: () -> Unit = {},
+    fichaGemela: FichaEnPantalla? = null,
     vm: HistoriaClinicaViewModel = koinViewModel(key = "hc-$pacienteId-$especialidad") { parametersOf(pacienteId, especialidad, medicoId) },
 ) {
     val paciente by vm.paciente.collectAsState()
@@ -160,6 +163,7 @@ fun HistoriaClinicaScreen(
                 }
             }
         }
+        fichaGemela?.let { CartelDeFichaElegida(vm.nombre, it) }
 
         if (pendientes.isNotEmpty()) SectionCard("Pendientes", icon = Icons.Default.NotificationsActive) {
             pendientes.forEach { p -> p.texto.lines().filter { it.isNotBlank() }.forEach { Text("• $it", color = Salud360Colors.Danger) } }

@@ -148,7 +148,11 @@ cualquier perfil, incluido el médico que trabaja solo con la historia clínica 
 - RF-37: CUANDO llega en la cartera un paciente que la web tiene vinculado con turnosonlinebb, EL SISTEMA lo
   guarda como el mismo paciente que llega de turnosonlinebb (una sola ficha en la app, aunque esté en la cartera de
   dos historias clínicas); SI no tiene ese vínculo, ENTONCES EL SISTEMA lo guarda con un id propio de esa historia
-  clínica, siempre el mismo, y no lo empareja por documento.
+  clínica, siempre el mismo, y no lo empareja por documento. [modificado por la 009: se une por DNI válido cuando es
+  seguro. Texto vigente: «CUANDO llega en la cartera un paciente que la web tiene vinculado con turnosonlinebb, EL
+  SISTEMA lo guarda como el mismo paciente que llega de turnosonlinebb; SI no tiene ese vínculo, ENTONCES EL SISTEMA lo
+  une por DNI según la spec 009 (RF-1 a RF-5) y, si no hay con quién unirlo, lo guarda con un id propio de esa historia
+  clínica, siempre el mismo.»]
 
 ## Requisitos no funcionales
 - Lo que el médico hace en la app no cambia lo que tiene abierto en la web en ese momento.
@@ -162,6 +166,7 @@ cualquier perfil, incluido el médico que trabaja solo con la historia clínica 
   cartera, la otra se muestra igual (RF-9).
 - Paciente que está en la cartera de clínica y en la de pediatría: una sola ficha en la app si alguna de las dos
   webs lo tiene vinculado con turnosonlinebb; si ninguna, quedan dos (RF-37: no se adivina por documento).
+  [modificado por la 009: se une por DNI válido cuando es seguro]
 - Secretaria que abre la lista de un médico, o el administrador: no se trae la cartera de la web ni se muestra un
   motivo (RF-8).
 - Dos hermanos con el mismo documento (el del padre o la madre) y la misma fecha de nacimiento (mellizos): el
@@ -455,6 +460,7 @@ aprobación aparte (decisión D3 de abajo).
 - P8. La cartera solo se trae para el médico de la sesión y solo de las historias clínicas que tiene habilitadas
   (RF-8): con el arreglo de RF-9, pedirla de más mostraría "no habilitada" o "sin permiso" a quien no corresponde.
 - P9. Sin unificar por documento a un paciente que está en dos carteras sin vínculo con turnosonlinebb (RF-37).
+  [modificado por la 009: se une por DNI válido cuando es seguro]
 
 ## Decidido (2026-10-19, aprobación de la parte 1)
 - PD1. Pediatría tiene en producción los mismos dos agujeros que no se copian (P4: elegir cualquier ficha; P6:

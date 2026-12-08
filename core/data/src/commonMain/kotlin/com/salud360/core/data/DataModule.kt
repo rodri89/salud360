@@ -36,12 +36,15 @@ import com.salud360.core.data.repos.HcRepository
 import com.salud360.core.data.repos.OdontologiaBackend
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
+import com.salud360.core.data.repos.EleccionDeFicha
+import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.PerfilesHcRepository
 import com.salud360.core.data.repos.TurnosPorConsulta
 import com.salud360.core.data.repos.RecordarIngreso
 import com.salud360.core.data.repos.RevocaSesion
 import com.salud360.core.data.repos.TurnosRepository
+import com.salud360.core.data.repos.UnificadorDePacientes
 import com.salud360.core.data.sync.HcApiSync
 import com.salud360.core.data.sync.HcClinicaEnvio
 import com.salud360.core.data.sync.ObservadorDeConexion
@@ -142,7 +145,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // Spec 008 (RF-29): solo lo del médico de la sesión (pediatría). Se pregunta al enviar.
     single {
         val auth = lazy { get<AuthRepository>() }
-        HcApiSync(get(), get<HcBackends>().porEspecialidad, get(), medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) })
+        HcApiSync(get(), get<HcBackends>().porEspecialidad, get(), medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) }, enUso = get())
     }
     // El observador de conexión (spec 005, T31, RF-57): lo aporta cada plataforma con `ObservadorDeConexionDelSistema` (como `ArchivoStore`)
     // y `App` lo conecta con la cola de envío cuando hay sesión.
@@ -165,6 +168,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             // `ArchivoStore` (como para `HcApiSync`): `getOrNull` deja el módulo armable sin él (los tests que no lo registran).
             adjuntos = get<HcApiClients>().porEspecialidad[CodigosHc.GENERAL]?.let { ClinicaAdjuntosApiRemota(it) },
             archivos = getOrNull<ArchivoStore>(),
+            enUso = get(),
         )
     }
     // `alCerrarSesion`: al cerrar sesión, los pedidos de enfermedades que ya salieron no reescriben la copia (E12).
@@ -204,6 +208,12 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
         ).also { r -> clientes.values.forEach { it.alRechazarLicencia = r::alRechazarLicencia } }
     }
     single { PacientesRepository(get()) }
+    // Spec 009: quién está en uso (consulta abierta o envío en curso) y la unión de registros de la misma persona, solo en el
+    // dispositivo. Los datos sin enviar de una HC con API (las de `HcBackends`) y sin su ficha frenan la unión (RF-10b).
+    single { PacientesEnUso() }
+    single { UnificadorDePacientes(get(), get(), get(), especialidadesConApi = get<HcBackends>().porEspecialidad.keys) }
+    // Spec 009 (RF-16, RF-18): qué ficha gemela se abre y la elegida por médico en este dispositivo.
+    single { EleccionDeFicha(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
     single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
     // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
@@ -218,6 +228,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             archivos = getOrNull<ArchivoStore>(),
             // Spec 008 (RF-29): solo lo del médico de la sesión. Se pregunta al enviar: la sesión cambia con cada ingreso.
             medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) },
+            enUso = get(),
         )
     }
     single {

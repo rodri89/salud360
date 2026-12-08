@@ -260,6 +260,75 @@ class DeudoresRepositoryTest {
         nadaDirty()
     }
 
+    // ---------- Con la unión de la spec 009 (RF-9, RF-22) ----------
+
+    private suspend fun Contexto.satelite(id: Id, principal: Id) =
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(id, EXTRA_UNION, EXTRA_GEMELA_DE, principal).toRow(0, dirty = false))
+
+    private val conGemelas = DeudoresDto(
+        listOf(
+            DeudorDto(5, "PRUEBA", "ANA", "99000602", "", "1300.50", "2026-10-05"),
+            DeudorDto(6, "PRUEBA", "ANITA", "99000602", "", "200.00", "2026-11-01"),
+            DeudorDto(4, "PRUEBA B", "UNO", "99000601", "2910000000", "700.00", null),
+        ),
+        cantidad = 3, total = "2200.50",
+    )
+
+    @Test
+    fun el_principal_y_su_satelite_van_en_una_fila_con_el_total_sumado() = conRepo {
+        paciente("p-1", "99000602", ficha = 5)
+        paciente("hc-odontologia-p6", "99000602", ficha = 6)
+        satelite("hc-odontologia-p6", "p-1")
+        web.respuesta = { conGemelas }
+        repo.traer(medico)
+        val l = repo.estado(medico).first().listado!!
+        assertEquals(listOf(5L to 150050L, 4L to 70000L), l.deudores.map { it.fichaId to it.saldo })
+        assertEquals(2, l.cantidad, "la cantidad coincide con las filas")
+        assertEquals(220050L, l.total)
+        assertEquals(3, DeudoresGuardados(almacen, "http://localhost:8888/odontologia").leer(medico)!!.deudores.size, "se guarda lo que mandó la web")
+        nadaDirty()
+    }
+
+    @Test
+    fun el_guardado_tambien_se_muestra_en_una_fila_aunque_no_se_pida_de_nuevo() = conRepo {
+        web.respuesta = { conGemelas }
+        repo.traer(medico)
+        assertEquals(3, repo.estado(medico).first().listado!!.deudores.size, "todavía no son la misma persona")
+        // Después se unen (la ficha 6 queda como satélite) y se vuelve a la pantalla antes del minuto.
+        paciente("p-1", "99000602", ficha = 5)
+        paciente("hc-odontologia-p6", "99000602", ficha = 6)
+        satelite("hc-odontologia-p6", "p-1")
+        repo.alVolver(medico)
+        assertEquals(1, web.pedidos)
+        assertEquals(listOf(5L, 4L), repo.estado(medico).first().listado!!.deudores.map { it.fichaId })
+    }
+
+    @Test
+    fun la_marca_de_un_satelite_se_ve_en_la_fila_del_principal() = conRepo {
+        paciente("p-1", "99000602", ficha = 5)
+        paciente("hc-odontologia-p6", "99000602", ficha = 6)
+        satelite("hc-odontologia-p6", "p-1")
+        consulta("odw-c43", "hc-odontologia-p6", "2026-11-20")
+        trabajo("odw-t26", "hc-odontologia-p6", medico)
+        cola.guardar(envio("k1", "hc-odontologia-p6", "odw-t26"))
+        assertTrue(5L in repo.observarMarcas(medico).first())
+    }
+
+    @Test
+    fun abrir_un_deudor_cuya_copia_propia_se_absorbio_va_al_registro_que_quedo() = conRepo {
+        // Dos pacientes de la app con el DNI (no se empareja con ninguno) y la copia propia de la ficha 4 ya absorbida en p-a.
+        paciente("p-a", "99000601")
+        paciente("p-b", "99000601")
+        paciente("hc-odontologia-p4", "99000601")
+        PacientesRepository(db).absorber("hc-odontologia-p4", "p-a")
+
+        assertEquals(DestinoDeudor.Hc("p-a"), repo.abrir(deudor(4, "99000601"), medico))
+        assertNull(db.pacientesQueries.pacientePorId("hc-odontologia-p4").lista { it }.firstOrNull(), "no revive")
+        assertEquals(4L, extraFicha("p-a"))
+        assertNotNull(db.pacientesQueries.vinculo(medico, "p-a").lista { it }.singleOrNull())
+        nadaDirty()
+    }
+
     // ---------- Volver y marcas (RF-33, RF-34) ----------
 
     private fun envio(clave: String, p: Id, dato: Id, estado: EstadoEnvioOdontologia = EstadoEnvioOdontologia.Pendiente) =

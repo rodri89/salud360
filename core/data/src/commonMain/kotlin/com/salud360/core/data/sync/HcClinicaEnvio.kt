@@ -43,6 +43,7 @@ import com.salud360.core.data.network.hc.TIPO_ADJUNTO_DOCUMENTO
 import com.salud360.core.data.repos.EnvioDeConsultas
 import com.salud360.core.data.repos.EstadosDeEnvio
 import com.salud360.core.data.repos.LoEnviadoGuardado
+import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.repos.MarcasDeLaWeb
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.TurnosPorConsulta
@@ -175,6 +176,8 @@ open class HcClinicaEnvio(
     private val adjuntos: ClinicaAdjuntosApi? = null,
     /** De dónde salen los bytes de un documento (`rutaLocal` de la fila). Sin él no se puede subir nada de E4. */
     private val archivos: ArchivoStore? = null,
+    /** Spec 009 (RF-30): el paciente queda «en uso» mientras se envía su consulta, así no se une a mitad del envío. */
+    private val enUso: PacientesEnUso? = null,
 ) : EnvioDeConsultas {
     private val log = Logger.withTag("HcClinicaEnvio")
     private val hq get() = db.historiaClinicaQueries
@@ -370,7 +373,10 @@ open class HcClinicaEnvio(
 
     private suspend fun enviarDeAUno(consultaId: Id) {
         conTurno(consultaId) {
+            var paciente: Id? = null
             try {
+                paciente = enUso?.let { hq.consultaPorId(consultaId).uno { it.paciente_id } }
+                paciente?.let { enUso?.marcar(it) }
                 enviar(consultaId)
             } catch (e: CancellationException) {
                 throw e
@@ -380,6 +386,8 @@ open class HcClinicaEnvio(
                 // No se rinde: se vuelve a intentar con la misma espera que una causa pasajera.
                 log.w { "no se pudo terminar el envío de la consulta $consultaId: ${e.message}" }
                 programarReintento(consultaId, EstadoEnvio.EnEspera(CausaEnEspera.SERVIDOR, e.message.orEmpty()))
+            } finally {
+                paciente?.let { enUso?.desmarcar(it) }
             }
         }
     }

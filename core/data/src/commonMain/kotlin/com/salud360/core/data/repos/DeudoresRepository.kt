@@ -15,6 +15,7 @@ import com.salud360.core.data.odontologia.DeudoresGuardados
 import com.salud360.core.data.odontologia.EnvioOdontologia
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
 import com.salud360.core.data.odontologia.ListadoDeDeudores
+import com.salud360.core.data.odontologia.agruparDeudores
 import com.salud360.core.data.odontologia.PREFIJO_COLA_ODONTOLOGIA
 import com.salud360.core.data.odontologia.filaEsDelMedico
 import com.salud360.core.data.odontologia.hayCambiosSinEnviar
@@ -25,6 +26,7 @@ import com.salud360.core.data.odontologia.seConfirmoAlgunTrabajo
 import com.salud360.core.data.odontologia.ultimaConsultaDelDeudor
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
+import com.salud360.core.model.pacientes.PacienteExtra
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,6 +96,8 @@ class DeudoresRepository(
      */
     suspend fun traer(medicoId: Id, forzado: Boolean = false) {
         delMedico(medicoId)
+        // Lo guardado también en una fila por paciente, aunque no se pida de nuevo (las uniones pueden ser posteriores).
+        _estado.value.listado?.let { l -> agrupar(l).takeIf { it != l }?.let { a -> _estado.update { it.copy(listado = a) } } }
         val t = ahora()
         if (!puedePedirDeudores(ultimoPedido, t, forzado)) return
         ultimoPedido = t
@@ -101,8 +105,9 @@ class DeudoresRepository(
         try {
             val listado = listadoDeLaWeb(api.deudores(), t)
                 ?: throw TobbException(0, "respuesta", "La web mandó un listado de deudores que no se entiende")
+            // Se guarda lo que mandó la web; se muestra una fila por paciente (spec 009, RF-22).
             guardados.guardar(medicoId, listado)
-            _estado.value = EstadoDeudores(medicoId, listado)
+            _estado.value = EstadoDeudores(medicoId, agrupar(listado))
         } catch (e: CancellationException) {
             _estado.update { it.copy(cargando = false) }
             throw e
@@ -139,6 +144,20 @@ class DeudoresRepository(
         return ultima?.let { DestinoDeudor.Consulta(pacienteId, it) } ?: DestinoDeudor.Hc(pacienteId)
     }
 
+    /** Spec 009 (RF-22): el principal y sus satélites (fichas gemelas) en una fila ([agruparDeudores]). */
+    private suspend fun agrupar(listado: ListadoDeDeudores): ListadoDeDeudores {
+        val (registroDeFicha, principalDe) = gruposDeFichas()
+        return agruparDeudores(listado, registroDeFicha, principalDe)
+    }
+
+    /** Ficha de odontología → registro vinculado (no borrado), y satélite → principal. */
+    private suspend fun gruposDeFichas(): Pair<Map<Long, Id>, Map<Id, Id>> {
+        val q = db.pacientesQueries
+        val vivos = q.pacientes().lista { it.id }.toSet()
+        return registrosDeFichas(q.extrasConPrefijo(ESPECIALIDAD, PacientesHcRepository.EXTRA_HC_PACIENTE_ID).lista { it.toModel() }, vivos) to
+            principales(q.satelites().lista { it.paciente_id to it.valor }, vivos)
+    }
+
     private suspend fun ultimaConsulta(pacienteId: Id, medicoId: Id): Id? {
         val consultas = db.historiaClinicaQueries.consultasDePaciente(pacienteId, ESPECIALIDAD).lista { it.toModel() }
         val extras = db.pacientesQueries.extrasDePaciente(pacienteId, ESPECIALIDAD).lista { it.toModel() }
@@ -154,10 +173,18 @@ class DeudoresRepository(
         return combine(
             q.extrasConPrefijo(ESPECIALIDAD, "$PREFIJO_COLA_ODONTOLOGIA%").flujoLista { it.toModel().pacienteId },
             q.extrasConPrefijo(ESPECIALIDAD, PacientesHcRepository.EXTRA_HC_PACIENTE_ID).flujoLista { it.toModel() },
-        ) { conEnvios, vinculos ->
-            conEnvios.toSet().filter { conCambiosSinEnviar(it, medicoId) }.flatMap { p ->
+            q.satelites().flujoLista { it.paciente_id to it.valor },
+        ) { conEnvios, vinculos, satelites ->
+            val marcadas = conEnvios.toSet().filter { conCambiosSinEnviar(it, medicoId) }.flatMap { p ->
                 vinculos.filter { it.pacienteId == p && it.clave == PacientesHcRepository.EXTRA_HC_PACIENTE_ID }.mapNotNull { it.valor.toLongOrNull() }
             }.toSet()
+            // Spec 009: la fila de un principal y sus satélites es una sola, con la ficha de cualquiera de ellos.
+            val vivos = q.pacientes().lista { it.id }.toSet()
+            val registroDeFicha = registrosDeFichas(vinculos, vivos)
+            val principalDe = principales(satelites, vivos)
+            fun grupo(ficha: Long): Id? = registroDeFicha[ficha]?.let { principalDe[it] ?: it }
+            val gruposMarcados = marcadas.mapNotNull(::grupo).toSet()
+            marcadas + registroDeFicha.keys.filter { grupo(it) in gruposMarcados }
         }.distinctUntilChanged()
     }
 
@@ -174,6 +201,14 @@ class DeudoresRepository(
 
     private companion object {
         const val ESPECIALIDAD = OdontologiaRepository.ESPECIALIDAD
+
+        fun registrosDeFichas(vinculos: List<PacienteExtra>, vivos: Set<Id>): Map<Long, Id> =
+            vinculos.filter { it.clave == PacientesHcRepository.EXTRA_HC_PACIENTE_ID && it.pacienteId in vivos }
+                .mapNotNull { v -> v.valor.toLongOrNull()?.let { it to v.pacienteId } }
+                .groupBy({ it.first }, { it.second }).mapValues { (_, ids) -> ids.min() }
+
+        fun principales(satelites: List<Pair<Id, Id>>, vivos: Set<Id>): Map<Id, Id> =
+            satelites.filter { (s, p) -> s in vivos && p in vivos }.toMap()
         val DEL_TRABAJO = setOf(AccionOdontologia.TRABAJO_ALTA, AccionOdontologia.TRABAJO_EDITAR, AccionOdontologia.TRABAJO_BAJA)
     }
 }

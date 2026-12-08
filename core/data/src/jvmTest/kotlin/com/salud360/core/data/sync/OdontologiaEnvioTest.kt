@@ -711,4 +711,40 @@ class OdontologiaEnvioTest {
         assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_FALTA_EL_MEDICO, porPermiso = true), cola.envios(paciente).single().estado)
         assertEquals("falta el médico que lo cargó", MOTIVO_FALTA_EL_MEDICO)
     }
+
+    // ---------- Spec 009 (RF-9, RF-10): la cola de un registro absorbido ----------
+
+    @Test
+    fun la_cola_de_un_registro_absorbido_sale_una_vez_y_a_nombre_del_que_queda() = runTest {
+        val absorbido = "p0"
+        preparar()
+        db.pacientesQueries.upsertPaciente(Paciente(id = absorbido, dni = "99000123", nombre = "Ana", apellido = "Prueba").toRow(1, dirty = false))
+        // La consulta del dispositivo y lo que cuelga de ella eran del registro que se absorbe.
+        hq.upsertConsulta(Consulta(odp, absorbido, medico, OdontologiaRepository.ESPECIALIDAD, OdontologiaBackend.TIPO_CONSULTA, LocalDate(2026, 11, 22), EstadoConsulta.CERRADA).toRow(1, dirty = false))
+        cola.sumar(EnvioOdontologia("k-consulta", AccionOdontologia.CONSULTA_ALTA, absorbido, odp, null, emptyMap(), 1))
+        cola.sumar(EnvioOdontologia("k-alerta", AccionOdontologia.ALERTA, absorbido, IdsOdontologiaWeb.alerta(ficha), odp, mapOf("alerta" to "si", "alerta_descripcion" to "", "version" to ""), 2))
+
+        com.salud360.core.data.repos.PacientesRepository(db).absorber(absorbido, paciente)
+
+        assertEquals(listOf(paciente, paciente), cola.envios(paciente).map { it.pacienteId })
+        assertEquals(emptyList(), cola.envios(absorbido))
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val guardados = db.pacientesQueries.extrasDePaciente(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it.toModel() }
+            .filter { it.clave.startsWith(com.salud360.core.data.odontologia.PREFIJO_COLA_ODONTOLOGIA) }
+        assertEquals(listOf(paciente, paciente), guardados.map { json.decodeFromString(EnvioOdontologia.serializer(), it.valor).pacienteId }, "el JSON también se pasó")
+
+        val m = motor()
+        m.enviar(paciente)
+        assertEquals(listOf("consulta 7", "alerta si 45"), api.pedidos)
+        assertEquals(emptyList(), cola.envios(paciente), "confirmado: sale de la cola")
+        assertEquals(emptyList(), cola.envios(absorbido), "nada vuelve al absorbido")
+        assertEquals(paciente, hq.consultaPorId(IdsOdontologiaWeb.consulta(webC)).lista { it.toModel() }.single().pacienteId)
+        assertEquals(emptyList(), hq.consultasDePacienteTodas(absorbido).lista { it.id })
+        assertEquals(emptyList(), hq.registrosDePacienteTodos(absorbido, OdontologiaRepository.ESPECIALIDAD).lista { it.id })
+        assertEquals(emptyList(), db.pacientesQueries.extrasDePaciente(absorbido, OdontologiaRepository.ESPECIALIDAD).lista { it.clave })
+
+        m.enviar(paciente, conPermisos = true)
+        m.enviar(absorbido, conPermisos = true)
+        assertEquals(listOf("consulta 7", "alerta si 45"), api.pedidos, "no se manda dos veces")
+    }
 }

@@ -11,6 +11,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.salud360.core.data.repos.datosPersonalesVisibles
+import com.salud360.core.data.repos.muestraDatosDePediatria
 import com.salud360.core.model.especialidad.EspecialidadDefinition
 import com.salud360.core.model.pacientes.Paciente
 import com.salud360.core.ui.components.LabelValue
@@ -20,9 +22,15 @@ import com.salud360.features.hc.SeccionContext
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
-/** Pestaña "Datos": ficha del paciente en solo lectura + campos extra de la especialidad (editables). */
+/**
+ * Pestaña "Datos": ficha del paciente en solo lectura + campos extra de la especialidad (editables). Padre, madre, sus
+ * teléfonos y hermanos solo con pediatría entre las [historiasClinicas] de la sesión (spec 009, RF-26b, D8): la ficha unida
+ * los puede traer de la cartera de pediatría aunque la consulta sea de otra HC.
+ */
 @Composable
-fun DatosPacienteSeccion(p: Paciente, def: EspecialidadDefinition, ctx: SeccionContext) {
+fun DatosPacienteSeccion(paciente: Paciente, def: EspecialidadDefinition, ctx: SeccionContext, historiasClinicas: List<String>) {
+    val conDatosDePediatria = muestraDatosDePediatria(historiasClinicas)
+    val p = datosPersonalesVisibles(paciente, historiasClinicas)
     val pacientes = koinInject<com.salud360.core.data.repos.PacientesRepository>()
     val extras by pacientes.observarExtras(p.id, def.codigo).collectAsState(emptyMap())
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -52,9 +60,11 @@ fun DatosPacienteSeccion(p: Paciente, def: EspecialidadDefinition, ctx: SeccionC
                 LabelValue("N° afiliado / plan", listOf(p.numeroAfiliadoOpcional, p.obraSocialPlanOpcional).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
             }
             if (p.nombreMadre.isNotBlank() || p.nombrePadre.isNotBlank() || p.cantidadHermanos != null || p.nombreFamiliar.isNotBlank()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LabelValue("Madre", listOf(p.nombreMadre, p.telefonoMadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
-                LabelValue("Padre", listOf(p.nombrePadre, p.telefonoPadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
-                LabelValue("Hermanos", p.cantidadHermanos?.toString() ?: "", Modifier.weight(0.6f))
+                if (conDatosDePediatria) {
+                    LabelValue("Madre", listOf(p.nombreMadre, p.telefonoMadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
+                    LabelValue("Padre", listOf(p.nombrePadre, p.telefonoPadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
+                    LabelValue("Hermanos", p.cantidadHermanos?.toString() ?: "", Modifier.weight(0.6f))
+                }
                 LabelValue("Familiar", listOf(p.nombreFamiliar, p.telefonoFamiliar).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
             }
             if (def.fichaExtra.isNotEmpty()) {

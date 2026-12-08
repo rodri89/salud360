@@ -109,6 +109,8 @@ fun ConsultaScreen(
     medicoId: Id,
     onCerrada: () -> Unit,
     onVolver: () -> Unit,
+    /** Las HC que ve la sesión (`historiasClinicasVisibles`): deciden qué datos personales muestra la pestaña «Datos» (RF-26b). */
+    historiasClinicas: List<String>,
     vm: ConsultaViewModel = koinViewModel(key = "consulta-$consultaId") { parametersOf(consultaId, medicoId) },
 ) {
     val uiActual by vm.ui.collectAsState()
@@ -299,7 +301,7 @@ fun ConsultaScreen(
                     }
                     val actual = agrupadas[i]
                     if (actual.id == SeccionesComunes.DATOS_PACIENTE) {
-                        CompositionLocalProvider(LocalSeccionEnPestania provides true) { DatosPacienteSeccion(ui.paciente!!, def, ctx) }
+                        CompositionLocalProvider(LocalSeccionEnPestania provides true) { DatosPacienteSeccion(ui.paciente!!, def, ctx, historiasClinicas) }
                         // Spec 003 (RF-6, RF-7): las enfermedades del paciente cuando la sección no se muestra, solo HC general y médico.
                         if (vm.enfermedadesEnDatos(ui)) EnfermedadesEnDatos(ctx)
                         SoloLecturaFueraDelPerfil(ui.fueraDelPerfil.enDatos, ctxLectura, registry, valores)
@@ -320,7 +322,7 @@ fun ConsultaScreen(
                     val actual = pestanias[pestania.coerceIn(0, pestanias.lastIndex)]
                     // Dentro de una pestaña, una sección sin datos en modo lectura muestra un aviso en lugar de desaparecer.
                     CompositionLocalProvider(LocalSeccionEnPestania provides true) {
-                        if (actual.id == SeccionesComunes.DATOS_PACIENTE) DatosPacienteSeccion(ui.paciente!!, def, ctx) else RenderSeccion(actual, ctx, registry, valores)
+                        if (actual.id == SeccionesComunes.DATOS_PACIENTE) DatosPacienteSeccion(ui.paciente!!, def, ctx, historiasClinicas) else RenderSeccion(actual, ctx, registry, valores)
                     }
                     // HC general sin perfil o "HC digitalizada": la única pestaña es "Datos". Ahí también van las enfermedades del
                     // paciente (RF-6: el médico sin perfil no tiene la sección), antes de lo de fuera del perfil.

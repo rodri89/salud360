@@ -119,6 +119,19 @@ class ColaOdontologiaTest {
     }
 
     @Test
+    fun el_paciente_de_un_envio_es_el_de_su_fila_aunque_el_json_nombre_a_otro() = conBase { db ->
+        // Spec 009 (RF-9, RF-10): una fila que pasó a otro registro con el JSON del absorbido es de quien la tiene.
+        db.preparar()
+        val fila = filaDeEnvio(envio("k1", AccionOdontologia.ALERTA, "odw-alerta-1", 1, paciente = "p2")).copy(pacienteId = "p1")
+        db.pacientesQueries.upsertPacienteExtra(fila.toRow(1, dirty = false))
+        val cola = ColaOdontologia(db) { 100L }
+        assertEquals(listOf("p1"), cola.envios("p1").map { it.pacienteId })
+        cola.actualizar("p1", "k1") { it.copy(intentos = 1) }
+        assertEquals(emptyList(), cola.envios("p2"), "reescribirlo no lo devuelve al otro registro")
+        assertEquals(listOf("p1" to 1), cola.envios("p1").map { it.pacienteId to it.intentos })
+    }
+
+    @Test
     fun una_fila_de_la_cola_que_no_se_entiende_no_rompe_la_lectura() = conBase { db ->
         db.preparar()
         db.pacientesQueries.upsertPacienteExtra(PacienteExtra("p1", "odontologia", "${PREFIJO_COLA_ODONTOLOGIA}roto", "{no es json").toRow(1, dirty = false))

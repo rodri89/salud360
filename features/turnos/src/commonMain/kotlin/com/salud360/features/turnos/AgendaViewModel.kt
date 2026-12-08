@@ -9,9 +9,11 @@ import com.salud360.core.data.repos.ResultadoTurno
 import com.salud360.core.data.repos.TurnosRepository
 import com.salud360.core.data.repos.codigoParaRegistrar
 import com.salud360.core.data.repos.conTipo
+import com.salud360.core.data.repos.filtroDeBusqueda
 import com.salud360.core.data.repos.hoy
 import com.salud360.core.data.repos.opcionesParaSlot
 import com.salud360.core.data.repos.tipoConQueSeRegistra
+import com.salud360.core.data.repos.unirResultados
 import com.salud360.core.data.sync.SyncEngine
 import com.salud360.core.model.Id
 import com.salud360.core.model.newId
@@ -165,13 +167,15 @@ class AgendaViewModel(
     /** Refresca las próximas fechas con turno libre (desde hoy). Se llama al abrir y tras cada cambio de disponibilidad. */
     fun cargarProximasFechas() = viewModelScope.launch { _state.update { it.copy(proximasFechas = proximasFechas()) } }
 
-    /** Pacientes para asignar: los de turnosonlinebb si la agenda es remota (con la base local como respaldo). */
+    /**
+     * Pacientes para asignar: si la agenda es remota, los de turnosonlinebb (se les manda el DNI sin puntos ni espacios) sumados
+     * a los del dispositivo, cada uno una sola vez (spec 009, RF-22 y RF-23); sin respuesta de turnos, solo los del dispositivo.
+     */
     suspend fun buscarPacientes(texto: String): List<Paciente> {
-        if (remota) {
-            val remotos = runCatching { turnos.buscarPacientesRemotos(medicoId, texto) }.onFailure { e -> reportar(e) }.getOrNull()
-            if (remotos != null) return remotos
-        }
-        return pacientes.buscar(texto, null, 30)
+        val remotos = if (!remota) null
+        else runCatching { turnos.buscarPacientesRemotos(medicoId, filtroDeBusqueda(texto).paraTurnos) }.onFailure { e -> reportar(e) }.getOrNull()
+        val locales = pacientes.buscar(texto, null, 30)
+        return if (remotos == null) locales else unirResultados(remotos, locales)
     }
 
     /**

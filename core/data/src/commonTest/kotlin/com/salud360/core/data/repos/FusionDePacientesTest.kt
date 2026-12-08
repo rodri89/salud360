@@ -2,6 +2,7 @@ package com.salud360.core.data.repos
 
 import com.salud360.core.model.pacientes.MedicoPaciente
 import com.salud360.core.model.pacientes.Paciente
+import com.salud360.core.model.pacientes.Sexo
 import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -149,6 +150,127 @@ class FusionDePacientesTest {
         )
 
         assertEquals(listOf(MedicoPaciente("tobb-m1", "tobb-p7", activo = true)), r)
+    }
+
+    @Test
+    fun d9_si_el_paciente_estaba_bloqueado_en_alguno_de_los_vinculos_queda_bloqueado() {
+        val desdeLocal = fusionarVinculos(
+            locales = listOf(MedicoPaciente("tobb-m1", "uuid-1", bloqueado = true)),
+            remotos = listOf(MedicoPaciente("tobb-m1", "tobb-p7", bloqueado = false)),
+            idRemoto = "tobb-p7",
+        )
+        val desdeRemoto = fusionarVinculos(
+            locales = listOf(MedicoPaciente("tobb-m1", "uuid-1", bloqueado = false)),
+            remotos = listOf(MedicoPaciente("tobb-m1", "tobb-p7", bloqueado = true)),
+            idRemoto = "tobb-p7",
+        )
+
+        assertEquals(listOf(MedicoPaciente("tobb-m1", "tobb-p7", bloqueado = true)), desdeLocal, "D9: el bloqueo se respeta")
+        assertEquals(listOf(MedicoPaciente("tobb-m1", "tobb-p7", bloqueado = true)), desdeRemoto)
+    }
+
+    @Test
+    fun rf24_inactivo_en_un_registro_y_activo_en_otro_queda_activo() {
+        val r = fusionarVinculos(
+            locales = listOf(MedicoPaciente("tobb-m1", "uuid-1", activo = true)),
+            remotos = listOf(MedicoPaciente("tobb-m1", "tobb-p7", activo = false)),
+            idRemoto = "tobb-p7",
+        )
+
+        assertEquals(listOf(MedicoPaciente("tobb-m1", "tobb-p7", activo = true)), r)
+    }
+
+    @Test
+    fun d9_el_bloqueo_de_un_medico_no_cambia_a_los_demas() {
+        val r = fusionarVinculos(
+            locales = listOf(MedicoPaciente("tobb-m1", "uuid-1", bloqueado = true)),
+            remotos = listOf(MedicoPaciente("tobb-m2", "tobb-p7")),
+            idRemoto = "tobb-p7",
+        )
+
+        assertEquals(
+            listOf(MedicoPaciente("tobb-m1", "tobb-p7", bloqueado = true), MedicoPaciente("tobb-m2", "tobb-p7")),
+            r.sortedBy { it.medicoId },
+        )
+    }
+
+    // ---- unirFichas (spec 009, RF-8 y RF-8b) ----
+
+    @Test
+    fun rf8_el_que_queda_conserva_sus_datos_y_los_absorbidos_solo_completan_los_vacios() {
+        val queda = Paciente("tobb-p7", "99000101", "ANA", "PRUEBA", telefono = "111", obraSocial = "OS QUEDA")
+        val absorbido = Paciente(
+            "hc-pediatria-p10", "99.000.101", "ANITA", "PRUEBA", sexo = Sexo.F,
+            fechaNacimiento = LocalDate(2015, 3, 1), telefono = "222", mail = "ana@ejemplo.test", obraSocial = "OS OTRA",
+            nombreMadre = "MADRE PRUEBA", telefonoMadre = "333", nombrePadre = "PADRE PRUEBA", telefonoPadre = "444", cantidadHermanos = 2,
+        )
+
+        val r = unirFichas(queda, listOf(absorbido))
+
+        assertEquals("tobb-p7", r.id)
+        assertEquals("99000101", r.dni, "T9: el DNI es el del que queda")
+        assertEquals("ANA", r.nombre)
+        assertEquals("111", r.telefono, "nunca se pisa un dato cargado")
+        assertEquals("OS QUEDA", r.obraSocial)
+        assertEquals("ana@ejemplo.test", r.mail)
+        assertEquals(Sexo.F, r.sexo)
+        assertEquals(LocalDate(2015, 3, 1), r.fechaNacimiento)
+        assertEquals("MADRE PRUEBA", r.nombreMadre)
+        assertEquals("333", r.telefonoMadre)
+        assertEquals("PADRE PRUEBA", r.nombrePadre)
+        assertEquals("444", r.telefonoPadre)
+        assertEquals(2, r.cantidadHermanos)
+    }
+
+    @Test
+    fun rf8_un_vacio_se_completa_con_el_primer_absorbido_que_lo_tiene_en_el_orden_dado() {
+        val queda = Paciente("tobb-p7", "99000101", "ANA", "PRUEBA")
+        val primero = Paciente("a", "99000101", "", "", telefono = "", domicilio = "CALLE PRUEBA 1")
+        val segundo = Paciente("b", "99000101", "", "", telefono = "555", domicilio = "CALLE PRUEBA 2")
+
+        val r = unirFichas(queda, listOf(primero, segundo))
+
+        assertEquals("555", r.telefono)
+        assertEquals("CALLE PRUEBA 1", r.domicilio)
+    }
+
+    @Test
+    fun rf8_si_el_que_queda_no_tiene_nombre_ni_dni_los_toma_de_un_absorbido() {
+        val queda = Paciente("uuid-1", "", "", "")
+        val r = unirFichas(queda, listOf(Paciente("b", "99000101", "ANA", "PRUEBA")))
+
+        assertEquals("uuid-1", r.id)
+        assertEquals("99000101", r.dni)
+        assertEquals("ANA", r.nombre)
+        assertEquals("PRUEBA", r.apellido)
+    }
+
+    @Test
+    fun rf8_sin_absorbidos_queda_igual() {
+        val queda = Paciente("tobb-p7", "99000101", "ANA", "PRUEBA", nota = "nota")
+
+        assertEquals(queda, unirFichas(queda, emptyList()))
+    }
+
+    @Test
+    fun rf8b_notas_distintas_quedan_una_debajo_de_la_otra_sin_repetir_las_iguales() {
+        val queda = Paciente("tobb-p7", "99000101", "ANA", "PRUEBA", nota = "no cobrar")
+        val absorbidos = listOf(
+            Paciente("a", "99000101", "", "", nota = "  no cobrar "),
+            Paciente("b", "99000101", "", "", nota = "llamar a la madre"),
+            Paciente("c", "99000101", "", "", nota = ""),
+            Paciente("d", "99000101", "", "", nota = "llamar a la madre"),
+        )
+
+        assertEquals("no cobrar\nllamar a la madre", unirFichas(queda, absorbidos).nota)
+    }
+
+    @Test
+    fun rf8b_si_el_que_queda_no_tiene_nota_queda_la_de_los_absorbidos() {
+        val queda = Paciente("tobb-p7", "99000101", "ANA", "PRUEBA")
+        val absorbidos = listOf(Paciente("a", "99000101", "", "", nota = "uno"), Paciente("b", "99000101", "", "", nota = "dos"))
+
+        assertEquals("uno\ndos", unirFichas(queda, absorbidos).nota)
     }
 
     // ---- avisos ----

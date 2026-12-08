@@ -133,6 +133,30 @@ class VinculoOdontologiaTest {
         assertTrue(indice.values.flatten().none { it == "tobb-p4" })
     }
 
+    // ---------- Con la unión de la spec 009 (102 RF-25 y RF-27 modificadas) ----------
+
+    @Test
+    fun los_satelites_no_cuentan_para_emparejar() {
+        // Un satélite (ficha gemela) es la misma persona que su principal: la ficha va con el principal, no con una copia propia.
+        val conSatelite = indicePorDni(listOf("tobb-p1" to "30111222", "uuid-s" to "30.111.222"), "odontologia", satelites = setOf("uuid-s"))
+        assertEquals(listOf("tobb-p1"), conSatelite["30111222"])
+        assertEquals(EmparejamientoCartera.DeLaApp("tobb-p1"), emparejarFicha(ficha(10), conSatelite, "odontologia"))
+    }
+
+    @Test
+    fun una_ficha_cuyo_dni_se_repite_en_la_cartera_va_con_su_id_propio() {
+        // Varias fichas con un DNI: cada una con su copia propia; el unificador decide si son gemelas o personas distintas.
+        val repetidos = dnisRepetidos(listOf(ficha(10), ficha(11, dni = "030.111.222"), ficha(12, dni = "30111333")))
+        assertEquals(setOf("30111222"), repetidos)
+        assertEquals(EmparejamientoCartera.Propio("hc-odontologia-p10"), emparejarFicha(ficha(10), indice, "odontologia", repetidos))
+        assertEquals(EmparejamientoCartera.DeLaApp("tobb-p1"), emparejarFicha(ficha(10), indice, "odontologia"))
+    }
+
+    @Test
+    fun la_misma_ficha_dos_veces_o_un_dni_invalido_no_son_repetidos() {
+        assertEquals(emptySet(), dnisRepetidos(listOf(ficha(10), ficha(10), ficha(11, dni = "1"), ficha(12, dni = "1"))))
+    }
+
     // ---------- Completar la ficha (RF-29) ----------
 
     @Test

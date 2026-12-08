@@ -59,6 +59,7 @@ import com.salud360.core.data.hcgeneral.visibleParaSesion
 import com.salud360.core.data.network.hc.RespuestaLimitesDeAdjuntosDto
 import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.repos.HcRepository
+import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.hoy
 import com.salud360.core.data.sync.HcApiSync
@@ -193,6 +194,8 @@ class ConsultaViewModel(
     private val medicoId: Id,
     /** Spec 104: de dónde sale la escritura de la HC (odontología con la web); sin él, ninguna. */
     private val registry: EspecialidadRegistry? = null,
+    /** Spec 009 (RF-30): mientras la consulta está en pantalla su paciente no se une con otro registro. */
+    private val enUso: PacientesEnUso? = null,
 ) : ViewModel() {
 
     /** Consultas con cambios guardados en el dispositivo que todavía no llegaron al servidor. */
@@ -216,6 +219,19 @@ class ConsultaViewModel(
      * (RF-25, D13; spec 005, T36). El repositorio la rechaza igual (`HcRepository.cierreEnviadoOViajando`): esto evita siquiera intentarlo.
      */
     private val noSeEscribe: Boolean get() = soloLecturaWeb || ui.value.envio?.let { it.cierreEnviado || it.enviandoElCierre } == true
+
+    /** El paciente marcado en [enUso] por esta pantalla (spec 009, RF-30); se desmarca en `onCleared`. Solo en el hilo principal. */
+    private var pacienteEnUso: Id? = null
+
+    init {
+        viewModelScope.launch {
+            val c = consultaFlow.first { it != null } ?: return@launch
+            if (enUso != null && pacienteEnUso == null) {
+                enUso.marcar(c.pacienteId)
+                pacienteEnUso = c.pacienteId
+            }
+        }
+    }
 
     private val _lecturaWeb = MutableStateFlow(LecturaDeLaConsulta())
 
@@ -817,12 +833,22 @@ class ConsultaViewModel(
     // ámbito propio, que nadie cancela.
     override fun onCleared() {
         // Una consulta de la web no vuelca ni manda nada al salir (RF-47); además el candado de E5.1 lo frena en el motor.
-        if (noSeEscribe) return
+        if (noSeEscribe) return desmarcarEnUso()
         salida.launch {
-            flushValores()
-            flushEstudios()
-            hcApi.empujarYa(consultaId)
+            try {
+                flushValores()
+                flushEstudios()
+                hcApi.empujarYa(consultaId)
+            } finally {
+                // Recién con lo último guardado el paciente se puede unir (spec 009, RF-30).
+                desmarcarEnUso()
+            }
         }
+    }
+
+    private fun desmarcarEnUso() {
+        pacienteEnUso?.let { enUso?.desmarcar(it) }
+        pacienteEnUso = null
     }
 }
 
@@ -838,7 +864,17 @@ class HistoriaClinicaViewModel(
     val pacienteId: Id,
     val especialidad: String,
     private val medicoId: Id,
+    /** Spec 009 (RF-30): mientras la HC está en pantalla el paciente no se une con otro registro. */
+    private val enUso: PacientesEnUso? = null,
 ) : ViewModel() {
+    init {
+        enUso?.marcar(pacienteId)
+    }
+
+    override fun onCleared() {
+        enUso?.desmarcar(pacienteId)
+    }
+
     /** false = la especialidad no está en esta versión de la app. */
     val existe: Boolean = registry.existe(especialidad)
     val nombre: String = registry.nombre(especialidad)

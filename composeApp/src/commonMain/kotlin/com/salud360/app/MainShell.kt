@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,9 +70,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.salud360.core.data.odontologia.puedeVerDeudores
 import com.salud360.core.data.repos.DestinoDeudor
+import com.salud360.core.data.repos.EleccionDeFicha
+import com.salud360.core.data.repos.FichaAAbrir
+import com.salud360.core.data.repos.OpcionDeFicha
 import com.salud360.core.data.repos.DeudoresRepository
 import com.salud360.core.data.repos.HcRepository
 import com.salud360.core.data.repos.OdontologiaRepository
+import com.salud360.core.data.repos.UnificadorDePacientes
 import com.salud360.core.data.repos.historiasClinicasVisibles
 import com.salud360.core.data.repos.puedeAbrirHistoriaClinica
 import com.salud360.core.data.repos.puedeVerAgenda
@@ -91,7 +96,9 @@ import com.salud360.especialidades.odontologia.DeudoresScreen
 import com.salud360.features.admin.AdminScreen
 import com.salud360.features.hc.ConfigSeccionesHcScreen
 import com.salud360.features.hc.ConsultaScreen
+import com.salud360.features.hc.ElegirFichaScreen
 import com.salud360.features.hc.EspecialidadRegistry
+import com.salud360.features.hc.FichaEnPantalla
 import com.salud360.features.hc.HistoriaClinicaScreen
 import com.salud360.features.pacientes.PacienteDetalleScreen
 import com.salud360.features.pacientes.PacienteFormScreen
@@ -106,6 +113,7 @@ import com.salud360.features.turnos.ObrasSocialesScreen
 import com.salud360.features.turnos.RecetasScreen
 import com.salud360.features.turnos.SeccionConfig
 import com.salud360.features.turnos.SelectorMedicoScreen
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 import org.koin.compose.getKoin
 import org.koin.compose.koinInject
@@ -197,6 +205,63 @@ private fun SoloConAgenda(
 @Composable
 private fun SinHistoriaClinicaHabilitada() {
     Text("No tenés habilitada esta historia clínica", Modifier.padding(16.dp))
+}
+
+/**
+ * Spec 009 (RF-9b): una ruta con el id de un registro de paciente que se absorbió al unir (pantalla vieja, «atrás» del
+ * navegador, URL guardada) lleva al registro que quedó con [alCambiar], sin pasar por «paciente no encontrado». Con un id
+ * que no se absorbió muestra [contenido].
+ */
+@Composable
+private fun ConRegistroQueQuedo(id: String, alCambiar: (destino: String) -> Unit, contenido: @Composable () -> Unit) {
+    val unificador = koinInject<UnificadorDePacientes>()
+    val destino by produceState<String?>(null, id) { value = unificador.destinoDe(id) }
+    val d = destino
+    when {
+        d == null -> LoadingIndicator()
+        d != id -> LaunchedEffect(d) { alCambiar(d) }
+        else -> contenido()
+    }
+}
+
+/**
+ * Spec 009 (RF-16 a RF-18b): qué registro abre la HC [especialidad] del paciente [pacienteId]. Sin fichas gemelas, el de
+ * siempre (o el único dueño de la ficha), sin aviso. Con varias y sin elegir, solo [ElegirFichaScreen] (ningún dato clínico
+ * de esa HC antes de elegir); con la elegida por [medicoId] en este dispositivo, esa, con el cartel y «Cambiar». La elegida
+ * que ya no está se olvida al abrir (`EleccionDeFicha.abrir`). [onVolver]: salir sin elegir.
+ */
+@Composable
+private fun ConFichaDeLaHc(
+    pacienteId: String,
+    especialidad: String,
+    medicoId: String,
+    nombreHc: String,
+    onVolver: () -> Unit,
+    contenido: @Composable (registroId: String, ficha: FichaEnPantalla?) -> Unit,
+) {
+    val eleccion = koinInject<EleccionDeFicha>()
+    val scope = rememberCoroutineScope()
+    // Cada elección vuelve a resolver (la base manda); «Cambiar» solo muestra el selector encima de la ficha que estaba.
+    var vuelta by remember(pacienteId, especialidad, medicoId) { mutableStateOf(0) }
+    var cambiando by remember(pacienteId, especialidad, medicoId) { mutableStateOf(false) }
+    val resolucion by produceState<EleccionDeFicha.Resolucion?>(null, pacienteId, especialidad, medicoId, vuelta) {
+        value = eleccion.abrir(pacienteId, especialidad, medicoId)
+    }
+    val r = resolucion ?: return LoadingIndicator()
+    val elegir: (OpcionDeFicha) -> Unit = { o ->
+        scope.launch {
+            eleccion.elegir(r.principal, especialidad, medicoId, o.registroId)
+            cambiando = false
+            vuelta++
+        }
+    }
+    when (val d = r.decision) {
+        is FichaAAbrir.SinFicha -> contenido(r.principal, null)
+        is FichaAAbrir.Preguntar -> ElegirFichaScreen(especialidad, nombreHc, d.opciones, onElegir = elegir, onVolver = onVolver)
+        is FichaAAbrir.Abrir ->
+            if (cambiando) ElegirFichaScreen(especialidad, nombreHc, r.opciones, onElegir = elegir, onVolver = { cambiando = false })
+            else contenido(d.opcion.registroId, if (d.conCartel) FichaEnPantalla(d.numero, d.total, onCambiar = { cambiando = true }) else null)
+    }
 }
 
 /**
@@ -333,20 +398,28 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
                             PacientesListScreen(medicoId = if (rol == Rol.ADMIN) null else contexto?.medicoId, traerCarteras = rol == Rol.MEDICO, onAbrir = { nav.navigate("pacientes/${it.id}") }, onNuevo = { nav.navigate(Rutas.PACIENTE_NUEVO) },
                                 titulo = if (rol == Rol.SECRETARIA && contexto != null) "Pacientes de ${contexto!!.nombre}" else "Pacientes")
                         }
-                        composable(Rutas.PACIENTE_NUEVO) { PacienteFormScreen(null, contexto?.medicoId, onGuardado = { nav.popBackStack(); nav.navigate("pacientes/${it.id}") }, onVolver = { nav.popBackStack() }) }
+                        composable(Rutas.PACIENTE_NUEVO) {
+                            PacienteFormScreen(null, contexto?.medicoId, onGuardado = { nav.popBackStack(); nav.navigate("pacientes/${it.id}") }, onVolver = { nav.popBackStack() },
+                                historiasClinicas = historiasClinicasVisibles(rol, contexto?.especialidades.orEmpty(), registry::existe))
+                        }
                         composable(Rutas.PACIENTE) { entry ->
                             val id = entry.savedStateHandle.get<String>("id") ?: return@composable
-                            // Solo las historias clínicas que el rol puede ver: la secretaria y el administrador, ninguna (sin tarjeta).
-                            val esp = historiasClinicasVisibles(rol, contexto?.especialidades.orEmpty(), registry::existe).map { it to registry.nombre(it) }
-                            PacienteDetalleScreen(id, esp, contexto?.medicoId.orEmpty(), onEditar = { nav.navigate("pacientes/$id/editar") }, onAbrirHc = { hcConNuevaConsulta = null; nav.navigate("hc/$id/$it") },
-                                // Solo este camino lleva la señal «nueva consulta»; no viaja en la ruta (ver hcConNuevaConsulta).
-                                onNuevaConsulta = { hcConNuevaConsulta = id to it; nav.navigate("hc/$id/$it") },
-                                onVerConsulta = { nav.navigate("consulta/${it.id}") },
-                                onNuevoTurno = if (contexto?.consultorioParaAgenda() != null) ({ nav.navigate(Rutas.ASIGNAR) }) else null, onVolver = { nav.popBackStack() })
+                            ConRegistroQueQuedo(id, alCambiar = { nav.navigate("pacientes/$it") { popUpTo(Rutas.PACIENTE) { inclusive = true } } }) {
+                                // Solo las historias clínicas que el rol puede ver: la secretaria y el administrador, ninguna (sin tarjeta).
+                                val esp = historiasClinicasVisibles(rol, contexto?.especialidades.orEmpty(), registry::existe).map { it to registry.nombre(it) }
+                                PacienteDetalleScreen(id, esp, contexto?.medicoId.orEmpty(), onEditar = { nav.navigate("pacientes/$id/editar") }, onAbrirHc = { hcConNuevaConsulta = null; nav.navigate("hc/$id/$it") },
+                                    // Solo este camino lleva la señal «nueva consulta»; no viaja en la ruta (ver hcConNuevaConsulta).
+                                    onNuevaConsulta = { hcConNuevaConsulta = id to it; nav.navigate("hc/$id/$it") },
+                                    onVerConsulta = { nav.navigate("consulta/${it.id}") },
+                                    onNuevoTurno = if (contexto?.consultorioParaAgenda() != null) ({ nav.navigate(Rutas.ASIGNAR) }) else null, onVolver = { nav.popBackStack() })
+                            }
                         }
                         composable(Rutas.PACIENTE_EDITAR) { entry ->
                             val id = entry.savedStateHandle.get<String>("id") ?: return@composable
-                            PacienteFormScreen(id, contexto?.medicoId, onGuardado = { nav.popBackStack() }, onVolver = { nav.popBackStack() })
+                            ConRegistroQueQuedo(id, alCambiar = { nav.navigate("pacientes/$it/editar") { popUpTo(Rutas.PACIENTE_EDITAR) { inclusive = true } } }) {
+                                PacienteFormScreen(id, contexto?.medicoId, onGuardado = { nav.popBackStack() }, onVolver = { nav.popBackStack() },
+                                    historiasClinicas = historiasClinicasVisibles(rol, contexto?.especialidades.orEmpty(), registry::existe))
+                            }
                         }
                         composable(Rutas.HC) { entry ->
                             val pacienteId = entry.savedStateHandle.get<String>("pacienteId") ?: return@composable
@@ -354,8 +427,16 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
                             val medicoId = contexto?.medicoId ?: return@composable
                             // Cerrada por ruta: solo el médico con esa historia habilitada (también si la URL la restaura en web).
                             if (!puedeAbrirHistoriaClinica(rol, contexto?.especialidades.orEmpty(), especialidad)) return@composable SinHistoriaClinicaHabilitada()
-                            HistoriaClinicaScreen(pacienteId, especialidad, medicoId, onAbrirConsulta = { nav.navigate("consulta/${it.id}") }, onVolver = { nav.popBackStack() },
-                                iniciarNueva = hcConNuevaConsulta == (pacienteId to especialidad), onNuevaConsultaAtendida = { hcConNuevaConsulta = null })
+                            ConRegistroQueQuedo(pacienteId, alCambiar = { destino ->
+                                // La señal «nueva consulta» sigue al registro que quedó (no viaja en la ruta).
+                                if (hcConNuevaConsulta == (pacienteId to especialidad)) hcConNuevaConsulta = destino to especialidad
+                                nav.navigate("hc/$destino/$especialidad") { popUpTo(Rutas.HC) { inclusive = true } }
+                            }) {
+                                ConFichaDeLaHc(pacienteId, especialidad, medicoId, registry.nombre(especialidad), onVolver = { hcConNuevaConsulta = null; nav.popBackStack() }) { registroId, ficha ->
+                                    HistoriaClinicaScreen(registroId, especialidad, medicoId, onAbrirConsulta = { nav.navigate("consulta/${it.id}") }, onVolver = { nav.popBackStack() },
+                                        iniciarNueva = hcConNuevaConsulta == (pacienteId to especialidad), onNuevaConsultaAtendida = { hcConNuevaConsulta = null }, fichaGemela = ficha)
+                                }
+                            }
                         }
                         composable(Rutas.CONSULTA) { entry ->
                             val id = entry.savedStateHandle.get<String>("id") ?: return@composable
@@ -369,7 +450,7 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
                             when {
                                 de == null -> LoadingIndicator()
                                 !puedeAbrirHistoriaClinica(rol, contexto?.especialidades.orEmpty(), de) -> SinHistoriaClinicaHabilitada()
-                                else -> ConsultaScreen(id, medicoId, onCerrada = { nav.popBackStack() }, onVolver = { nav.popBackStack() })
+                                else -> ConsultaScreen(id, medicoId, onCerrada = { nav.popBackStack() }, onVolver = { nav.popBackStack() }, historiasClinicas = contexto?.especialidades.orEmpty())
                             }
                         }
                         composable(Rutas.DEUDORES) {

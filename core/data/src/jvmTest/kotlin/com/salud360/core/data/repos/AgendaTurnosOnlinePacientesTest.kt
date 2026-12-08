@@ -170,6 +170,149 @@ class AgendaTurnosOnlinePacientesTest {
         }
     }
 
+    // ---- spec 009, T5b: lo que turnos confirma deja de estar pendiente ----
+
+    @Test
+    fun un_alta_que_turnos_creo_deja_la_ficha_sin_pendiente_y_con_el_mismo_updated_at() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, repo) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("uuid-1", "99000101", "ANA", "PRUEBA", telefono = "111").toRow(50L, dirty = true))
+            repo.vincular(medico, "uuid-1")
+            turnos.respuestaDeAltaDePaciente = 201 to respuestaAlta(creado = true, id = 7, nombre = "Ana", telefono = "111")
+
+            agenda.guardarPacienteRemoto("uuid-1", medico, consultorioId = null)
+
+            val fila = assertNotNull(db.pacientesQueries.pacientePorId("uuid-1").uno { it })
+            assertEquals(0L, fila.dirty, "turnos confirmó el alta: no queda pendiente")
+            assertEquals(50L, fila.updated_at, "limpiar el pendiente no cambia updated_at (PD2)")
+            assertEquals("7", db.pacientesQueries.extrasDePaciente("uuid-1", AgendaTurnosOnline.EXTRA_TURNOS).lista { it }.single().valor)
+        }
+    }
+
+    @Test
+    fun un_put_exitoso_deja_la_ficha_sin_pendiente_y_con_el_mismo_updated_at() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, _) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("tobb-p7", "99000101", "ANA", "PRUEBA", telefono = "333").toRow(50L, dirty = true))
+            turnos.respuestaDeEdicionDePaciente = 200 to """{"ok":true}"""
+
+            agenda.guardarPacienteRemoto("tobb-p7", medico, consultorioId = null)
+
+            val fila = assertNotNull(db.pacientesQueries.pacientePorId("tobb-p7").uno { it })
+            assertEquals(0L, fila.dirty)
+            assertEquals(50L, fila.updated_at)
+            assertEquals("333", fila.telefono)
+        }
+    }
+
+    @Test
+    fun si_el_medico_edita_mientras_viaja_el_put_la_ficha_sigue_pendiente_con_lo_editado() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, _) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("tobb-p7", "99000101", "ANA", "PRUEBA", telefono = "333").toRow(50L, dirty = true))
+            turnos.respuestaDeEdicionDePaciente = 200 to """{"ok":true}"""
+            turnos.alRecibir = { editarMientrasViaja(db, "tobb-p7") }
+
+            agenda.guardarPacienteRemoto("tobb-p7", medico, consultorioId = null)
+
+            val fila = assertNotNull(db.pacientesQueries.pacientePorId("tobb-p7").uno { it })
+            assertEquals(1L, fila.dirty, "lo editado después del envío todavía no lo confirmó turnos")
+            assertEquals("999", fila.telefono)
+            assertEquals(51L, fila.updated_at)
+        }
+    }
+
+    @Test
+    fun si_el_medico_edita_mientras_viaja_el_alta_la_ficha_sigue_pendiente_con_lo_editado() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, repo) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("uuid-1", "99000101", "ANA", "PRUEBA", telefono = "111").toRow(50L, dirty = true))
+            repo.vincular(medico, "uuid-1")
+            turnos.respuestaDeAltaDePaciente = 201 to respuestaAlta(creado = true, id = 7, nombre = "Ana", telefono = "111")
+            turnos.alRecibir = { editarMientrasViaja(db, "uuid-1") }
+
+            agenda.guardarPacienteRemoto("uuid-1", medico, consultorioId = null)
+
+            val fila = assertNotNull(db.pacientesQueries.pacientePorId("uuid-1").uno { it })
+            assertEquals(1L, fila.dirty)
+            assertEquals("999", fila.telefono)
+            assertEquals("7", db.pacientesQueries.extrasDePaciente("uuid-1", AgendaTurnosOnline.EXTRA_TURNOS).lista { it }.single().valor, "el id de turnos se anota igual")
+        }
+    }
+
+    @Test
+    fun si_el_put_o_el_alta_fallan_la_ficha_sigue_pendiente() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, repo) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("tobb-p7", "99000101", "ANA", "PRUEBA").toRow(50L, dirty = true))
+            db.pacientesQueries.upsertPaciente(Paciente("uuid-1", "99000102", "ANA", "PRUEBA").toRow(50L, dirty = true))
+            repo.vincular(medico, "uuid-1")
+            turnos.respuestaDeEdicionDePaciente = 503 to """{"ok":false,"mensaje":"Servicio no disponible"}"""
+            turnos.respuestaDeAltaDePaciente = 503 to """{"ok":false,"mensaje":"Servicio no disponible"}"""
+
+            assertFailsWith<TobbException> { agenda.guardarPacienteRemoto("tobb-p7", medico, consultorioId = null) }
+            assertFailsWith<TobbException> { agenda.guardarPacienteRemoto("uuid-1", medico, consultorioId = null) }
+
+            assertEquals(1L, db.pacientesQueries.pacientePorId("tobb-p7").uno { it.dirty })
+            assertEquals(1L, db.pacientesQueries.pacientePorId("uuid-1").uno { it.dirty })
+        }
+    }
+
+    @Test
+    fun reemplazar_o_actualizar_con_la_ficha_de_turnos_siguen_sin_pendiente() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, repo) = escena(turnos)
+            repo.guardar(Paciente("uuid-1", "99000101", "ANA", "PRUEBA"), vincularA = medico)
+            db.pacientesQueries.upsertPaciente(Paciente("tobb-p8", "99000102", "LUIS", "PRUEBA").toRow(50L, dirty = true))
+            turnos.respuestaDeAltaDePaciente = 200 to respuestaAlta(creado = false, id = 7)
+
+            agenda.guardarPacienteRemoto("uuid-1", medico, consultorioId = null)
+            assertEquals(0L, db.pacientesQueries.pacientePorId("tobb-p7").uno { it.dirty }, "REEMPLAZAR_LOCAL")
+
+            turnos.respuestaDeAltaDePaciente = 200 to """{"ok":true,"creado":false,"paciente":{"id":8,"nombre":"Luis","apellido":"Prueba","dni":"99000102"}}"""
+            agenda.guardarPacienteRemoto("tobb-p8", medico, consultorioId = null, esAlta = true)
+            assertEquals(0L, db.pacientesQueries.pacientePorId("tobb-p8").uno { it.dirty }, "ACTUALIZAR_LOCAL")
+        }
+    }
+
+    // ---- spec 009 (validación): el DNI guardado con puntos ----
+
+    @Test
+    fun dar_un_turno_a_un_paciente_con_el_dni_con_puntos_lo_da_de_alta_con_el_dni_sin_puntos_y_no_cambia_el_guardado() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, repo) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("uuid-1", " 99.000.103 ", "ANA", "PRUEBA").toRow(50L, dirty = false))
+            repo.vincular(medico, "uuid-1")
+            turnos.respuestaDeAltaDePaciente = 200 to respuestaAlta(creado = false, id = 7)
+
+            assertEquals(7L, agenda.pacienteTobbId("uuid-1", medico, consultorioId = null))
+
+            val pedido = turnos.pedidosA("/api/salud360/pacientes").single()
+            assertTrue("\"dni\":\"99000103\"" in pedido.cuerpo, pedido.cuerpo)
+            assertEquals(" 99.000.103 ", assertNotNull(repo.porId("uuid-1")).dni, "el DNI del dispositivo queda como estaba")
+            assertEquals("7", db.pacientesQueries.extrasDePaciente("uuid-1", AgendaTurnosOnline.EXTRA_TURNOS).lista { it }.single().valor)
+        }
+    }
+
+    @Test
+    fun un_dni_que_no_es_numerico_ni_con_puntos_sigue_sin_mandarse() = runBlocking {
+        TurnosFalsoDeAgenda().use { turnos ->
+            val (db, agenda, _) = escena(turnos)
+            db.pacientesQueries.upsertPaciente(Paciente("uuid-1", "AB-99000103", "ANA", "PRUEBA").toRow(50L, dirty = false))
+
+            val e = assertFailsWith<TobbException> { agenda.pacienteTobbId("uuid-1", medico, consultorioId = null) }
+
+            assertEquals(422, e.status)
+            assertTrue(turnos.pedidosA("/api/salud360/pacientes").isEmpty())
+        }
+    }
+
+    /** Lo que haría el médico guardando la ficha mientras el pedido está en camino: otro dato y otro `updated_at`. */
+    private fun editarMientrasViaja(db: Salud360Db, id: String) = runBlocking {
+        val fila = db.pacientesQueries.pacientePorId(id).uno { it }!!
+        db.pacientesQueries.upsertPaciente(fila.copy(telefono = "999", updated_at = fila.updated_at + 1, dirty = 1L))
+    }
+
     // ---- armado ----
 
     private data class Escena(val db: Salud360Db, val agenda: AgendaTurnosOnline, val repo: PacientesRepository)

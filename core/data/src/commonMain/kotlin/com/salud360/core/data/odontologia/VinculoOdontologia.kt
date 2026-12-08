@@ -72,19 +72,34 @@ sealed interface EmparejamientoCartera {
 /**
  * Los pacientes de la app por DNI (como número), para emparejar la cartera de [especialidad]. Los propios de esa HC
  * (`hc-<especialidad>-p…`) no cuentan: son copias de una ficha, no «un paciente de la app» con ese DNI. Los de DNI inválido,
- * tampoco.
+ * tampoco. Los [satelites] (fichas gemelas de la spec 009) tampoco: son la misma persona que su principal.
  */
-fun indicePorDni(pacientes: List<Pair<Id, String>>, especialidad: String): Map<String, List<Id>> {
+fun indicePorDni(pacientes: List<Pair<Id, String>>, especialidad: String, satelites: Set<Id> = emptySet()): Map<String, List<Id>> {
     val propios = "hc-$especialidad-p"
     return pacientes
-        .filter { (id, _) -> !id.startsWith(propios) }
+        .filter { (id, _) -> !id.startsWith(propios) && id !in satelites }
         .mapNotNull { (id, dni) -> documentoParaHc(dni)?.let { it to id } }
         .groupBy({ it.first }, { it.second })
 }
 
-/** RF-27: un solo paciente de la app con el DNI de la ficha → ese; ninguno o varios → el propio. */
-fun emparejarFicha(ficha: HcPacienteFicha, indice: Map<String, List<Id>>, especialidad: String): EmparejamientoCartera {
-    val coinciden = documentoParaHc(ficha.dni)?.let { indice[it] }.orEmpty()
+/** Los DNI (como número, solo los válidos) que tienen más de una ficha distinta en [fichas] (spec 009, 102 RF-25 modificada). */
+fun dnisRepetidos(fichas: List<HcPacienteFicha>): Set<String> =
+    fichas.mapNotNull { f -> documentoParaHc(f.dni)?.let { it to f.id } }.distinct()
+        .groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }.keys
+
+/**
+ * RF-27: un solo paciente de la app con el DNI de la ficha → ese; ninguno o varios → el propio. Con la spec 009, una ficha
+ * cuyo DNI está en [dnisRepetidos] también va con su id propio: si son fichas gemelas o personas distintas lo decide el
+ * unificador (009 RF-15, RF-19), nunca la cartera.
+ */
+fun emparejarFicha(
+    ficha: HcPacienteFicha,
+    indice: Map<String, List<Id>>,
+    especialidad: String,
+    dnisRepetidos: Set<String> = emptySet(),
+): EmparejamientoCartera {
+    val dni = documentoParaHc(ficha.dni)
+    val coinciden = dni?.takeIf { it !in dnisRepetidos }?.let { indice[it] }.orEmpty()
     return coinciden.singleOrNull()?.let { EmparejamientoCartera.DeLaApp(it) }
         ?: EmparejamientoCartera.Propio(idLocalDeFicha(especialidad, ficha))
 }
