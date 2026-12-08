@@ -1071,11 +1071,14 @@ class AgendaTurnosOnline(
             .firstOrNull { it.clave == EXTRA_TOBB_ID }?.valor?.toLongOrNull()
     }
 
-    /** Ficha local del paciente con el DNI validado, que turnosonlinebb exige numérico. */
+    /**
+     * Ficha local del paciente con el DNI validado, que turnosonlinebb exige numérico. Un DNI guardado con puntos o espacios
+     * (como lo traen algunas carteras) va sin ellos ([dniNormalizado], spec 009); el del dispositivo no cambia.
+     */
     private suspend fun pacienteConDni(pacienteId: Id): Pair<Paciente, String> {
         val p = pq.pacientePorId(pacienteId).uno { it.toModel() } ?: throw TobbException(404, "paciente", "El paciente no existe en este dispositivo")
-        val dni = p.dni.trim()
-        if (dni.isEmpty() || !dni.all { it.isDigit() }) throw TobbException(422, "datos", "El paciente necesita un DNI numérico para registrarlo en turnosonlinebb")
+        val dni = p.dni.trim().takeIf { it.isNotEmpty() && it.all { c -> c.isDigit() } } ?: dniNormalizado(p.dni)
+            ?: throw TobbException(422, "datos", "El paciente necesita un DNI numérico para registrarlo en turnosonlinebb")
         return p to dni
     }
 
@@ -1110,6 +1113,7 @@ class AgendaTurnosOnline(
      * local se conserva o se reemplaza por la de turnos, de modo que nunca queden dos filas con el mismo DNI.
      */
     private suspend fun altaPacienteConFusion(pacienteId: Id, medicoId: Id, consultorioId: Id?): PacienteGuardado {
+        val marca = marcaDeLaFicha(pacienteId)
         val r = enviarAltaPaciente(pacienteId, medicoId, consultorioId)
         val remoto = r.paciente.toPaciente()
         val remotaYaEnElDispositivo = remoto.id != pacienteId && pq.pacientePorId(remoto.id).uno { it } != null
@@ -1117,6 +1121,7 @@ class AgendaTurnosOnline(
         val ficha = when (decision.accion) {
             AccionTrasAlta.ANOTAR_ID_REMOTO -> {
                 anotarIdTobb(pacienteId, r.paciente.id)
+                confirmadaPorTurnos(pacienteId, marca)
                 pq.pacientePorId(pacienteId).uno { it.toModel() } ?: remoto
             }
             AccionTrasAlta.ACTUALIZAR_LOCAL, AccionTrasAlta.REEMPLAZAR_LOCAL -> pacientes.reemplazarPorRemoto(pacienteId, remoto)
@@ -1136,6 +1141,7 @@ class AgendaTurnosOnline(
     suspend fun guardarPacienteRemoto(pacienteId: Id, medicoId: Id, consultorioId: Id?, esAlta: Boolean = false): PacienteGuardado {
         val id = idTobbConocido(pacienteId)
         if (id == null || esAlta) return altaPacienteConFusion(pacienteId, medicoId, consultorioId)
+        val marca = marcaDeLaFicha(pacienteId)
         val (p, dni) = pacienteConDni(pacienteId)
         val cuerpo = TobbPacienteEdicion(
             dni = dni, nombre = p.nombre, apellido = p.apellido, telefono = p.telefono, mail = p.mail,
@@ -1144,7 +1150,20 @@ class AgendaTurnosOnline(
             fechaNacimiento = p.fechaNacimiento?.toString(),
         )
         turnos.tobbPut("pacientes/$id", cuerpo(TobbPacienteEdicion.serializer(), cuerpo))
+        confirmadaPorTurnos(pacienteId, marca)
         return PacienteGuardado(p, yaExistia = false)
+    }
+
+    /** `updated_at` de la ficha antes de mandarla a turnos (null si no está en el dispositivo). */
+    private suspend fun marcaDeLaFicha(pacienteId: Id): Long? = pq.pacientePorId(pacienteId).uno { it.updated_at }
+
+    /**
+     * Spec 009 (T5b): turnos (dueño de la ficha) confirmó lo enviado, así que deja de estar pendiente; si no, el
+     * unificador la tomaría por un alta sin confirmar y no la uniría nunca (RF-10b). Solo si la ficha no cambió mientras
+     * viajaba el pedido (lo editado después sigue pendiente) y sin tocar `updated_at` (PD2).
+     */
+    private suspend fun confirmadaPorTurnos(pacienteId: Id, marca: Long?) {
+        if (marca != null) pq.limpiarPacienteSinCambios(pacienteId, marca)
     }
 
     private suspend fun pacienteBloqueo(): Long {

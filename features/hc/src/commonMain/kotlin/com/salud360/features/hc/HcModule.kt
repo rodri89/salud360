@@ -1,5 +1,6 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.model.Id
 import com.salud360.features.hc.secciones.CurvasCrecimientoSeccion
 import org.koin.core.module.dsl.viewModel
@@ -30,8 +31,8 @@ fun hcFeatureModule(contribuciones: List<EspecialidadContribution>) = module {
     }
     single { DefinicionesHc(get(), get()) }
     single { AvisosHcGeneral() }
-    viewModel { (consultaId: Id, medicoId: Id) -> ConsultaViewModel(get(), get(), get(), get(), get(), get(), get(), consultaId, medicoId, get()) }
+    viewModel { (consultaId: Id, medicoId: Id) -> ConsultaViewModel(get(), get(), get(), get(), get(), get(), get(), consultaId, medicoId, get(), get<PacientesEnUso>()) }
     viewModel { (pacienteId: Id) -> EnfermedadesViewModel(get(), get(), get(), pacienteId) }
-    viewModel { (pacienteId: Id, especialidad: String, medicoId: Id) -> HistoriaClinicaViewModel(get(), get(), get(), get(), pacienteId, especialidad, medicoId) }
+    viewModel { (pacienteId: Id, especialidad: String, medicoId: Id) -> HistoriaClinicaViewModel(get(), get(), get(), get(), pacienteId, especialidad, medicoId, get<PacientesEnUso>()) }
     viewModel { (medicoId: Id, especialidades: List<String>) -> ConfigSeccionesHcViewModel(get(), get(), get(), medicoId, especialidades) }
 }

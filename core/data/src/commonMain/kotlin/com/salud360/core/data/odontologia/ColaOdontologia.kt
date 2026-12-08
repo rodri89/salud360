@@ -75,8 +75,22 @@ private val jsonDeLaCola = Json { ignoreUnknownKeys = true; encodeDefaults = tru
 fun filaDeEnvio(envio: EnvioOdontologia): PacienteExtra =
     PacienteExtra(envio.pacienteId, "odontologia", PREFIJO_COLA_ODONTOLOGIA + envio.clave, jsonDeLaCola.encodeToString(EnvioOdontologia.serializer(), envio))
 
-/** Los envíos que hay entre los [extras] del paciente, en orden. Una fila que no se entiende se saltea (no frena a las demás). */
+/**
+ * Los envíos que hay entre los [extras] del paciente, en orden. Una fila que no se entiende se saltea (no frena a las demás).
+ * El paciente de cada envío es el de su fila, no el que dice el JSON: una fila que pasó a otro registro al unir (spec 009,
+ * RF-9) es de ese registro.
+ */
 fun enviosDeExtras(extras: List<PacienteExtra>): List<EnvioOdontologia> =
     extras.filter { it.clave.startsWith(PREFIJO_COLA_ODONTOLOGIA) }
-        .mapNotNull { runCatching { jsonDeLaCola.decodeFromString(EnvioOdontologia.serializer(), it.valor) }.getOrNull() }
+        .mapNotNull { fila -> runCatching { jsonDeLaCola.decodeFromString(EnvioOdontologia.serializer(), fila.valor) }.getOrNull()?.copy(pacienteId = fila.pacienteId) }
         .sortedWith(compareBy({ it.orden }, { it.clave }))
+
+/**
+ * El valor de la fila [clave] de `paciente_extra` de odontología cuando pasa al registro [pacienteId] (spec 009, RF-9): si es
+ * un envío de la cola, con ese paciente en el JSON; cualquier otra fila (o una que no se entiende), tal cual.
+ */
+fun valorDeLaColaPara(clave: String, valor: String, pacienteId: Id): String {
+    if (!clave.startsWith(PREFIJO_COLA_ODONTOLOGIA)) return valor
+    val envio = runCatching { jsonDeLaCola.decodeFromString(EnvioOdontologia.serializer(), valor) }.getOrNull() ?: return valor
+    return if (envio.pacienteId == pacienteId) valor else jsonDeLaCola.encodeToString(EnvioOdontologia.serializer(), envio.copy(pacienteId = pacienteId))
+}

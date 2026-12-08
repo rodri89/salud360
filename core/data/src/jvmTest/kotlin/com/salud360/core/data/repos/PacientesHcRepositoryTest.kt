@@ -167,6 +167,43 @@ class PacientesHcRepositoryTest {
         assertEquals(null, repo.fichaConocida("hc-clinica-p5", "pediatria"))
     }
 
+    // ---------- Con la unión de la spec 009 (RF-12) ----------
+
+    @Test
+    fun traer_la_cartera_despues_de_unir_no_recrea_el_registro_absorbido() = conBase { db, driver ->
+        db.pacientesQueries.upsertPaciente(Paciente("tobb-p1", "30000005", "ANA", "PRUEBA").toRow(0, dirty = false))
+        val repo = repo(db, "pediatria" to ApiFalsa(listOf(ficha(5))))
+        repo.traerCartera(medico, "pediatria")
+        val unificador = UnificadorDePacientes(db, PacientesRepository(db), PacientesEnUso(), setOf("pediatria", "clinica"))
+        assertEquals(1, unificador.unificar().absorbidos)
+
+        repeat(2) { repo.traerCartera(medico, "pediatria") }
+
+        assertEquals(listOf("tobb-p1"), textos(driver, "SELECT id FROM paciente WHERE deleted = 0"))
+        assertEquals(1L, contar(driver, "SELECT count(*) FROM paciente WHERE id = 'hc-pediatria-p5' AND deleted = 1"), "el absorbido sigue absorbido")
+        assertEquals(5L, repo.fichaConocida("tobb-p1", "pediatria"))
+        assertEquals(1L, contar(driver, "SELECT count(*) FROM medico_paciente WHERE medico_id = '$medico' AND paciente_id = 'tobb-p1' AND deleted = 0"))
+        assertEquals(0L, contar(driver, "SELECT count(*) FROM medico_paciente WHERE paciente_id = 'hc-pediatria-p5'"))
+        assertEquals(0L, contar(driver, "SELECT (SELECT count(*) FROM paciente WHERE dirty = 1) + (SELECT count(*) FROM paciente_extra WHERE dirty = 1) + (SELECT count(*) FROM medico_paciente WHERE dirty = 1)"))
+        assertEquals(0, unificador.unificar().let { it.absorbidos + it.satelites + it.repuntados }, "no dejó restos")
+    }
+
+    @Test
+    fun la_ficha_de_un_absorbido_se_guarda_en_el_que_quedo() = conBase { db, driver ->
+        db.pacientesQueries.upsertPaciente(Paciente("hc-clinica-p8", "30000008", "ANA", "PRUEBA").toRow(0, dirty = false))
+        db.pacientesQueries.upsertPaciente(Paciente("tobb-p2", "30000008", "ANA", "PRUEBA").toRow(0, dirty = false))
+        PacientesRepository(db).absorber("hc-clinica-p8", "tobb-p2")
+
+        // Otro médico la trae en su cartera: la ficha 8 sin vínculo con turnos es la del registro absorbido.
+        val repo = repo(db, "clinica" to ApiFalsa(listOf(ficha(8))))
+        repo.traerCartera("tobb-m2", "clinica")
+
+        assertEquals(listOf("tobb-p2"), textos(driver, "SELECT id FROM paciente WHERE deleted = 0"))
+        assertEquals(8L, repo.fichaConocida("tobb-p2", "clinica"))
+        assertEquals(1L, contar(driver, "SELECT count(*) FROM medico_paciente WHERE medico_id = 'tobb-m2' AND paciente_id = 'tobb-p2'"))
+        assertEquals(0L, contar(driver, "SELECT count(*) FROM paciente_extra WHERE paciente_id = 'hc-clinica-p8' AND clave = 'hc_paciente_id'"))
+    }
+
     @Test
     fun nada_queda_dirty() = conBase { db, driver ->
         // Un vínculo viejo de pediatría guardado como dirty (antes de la 002) se limpia al traer la cartera.

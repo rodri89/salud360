@@ -40,46 +40,67 @@ pacientePorId: SELECT * FROM paciente WHERE id = ? AND deleted = 0;
 pacientesPorIds: SELECT * FROM paciente WHERE id IN ? AND deleted = 0;
 pacientePorDni: SELECT * FROM paciente WHERE dni = ? AND deleted = 0 LIMIT 1;
 pacientes: SELECT * FROM paciente WHERE deleted = 0 ORDER BY apellido, nombre;
+-- Spec 009 (RF-22, RF-23, RF-23b), sin cambio de esquema. Listas y búsquedas:
+-- - nunca muestran un satélite (ficha gemela, `paciente_extra('salud360', 'gemela_de')`); los absorbidos ya son `deleted = 1`;
+-- - :q es el texto para nombre y apellido (vacío = sin filtro); :qDni, el prefijo del DNI normalizado (sin puntos, espacios
+--   ni ceros a la izquierda; vacío = no se busca por DNI, `LIKE '' || '%'` traería a todos); :qDoc, el texto como prefijo
+--   del documento tal cual, solo si no es de dígitos (documentos con letras, como hoy). Los arma `filtroDeBusqueda`.
 buscarPacientes:
 SELECT * FROM paciente
-WHERE deleted = 0 AND (dni LIKE :q || '%' OR lower(apellido) LIKE '%' || lower(:q) || '%' OR lower(nombre) LIKE '%' || lower(:q) || '%')
+WHERE deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = paciente.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+  AND (:q = '' OR (:qDni <> '' AND ltrim(replace(replace(dni, '.', ''), ' ', ''), '0') LIKE :qDni || '%') OR (:qDoc <> '' AND dni LIKE :qDoc || '%')
+       OR lower(apellido) LIKE '%' || lower(:q) || '%' OR lower(nombre) LIKE '%' || lower(:q) || '%')
 ORDER BY apellido, nombre LIMIT :limite;
 pacientesDeMedico:
 SELECT p.* FROM paciente p
 JOIN medico_paciente mp ON mp.paciente_id = p.id
 WHERE mp.medico_id = ? AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0
 ORDER BY p.apellido, p.nombre;
+-- La cartera del médico como se muestra (sin satélites). `pacientesDeMedico` los incluye: lo usa la cartera de las HC
+-- para revisar el vínculo de cada ficha (102 RF-29c), y un satélite tiene la suya.
+pacientesVisiblesDeMedico:
+SELECT p.* FROM paciente p
+JOIN medico_paciente mp ON mp.paciente_id = p.id
+WHERE mp.medico_id = ? AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = p.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+ORDER BY p.apellido, p.nombre;
 buscarPacientesDeMedico:
 SELECT p.* FROM paciente p
 JOIN medico_paciente mp ON mp.paciente_id = p.id
-WHERE mp.medico_id = :medicoId AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0
-  AND (p.dni LIKE :q || '%' OR lower(p.apellido) LIKE '%' || lower(:q) || '%' OR lower(p.nombre) LIKE '%' || lower(:q) || '%')
+WHERE mp.medico_id = :medicoId AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = p.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+  AND (:q = '' OR (:qDni <> '' AND ltrim(replace(replace(p.dni, '.', ''), ' ', ''), '0') LIKE :qDni || '%') OR (:qDoc <> '' AND p.dni LIKE :qDoc || '%')
+       OR lower(p.apellido) LIKE '%' || lower(:q) || '%' OR lower(p.nombre) LIKE '%' || lower(:q) || '%')
 ORDER BY p.apellido, p.nombre LIMIT :limite;
 -- Listado paginado (LIMIT creciente) con filtro opcional (:q vacío = sin filtro), para no mapear toda la cartera de una vez.
 pacientesPagina:
 SELECT * FROM paciente
-WHERE deleted = 0
-  AND (:q = '' OR dni LIKE :q || '%' OR lower(apellido) LIKE '%' || lower(:q) || '%' OR lower(nombre) LIKE '%' || lower(:q) || '%')
+WHERE deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = paciente.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+  AND (:q = '' OR (:qDni <> '' AND ltrim(replace(replace(dni, '.', ''), ' ', ''), '0') LIKE :qDni || '%') OR (:qDoc <> '' AND dni LIKE :qDoc || '%')
+       OR lower(apellido) LIKE '%' || lower(:q) || '%' OR lower(nombre) LIKE '%' || lower(:q) || '%')
 ORDER BY apellido, nombre LIMIT :limite;
 contarPacientes:
 SELECT count(*) FROM paciente
-WHERE deleted = 0
-  AND (:q = '' OR dni LIKE :q || '%' OR lower(apellido) LIKE '%' || lower(:q) || '%' OR lower(nombre) LIKE '%' || lower(:q) || '%');
+WHERE deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = paciente.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+  AND (:q = '' OR (:qDni <> '' AND ltrim(replace(replace(dni, '.', ''), ' ', ''), '0') LIKE :qDni || '%') OR (:qDoc <> '' AND dni LIKE :qDoc || '%')
+       OR lower(apellido) LIKE '%' || lower(:q) || '%' OR lower(nombre) LIKE '%' || lower(:q) || '%');
 pacientesDeMedicoPagina:
 SELECT p.* FROM paciente p
 JOIN medico_paciente mp ON mp.paciente_id = p.id
-WHERE mp.medico_id = :medicoId AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0
-  AND (:q = '' OR p.dni LIKE :q || '%' OR lower(p.apellido) LIKE '%' || lower(:q) || '%' OR lower(p.nombre) LIKE '%' || lower(:q) || '%')
+WHERE mp.medico_id = :medicoId AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = p.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+  AND (:q = '' OR (:qDni <> '' AND ltrim(replace(replace(p.dni, '.', ''), ' ', ''), '0') LIKE :qDni || '%') OR (:qDoc <> '' AND p.dni LIKE :qDoc || '%')
+       OR lower(p.apellido) LIKE '%' || lower(:q) || '%' OR lower(p.nombre) LIKE '%' || lower(:q) || '%')
 ORDER BY p.apellido, p.nombre LIMIT :limite;
 contarPacientesDeMedico:
 SELECT count(*) FROM paciente p
 JOIN medico_paciente mp ON mp.paciente_id = p.id
-WHERE mp.medico_id = :medicoId AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0
-  AND (:q = '' OR p.dni LIKE :q || '%' OR lower(p.apellido) LIKE '%' || lower(:q) || '%' OR lower(p.nombre) LIKE '%' || lower(:q) || '%');
+WHERE mp.medico_id = :medicoId AND mp.activo = 1 AND mp.deleted = 0 AND p.deleted = 0 AND NOT EXISTS (SELECT 1 FROM paciente_extra e WHERE e.paciente_id = p.id AND e.especialidad = 'salud360' AND e.clave = 'gemela_de' AND e.deleted = 0)
+  AND (:q = '' OR (:qDni <> '' AND ltrim(replace(replace(p.dni, '.', ''), ' ', ''), '0') LIKE :qDni || '%') OR (:qDoc <> '' AND p.dni LIKE :qDoc || '%')
+       OR lower(p.apellido) LIKE '%' || lower(:q) || '%' OR lower(p.nombre) LIKE '%' || lower(:q) || '%');
 pacientesPendientesActivacion: SELECT * FROM paciente WHERE activo = 0 AND deleted = 0 ORDER BY updated_at DESC;
 upsertPaciente: INSERT OR REPLACE INTO paciente VALUES ?;
 pacientesDirty: SELECT * FROM paciente WHERE dirty = 1;
 limpiarPaciente: UPDATE paciente SET dirty = 0 WHERE id = ?;
+-- Spec 009 (T5b): turnos confirmó la ficha; solo si nadie la cambió mientras viajaba el pedido. No toca updated_at.
+limpiarPacienteSinCambios: UPDATE paciente SET dirty = 0 WHERE id = ? AND updated_at = ?;
 
 CREATE TABLE paciente_extra (
     paciente_id TEXT NOT NULL,
@@ -120,10 +141,8 @@ limpiarMedicoPaciente: UPDATE medico_paciente SET dirty = 0 WHERE medico_id = ? 
 
 -- Fusión de un paciente cargado en el dispositivo con el de turnos (PacientesRepository.reemplazarPorRemoto):
 -- lo que apuntaba al id viejo pasa al nuevo. Solo mueven filas: no cambian tablas ni columnas (no hay migración).
--- paciente_extra tiene la clave (paciente_id, especialidad, clave): si el id nuevo ya tiene ese dato gana el que estaba,
--- y lo que sobra del id viejo se borra. Los vínculos con médicos se arman en Kotlin (fusionarVinculos) y se borran los viejos.
-repuntarExtrasDePaciente: UPDATE OR IGNORE paciente_extra SET paciente_id = :nuevo WHERE paciente_id = :viejo;
-borrarExtrasDePaciente: DELETE FROM paciente_extra WHERE paciente_id = :viejo;
+-- paciente_extra se pasa en Kotlin, fila por fila (spec 009, ver abajo). Los vínculos con médicos se arman en Kotlin
+-- (fusionarVinculos) y se borran los viejos.
 borrarVinculosDePaciente: DELETE FROM medico_paciente WHERE paciente_id = :viejo;
 repuntarTurnosDePaciente: UPDATE turno SET paciente_id = :nuevo WHERE paciente_id = :viejo;
 repuntarRecetasDePaciente: UPDATE receta SET paciente_id = :nuevo WHERE paciente_id = :viejo;
@@ -134,3 +153,66 @@ repuntarLaboratoriosDePaciente: UPDATE laboratorio SET paciente_id = :nuevo WHER
 repuntarArchivosDePaciente: UPDATE archivo SET paciente_id = :nuevo WHERE paciente_id = :viejo;
 repuntarPendientesDePaciente: UPDATE pendiente SET paciente_id = :nuevo WHERE paciente_id = :viejo;
 repuntarVacunasDePaciente: UPDATE vacuna_aplicada SET paciente_id = :nuevo WHERE paciente_id = :viejo;
+-- Spec 009 (PacientesRepository.absorber), sin cambio de esquema. Los `paciente_extra` del absorbido se pasan uno por uno
+-- en Kotlin (nunca se pierde el vínculo con una ficha); estas dos lo permiten. Todas las filas, también las dadas de baja.
+extrasDePacienteTodas: SELECT * FROM paciente_extra WHERE paciente_id = ?;
+extraPorClave: SELECT * FROM paciente_extra WHERE paciente_id = ? AND especialidad = ? AND clave = ?;
+-- Las marcas que nombran a un registro por su id en el valor (`unido_a`, `gemela_de` y la ficha elegida por médico,
+-- `ficha_elegida:<médico>`) pasan del absorbido al que queda. Un registro nunca queda unido a sí mismo ni satélite de sí mismo.
+repuntarReferenciasDeUnion:
+UPDATE paciente_extra SET valor = :nuevo
+WHERE valor = :viejo
+  AND ((especialidad = 'salud360' AND clave IN ('unido_a', 'gemela_de') AND paciente_id <> :nuevo) OR clave LIKE 'ficha_elegida:%');
+
+-- Spec 009 (UnificadorDePacientes), sin cambio de esquema.
+-- Lo que el plan necesita de `paciente_extra`: la ficha de cada HC, el número de turnos conocido y los satélites.
+extrasParaUnir:
+SELECT paciente_id, especialidad, clave, valor FROM paciente_extra
+WHERE deleted = 0
+  AND (clave = 'hc_paciente_id' OR (especialidad = 'turnos' AND clave = 'tobb_id') OR (especialidad = 'salud360' AND clave = 'gemela_de'));
+-- Registros con datos de una HC sin enviar (RF-10b), por especialidad: '' = no se sabe de qué HC son (un adjunto, un
+-- pendiente o una vacuna sin consulta). La cola de odontología (`odo_envio_*`) es lo que falta mandar de odontología.
+datosDeHcSucios:
+SELECT paciente_id, especialidad FROM consulta WHERE dirty = 1
+UNION SELECT c.paciente_id, c.especialidad FROM seccion_valor s JOIN consulta c ON c.id = s.consulta_id WHERE s.dirty = 1
+UNION SELECT c.paciente_id, c.especialidad FROM examen_fisico e JOIN consulta c ON c.id = e.consulta_id WHERE e.dirty = 1
+UNION SELECT paciente_id, especialidad FROM antecedente WHERE dirty = 1
+UNION SELECT paciente_id, especialidad FROM registro_clinico WHERE dirty = 1
+UNION SELECT paciente_id, especialidad FROM laboratorio WHERE dirty = 1
+UNION SELECT a.paciente_id, coalesce(c.especialidad, r.especialidad, '') FROM archivo a
+  LEFT JOIN consulta c ON c.id = a.consulta_id LEFT JOIN registro_clinico r ON r.id = a.registro_id WHERE a.dirty = 1
+UNION SELECT p.paciente_id, coalesce(c.especialidad, '') FROM pendiente p LEFT JOIN consulta c ON c.id = p.consulta_id WHERE p.dirty = 1
+UNION SELECT v.paciente_id, coalesce(c.especialidad, '') FROM vacuna_aplicada v LEFT JOIN consulta c ON c.id = v.consulta_id WHERE v.dirty = 1
+UNION SELECT paciente_id, especialidad FROM paciente_extra WHERE dirty = 1
+UNION SELECT paciente_id, especialidad FROM paciente_extra WHERE deleted = 0 AND especialidad = 'odontologia' AND substr(clave, 1, 10) = 'odo_envio_';
+-- Absorbidos (`unido_a` vigente) que todavía tienen algo a su nombre: lo escribió después una pantalla vieja (RF-9b) o el
+-- registro volvió a aparecer. Sus `paciente_extra` cuentan solo si son posteriores a la marca: los que la unión dejó con
+-- el absorbido a propósito (valor distinto del que quedó) son anteriores.
+absorbidosConRestos:
+SELECT u.paciente_id, u.valor FROM paciente_extra u
+WHERE u.especialidad = 'salud360' AND u.clave = 'unido_a' AND u.deleted = 0 AND (
+  u.paciente_id IN (
+    SELECT id FROM paciente WHERE deleted = 0
+    UNION ALL SELECT paciente_id FROM medico_paciente
+    UNION ALL SELECT paciente_id FROM turno
+    UNION ALL SELECT paciente_id FROM receta
+    UNION ALL SELECT paciente_id FROM consulta
+    UNION ALL SELECT paciente_id FROM antecedente
+    UNION ALL SELECT paciente_id FROM registro_clinico
+    UNION ALL SELECT paciente_id FROM laboratorio
+    UNION ALL SELECT paciente_id FROM archivo
+    UNION ALL SELECT paciente_id FROM pendiente
+    UNION ALL SELECT paciente_id FROM vacuna_aplicada
+    UNION ALL SELECT e.paciente_id FROM paciente_extra e
+      JOIN paciente_extra m ON m.paciente_id = e.paciente_id AND m.especialidad = 'salud360' AND m.clave = 'unido_a'
+      WHERE e.updated_at > m.updated_at AND (e.especialidad <> 'salud360' OR e.clave NOT IN ('unido_a', 'gemela_de'))
+    UNION ALL SELECT r.valor FROM paciente_extra r
+      WHERE r.valor <> r.paciente_id AND ((r.especialidad = 'salud360' AND r.clave IN ('unido_a', 'gemela_de')) OR r.clave LIKE 'ficha_elegida:%')
+  )
+);
+-- Satélites (fichas gemelas) con su principal.
+satelites:
+SELECT paciente_id, valor FROM paciente_extra WHERE especialidad = 'salud360' AND clave = 'gemela_de' AND deleted = 0;
+-- Spec 009 (EleccionDeFicha), sin cambio de esquema: los satélites de un principal (sus fichas gemelas).
+satelitesDe:
+SELECT paciente_id FROM paciente_extra WHERE especialidad = 'salud360' AND clave = 'gemela_de' AND valor = ? AND deleted = 0;

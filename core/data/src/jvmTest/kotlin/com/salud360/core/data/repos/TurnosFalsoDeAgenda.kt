@@ -81,6 +81,13 @@ class TurnosFalsoDeAgenda : AutoCloseable {
     @Volatile
     var respuestaDeEdicionDePaciente: Pair<Int, String> = 404 to """{"ok":false,"mensaje":"la ruta de pacientes no está en el servidor falso"}"""
 
+    /**
+     * Se corre con cada pedido recibido, antes de contestarlo: sirve para simular lo que pasa en el dispositivo mientras
+     * el pedido viaja (spec 009, T5b: el médico edita la ficha antes de que llegue la respuesta).
+     */
+    @Volatile
+    var alRecibir: ((Pedido) -> Unit)? = null
+
     /** Spec 007: las especialidades y los consultorios que informa `GET catalogos` (texto JSON de la lista). */
     @Volatile
     var especialidadesDelCatalogo: String = "[]"
@@ -114,15 +121,15 @@ class TurnosFalsoDeAgenda : AutoCloseable {
 
     private fun atender(x: HttpExchange) {
         val cuerpo = x.requestBody.readBytes().decodeToString()
-        synchronized(anotados) {
-            anotados += Pedido(
-                metodo = x.requestMethod,
-                ruta = x.requestURI.path,
-                token = x.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer "),
-                cuerpo = cuerpo,
-                consulta = x.requestURI.rawQuery.orEmpty(),
-            )
-        }
+        val pedido = Pedido(
+            metodo = x.requestMethod,
+            ruta = x.requestURI.path,
+            token = x.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer "),
+            cuerpo = cuerpo,
+            consulta = x.requestURI.rawQuery.orEmpty(),
+        )
+        synchronized(anotados) { anotados += pedido }
+        alRecibir?.invoke(pedido)
         val ruta = x.requestURI.path.removePrefix(PREFIJO)
         when {
             x.requestMethod == "GET" && ruta == "catalogos" -> responder(x, 200, catalogos())

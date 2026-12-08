@@ -7,6 +7,24 @@ registros de personas): el repo es público.
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+- Spec 009 (pacientes únicos por DNI, transversal; rama `improve-search-patient`, sin commit): T1 a T10 y T5b hechas el
+  2026-12-07; validación del reviewer con 3 correcciones hechas (C1 «Datos» de la consulta con RF-26b, C2 cola de
+  odontología al absorber, C3 DNI con puntos al dar turno; ver «Validación» en su `tasks.md`); **falta la re-validación y
+  la prueba manual del usuario (M1 a M9)**. Ojo: el paciente de un envío de odontología es el de su fila (`enviosDeExtras`).
+  - Qué hace: `UnificadorDePacientes` (al abrir la lista y después de traer turnos y carteras) une registros por DNI
+    normalizado y válido solo si es seguro (sin dos números de turnos, fecha y sexo compatibles, nada `dirty` sin ficha,
+    paciente no en uso: `PacientesEnUso`); queda el de turnos, si no el de menor `updated_at` (desempate por id). Dos fichas
+    distintas de la misma HC = principal + **satélite** (cada ficha conserva lo suyo y su envío; `EleccionDeFicha` pregunta
+    cuál abrir, recordada por médico, con «Cambiar»). **Sin migración**: marcas en `paciente_extra` (especialidad `salud360`, claves `unido_a`
+    y `gemela_de`; la elegida en `<HC>`/`ficha_elegida:<médico>`, `dirty = 0`); el absorbido queda `deleted = 1` y las rutas viejas llevan al que quedó (`destinoDe`).
+    Búsqueda por DNI con o sin puntos (`filtroDeBusqueda`). Privacidad: la ficha muestra consultas, motivos y datos de
+    pediatría (padre, madre, hermanos) solo de las HC habilitadas (`PrivacidadDeLaFicha.kt`). T5b: turnos confirma alta o
+    `PUT` → el paciente deja de quedar `dirty`.
+  - Pendientes: sin señal fuera de alcance (D6: lo no confirmado no se une); separar uniones erróneas (D5); las altas
+    implícitas al dar turno (`pacienteTobbId`) siguen `dirty` y no se unen; odontología sin ficha abierta desde la agenda
+    antes de abrir la lista muestra «varias fichas» con gemelas unibles (M9); el selector al dar turno ahora suma pacientes
+    del dispositivo sin número de turnos (T3 e, revisar en M7); flaky ocasional de `OdontologiaEnvioTest`
+    (`UncaughtExceptionsBeforeTest`) sin origen encontrado.
 - Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
   (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de
   cada HC (`HcApiSync.enviarYa`, `HcRepository.enviarYa`, `EscrituraDeLaHc.enviarYa`); el snackbar sale de `repos/GuardarConsulta.kt`.

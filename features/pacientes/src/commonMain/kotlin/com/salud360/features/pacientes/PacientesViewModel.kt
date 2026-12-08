@@ -1,7 +1,15 @@
 package com.salud360.features.pacientes
 
-import com.salud360.core.data.repos.motivosDeLaFicha
+import co.touchlab.kermit.Logger
 import androidx.lifecycle.ViewModel
+import com.salud360.core.data.hcgeneral.normalizarCodigoHc
+import com.salud360.core.data.repos.EleccionDeFicha
+import com.salud360.core.data.repos.RegistrosDeLaFicha
+import com.salud360.core.data.repos.UnificadorDePacientes
+import com.salud360.core.data.repos.conservarDatosOcultos
+import com.salud360.core.data.repos.consultasVisibles
+import com.salud360.core.data.repos.datosPersonalesVisibles
+import com.salud360.core.data.repos.motivosVisibles
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.repos.HcRepository
 import com.salud360.core.data.repos.PacienteGuardado
@@ -27,6 +35,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 /**
@@ -42,12 +52,17 @@ import kotlinx.coroutines.launch
  *
  * La cartera de cada historia clínica la pide solo el médico mismo ([traerCarteras]): las APIs de HC se la niegan a
  * la secretaria y al administrador (`403 sin_permiso`), que verían ese motivo en cada lista de un médico.
+ *
+ * Spec 009 (RF-20, RF-21): al abrir, con cualquier rol, se unen los registros repetidos del dispositivo, y otra vez después
+ * de traer turnos y las carteras (pueden haber llegado registros nuevos de la misma persona). La lista se observa de la
+ * base, así que se muestra con lo que hay mientras tanto y se acomoda sola.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class PacientesListViewModel(
     private val pacientes: PacientesRepository,
     private val turnos: TurnosRepository,
     private val pacientesHc: PacientesHcRepository,
+    private val unificador: UnificadorDePacientes,
     private val medicoId: Id?,
     private val traerCarteras: Boolean,
 ) : ViewModel() {
@@ -84,6 +99,7 @@ class PacientesListViewModel(
     init {
         // Al cambiar la búsqueda se vuelve a la primera página.
         viewModelScope.launch { filtro.collect { limite.value = PAGINA } }
+        viewModelScope.launch { unificar() }
         if (medicoId != null) {
             viewModelScope.launch {
                 _cargandoCartera.value = true
@@ -98,7 +114,19 @@ class PacientesListViewModel(
                 // no llegó; las demás se guardan igual.
                 if (traerCarteras) _motivos.value = pacientesHc.sincronizarCarteras(medicoId).motivos.map { it.texto }
                 _cargandoCartera.value = false
+                unificar()
             }
+        }
+    }
+
+    /** Una pasada del unificador (de a una: las demás esperan su turno). Si falla, la lista sigue como estaba. */
+    private suspend fun unificar() {
+        try {
+            unificador.unificar()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Logger.withTag("PacientesListViewModel").w { "no se pudo unir pacientes repetidos: ${e.message}" }
         }
     }
 
@@ -123,12 +151,18 @@ data class PacienteFormState(
     val avisoExistente: String? = null,
 )
 
-/** Alta / edición de la ficha del paciente (formulario compartido por médico y secretaria). */
+/**
+ * Alta / edición de la ficha del paciente (formulario compartido por médico y secretaria).
+ *
+ * Spec 009 (RF-26b): el formulario solo tiene los datos personales que el usuario puede ver con sus [historias] (las HC que
+ * ve, `historiasClinicasVisibles`); al guardar, lo que no se mostró se toma de la ficha guardada, así nunca se pisa con vacíos.
+ */
 class PacienteFormViewModel(
     private val pacientes: PacientesRepository,
     private val turnos: TurnosRepository,
     private val pacienteId: Id?,
     private val vincularA: Id?,
+    private val historias: List<String> = emptyList(),
 ) : ViewModel() {
     private val _state = MutableStateFlow(PacienteFormState(Paciente(newId(), "", "", "")))
     val state: StateFlow<PacienteFormState> = _state.asStateFlowCompat()
@@ -138,9 +172,11 @@ class PacienteFormViewModel(
 
     init {
         if (pacienteId != null) viewModelScope.launch {
-            pacientes.porId(pacienteId)?.let { p -> _state.value = _state.value.copy(paciente = p) }
+            pacientes.porId(pacienteId)?.let { p -> _state.value = _state.value.copy(paciente = visible(p)) }
         }
     }
+
+    private fun visible(p: Paciente): Paciente = datosPersonalesVisibles(p, historias)
 
     fun actualizar(transform: (Paciente) -> Paciente) {
         _state.value = _state.value.copy(paciente = transform(_state.value.paciente), guardado = false)
@@ -157,7 +193,7 @@ class PacienteFormViewModel(
 
     fun usarExistente() {
         val e = _state.value.existente ?: return
-        _state.value = _state.value.copy(paciente = e, existente = null)
+        _state.value = _state.value.copy(paciente = visible(e), existente = null)
     }
 
     fun guardar(onOk: (Paciente) -> Unit) {
@@ -171,15 +207,18 @@ class PacienteFormViewModel(
         if (errores.isNotEmpty()) { _state.value = _state.value.copy(errores = errores); return }
         _state.value = _state.value.copy(guardando = true, errores = emptyMap(), avisoRemoto = null, avisoExistente = null)
         viewModelScope.launch {
+            // Lo que el formulario no mostró (RF-26b) sale de la ficha guardada recién leída, no de la que se abrió: si
+            // mientras tanto llegó un dato de otra HC, tampoco se pisa.
+            val completo = conservarDatosOcultos(p, original = pacientes.porId(p.id) ?: p, habilitadas = historias)
             // Primero el dispositivo, que no depende de la red; después turnosonlinebb.
-            val guardado = pacientes.guardar(p, vincularA)
+            val guardado = pacientes.guardar(completo, vincularA)
             // Un id distinto es que el DNI ya estaba en el dispositivo con otra ficha: se la asoció sin pisarla.
             val duplicadoLocal = guardado.id != p.id
             // Si turnos no llegó a asociarlo, el reintento tiene que volver a ser un alta (un PUT no asocia).
             if (duplicadoLocal) asociarEnTurnos = true
             val remoto = guardarEnTurnosOnline(guardado.id, esAlta = asociarEnTurnos)
             if (remoto.aviso == null) asociarEnTurnos = false
-            val ficha = remoto.guardado?.paciente ?: guardado
+            val ficha = visible(remoto.guardado?.paciente ?: guardado)
             val yaExistia = duplicadoLocal || remoto.guardado?.yaExistia == true
             _state.value = _state.value.copy(
                 paciente = ficha, guardando = false, guardado = true, avisoRemoto = remoto.aviso,
@@ -211,7 +250,13 @@ class PacienteFormViewModel(
     }
 }
 
-/** Ficha del paciente con su actividad: consultas por especialidad y turnos. */
+/**
+ * Ficha del paciente con su actividad: consultas por especialidad y turnos.
+ *
+ * Spec 009 (RF-25 a RF-28, RF-26b): solo se ve lo de las HC de [historias]: consultas, motivos y los datos personales propios
+ * de una HC (padre, madre y hermanos, de pediatría). Lo demás no se borra: no se muestra.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PacienteDetalleViewModel(
     pacientes: PacientesRepository,
     private val hc: HcRepository,
@@ -220,9 +265,20 @@ class PacienteDetalleViewModel(
     private val medicoId: Id,
     /** Las HC que el médico ve en esta ficha (código y nombre, de `historiasClinicasVisibles`): solo esas se leen. */
     private val historias: List<Pair<String, String>> = emptyList(),
+    /** Spec 009 (RF-16, RF-18): con fichas gemelas, de qué registro se muestra cada HC; sin él, todo del paciente como antes. */
+    private val eleccion: EleccionDeFicha? = null,
 ) : ViewModel() {
-    val paciente: StateFlow<Paciente?> = pacientes.observar(pacienteId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-    val consultas: StateFlow<List<Consulta>> = hc.observarConsultasTodas(pacienteId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val habilitadas = historias.map { it.first }
+    val paciente: StateFlow<Paciente?> = pacientes.observar(pacienteId).map { p -> p?.let { datosPersonalesVisibles(it, habilitadas) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** El paciente y sus satélites, y la ficha que se ve de cada HC: la elegida por este médico o ninguna hasta elegir (RF-16). */
+    private val registros = eleccion?.observarParaLaFicha(pacienteId, habilitadas, medicoId) ?: flowOf(RegistrosDeLaFicha(listOf(pacienteId), emptyMap()))
+
+    val consultas: StateFlow<List<Consulta>> = registros.flatMapLatest { r ->
+        combine(r.registros.map { hc.observarConsultasTodas(it) }) { listas -> listas.toList().flatten() }
+            .map { consultasVisibles(it, habilitadas, r.registroPorHc) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val turnos: StateFlow<List<Turno>> = turnos.observarTurnosDePaciente(pacienteId).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _motivos = MutableStateFlow<List<String>>(emptyList())
@@ -244,7 +300,13 @@ class PacienteDetalleViewModel(
             _leyendo.value = true
             viewModelScope.launch {
                 try {
-                    _motivos.value = motivosDeLaFicha(hc.traerConsultasDeLaFicha(pacienteId, medicoId, historias))
+                    // Con fichas gemelas cada HC se lee del registro dueño de la ficha que se ve; la que falta elegir, de ninguno.
+                    val porHc = eleccion?.paraLaFicha(pacienteId, habilitadas, medicoId)?.registroPorHc.orEmpty()
+                    val lecturas = historias
+                        .groupBy { (codigo, _) -> if (normalizarCodigoHc(codigo) in porHc) porHc[normalizarCodigoHc(codigo)] else pacienteId }
+                        .mapNotNull { (registro, suyas) -> registro?.let { r -> async { hc.traerConsultasDeLaFicha(r, medicoId, suyas) } } }
+                        .awaitAll().flatten()
+                    _motivos.value = motivosVisibles(lecturas, habilitadas)
                 } finally {
                     _leyendo.value = false
                 }

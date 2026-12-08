@@ -4,6 +4,7 @@ import com.salud360.core.data.odontologia.MOTIVO_FALTA_EL_MEDICO
 import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
 import com.salud360.core.data.odontologia.EXTRA_FICHA_COMPLETADA
 import com.salud360.core.model.pacientes.PacienteExtra
+import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.odontologia.esPropioOdontologia
 import com.salud360.core.data.odontologia.fichaParaEnviar
@@ -98,6 +99,8 @@ class OdontologiaEnvio(
      * `null` (los tests de la 104): sin ese filtro.
      */
     private val medicoDeLaSesion: (() -> Id?)? = null,
+    /** Spec 009 (RF-30): el paciente queda «en uso» mientras se envía lo suyo, así no se une a mitad del envío. */
+    private val enUso: PacientesEnUso? = null,
 ) {
     private val log = Logger.withTag("EnvioOdontologia")
     private val candado = Mutex()
@@ -143,10 +146,20 @@ class OdontologiaEnvio(
 
     /** Manda ahora lo que corresponde del paciente (sin esperar los 4 s). [conPermisos]: también lo que esperaba un permiso. */
     suspend fun enviar(pacienteId: Id, conPermisos: Boolean = false) = candado.withLock {
-        val api = api ?: return@withLock
-        val plan = planDeEnvio(delMedicoDeLaSesion(pacienteId) ?: return@withLock, conPermisos)
+        // Spec 009 (RF-30): mientras se envía, el paciente no se une.
+        enUso?.marcar(pacienteId)
+        try {
+            enviarConCandado(pacienteId, conPermisos)
+        } finally {
+            enUso?.desmarcar(pacienteId)
+        }
+    }
+
+    private suspend fun enviarConCandado(pacienteId: Id, conPermisos: Boolean) {
+        val api = api ?: return
+        val plan = planDeEnvio(delMedicoDeLaSesion(pacienteId) ?: return, conPermisos)
         plan.bloqueados.forEach { (clave, estado) -> cola.actualizar(pacienteId, clave) { if (it.estado == estado) it else it.copy(estado = estado) } }
-        if (plan.aEnviar.isEmpty()) return@withLock
+        if (plan.aEnviar.isEmpty()) return
         // Spec 104 (RF-77, RF-78): la ficha del paciente nuevo sale primera y, confirmada, es la de lo que sigue.
         var ficha = fichaDe(pacienteId)
         for ((i, anotado) in plan.aEnviar.withIndex()) {

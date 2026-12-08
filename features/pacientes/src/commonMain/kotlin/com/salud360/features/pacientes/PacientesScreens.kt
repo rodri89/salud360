@@ -1,5 +1,6 @@
 package com.salud360.features.pacientes
 
+import com.salud360.core.data.repos.muestraDatosDePediatria
 import com.salud360.core.data.repos.textoSinConsultasEnLaFicha
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -194,15 +195,20 @@ fun PacienteItem(p: Paciente, onClick: () -> Unit) {
     }
 }
 
-/** Alta / edición de la ficha (campos unificados de las siete apps). */
+/**
+ * Alta / edición de la ficha (campos unificados de las siete apps). [historiasClinicas]: las HC que ve el usuario
+ * (`historiasClinicasVisibles`); padre, madre y hermanos solo aparecen con pediatría (spec 009, RF-26b).
+ */
 @Composable
 fun PacienteFormScreen(
     pacienteId: Id?,
     vincularA: Id?,
     onGuardado: (Paciente) -> Unit,
     onVolver: () -> Unit,
-    vm: PacienteFormViewModel = koinViewModel(key = "paciente-form-$pacienteId") { parametersOf(pacienteId, vincularA) },
+    historiasClinicas: List<String> = emptyList(),
+    vm: PacienteFormViewModel = koinViewModel(key = "paciente-form-$pacienteId") { parametersOf(pacienteId, vincularA, historiasClinicas) },
 ) {
+    val conDatosDePediatria = muestraDatosDePediatria(historiasClinicas)
     val state by vm.state.collectAsState()
     val p = state.paciente
     val snackbarHostState = remember { SnackbarHostState() }
@@ -270,19 +276,22 @@ fun PacienteFormScreen(
             }
 
             SectionCard("Familia y contacto", initiallyExpanded = false) {
-                FormRowResponsivo(ancho, campos = listOf(
-                    { TextField("Nombre de la madre", p.nombreMadre, { v -> vm.actualizar { it.copy(nombreMadre = v) } }, Modifier.fillMaxWidth()) },
-                    { TextField("Teléfono madre", p.telefonoMadre, { v -> vm.actualizar { it.copy(telefonoMadre = v) } }, Modifier.fillMaxWidth(), keyboardType = KeyboardType.Phone) },
-                ))
-                FormRowResponsivo(ancho, campos = listOf(
-                    { TextField("Nombre del padre", p.nombrePadre, { v -> vm.actualizar { it.copy(nombrePadre = v) } }, Modifier.fillMaxWidth()) },
-                    { TextField("Teléfono padre", p.telefonoPadre, { v -> vm.actualizar { it.copy(telefonoPadre = v) } }, Modifier.fillMaxWidth(), keyboardType = KeyboardType.Phone) },
-                ))
-                FormRowResponsivo(ancho, campos = listOf(
-                    { SelectField("Hermanos", p.cantidadHermanos?.toString(), (0..9).map { it.toString() }, { v -> vm.actualizar { it.copy(cantidadHermanos = v?.toIntOrNull()) } }, Modifier.fillMaxWidth()) },
-                    { TextField("Familiar de contacto", p.nombreFamiliar, { v -> vm.actualizar { it.copy(nombreFamiliar = v) } }, Modifier.fillMaxWidth()) },
-                    { TextField("Teléfono familiar", p.telefonoFamiliar, { v -> vm.actualizar { it.copy(telefonoFamiliar = v) } }, Modifier.fillMaxWidth(), keyboardType = KeyboardType.Phone) },
-                ))
+                // Padre, madre y hermanos son de pediatría: sin ella no se muestran ni se editan (el guardado los conserva).
+                if (conDatosDePediatria) {
+                    FormRowResponsivo(ancho, campos = listOf(
+                        { TextField("Nombre de la madre", p.nombreMadre, { v -> vm.actualizar { it.copy(nombreMadre = v) } }, Modifier.fillMaxWidth()) },
+                        { TextField("Teléfono madre", p.telefonoMadre, { v -> vm.actualizar { it.copy(telefonoMadre = v) } }, Modifier.fillMaxWidth(), keyboardType = KeyboardType.Phone) },
+                    ))
+                    FormRowResponsivo(ancho, campos = listOf(
+                        { TextField("Nombre del padre", p.nombrePadre, { v -> vm.actualizar { it.copy(nombrePadre = v) } }, Modifier.fillMaxWidth()) },
+                        { TextField("Teléfono padre", p.telefonoPadre, { v -> vm.actualizar { it.copy(telefonoPadre = v) } }, Modifier.fillMaxWidth(), keyboardType = KeyboardType.Phone) },
+                    ))
+                }
+                FormRowResponsivo(ancho, campos = buildList<@Composable () -> Unit> {
+                    if (conDatosDePediatria) add { SelectField("Hermanos", p.cantidadHermanos?.toString(), (0..9).map { it.toString() }, { v -> vm.actualizar { it.copy(cantidadHermanos = v?.toIntOrNull()) } }, Modifier.fillMaxWidth()) }
+                    add { TextField("Familiar de contacto", p.nombreFamiliar, { v -> vm.actualizar { it.copy(nombreFamiliar = v) } }, Modifier.fillMaxWidth()) }
+                    add { TextField("Teléfono familiar", p.telefonoFamiliar, { v -> vm.actualizar { it.copy(telefonoFamiliar = v) } }, Modifier.fillMaxWidth(), keyboardType = KeyboardType.Phone) }
+                })
             }
 
             state.avisoRemoto?.let { aviso ->
@@ -369,9 +378,13 @@ fun PacienteDetalleScreen(
                 LabelValue("N° afiliado", p.numeroAfiliado, Modifier.fillMaxWidth(), mostrarCopiar = true, onCopiado = onCopiado)
                 LabelValue("Plan", p.obraSocialPlan, Modifier.fillMaxWidth(), mostrarCopiar = true, onCopiado = onCopiado)
             }
+            // Padre y madre son de pediatría (RF-26b): sin ella el ViewModel ya los trae vacíos y no se rotulan.
+            val conDatosDePediatria = muestraDatosDePediatria(especialidadesDisponibles.map { it.first })
             if (p.nombreMadre.isNotBlank() || p.nombrePadre.isNotBlank() || p.nombreFamiliar.isNotBlank()) FormRow {
-                LabelValue("Madre", listOf(p.nombreMadre, p.telefonoMadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
-                LabelValue("Padre", listOf(p.nombrePadre, p.telefonoPadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
+                if (conDatosDePediatria) {
+                    LabelValue("Madre", listOf(p.nombreMadre, p.telefonoMadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
+                    LabelValue("Padre", listOf(p.nombrePadre, p.telefonoPadre).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
+                }
                 LabelValue("Familiar", listOf(p.nombreFamiliar, p.telefonoFamiliar).filter { it.isNotBlank() }.joinToString(" · "), Modifier.weight(1f))
             }
         }

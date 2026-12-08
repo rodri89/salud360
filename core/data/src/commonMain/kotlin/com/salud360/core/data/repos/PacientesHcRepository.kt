@@ -24,6 +24,7 @@ import com.salud360.core.data.odontologia.TextosVinculoOdontologia
 import com.salud360.core.data.odontologia.VinculoPorDni
 import com.salud360.core.data.odontologia.completarConFicha
 import com.salud360.core.data.odontologia.decidirVinculoPorDni
+import com.salud360.core.data.odontologia.dnisRepetidos
 import com.salud360.core.data.odontologia.emparejarFicha
 import com.salud360.core.data.odontologia.indicePorDni
 import com.salud360.core.data.odontologia.vinculoSigueValiendo
@@ -261,23 +262,33 @@ class PacientesHcRepository(
 
     /**
      * RF-27 a RF-29c: la cartera de a páginas, emparejada por DNI con los pacientes de la app. Todo con `dirty = 0`
-     * (RF-29b). Recién con la cartera **completa** (todas las páginas sin error) se revisan los vínculos de los pacientes del
-     * médico y se descartan los que ya no valen.
+     * (RF-29b). Se guarda recién con la cartera **completa** (todas las páginas sin error): con la spec 009 hace falta saber
+     * qué DNI tienen varias fichas ([dnisRepetidos]), que van cada una con su registro propio para que el unificador decida
+     * si son fichas gemelas o personas distintas (102 RF-25 y RF-27 modificadas). Después se revisan los vínculos de los
+     * pacientes del médico y se descartan los que ya no valen.
      */
     private suspend fun traerCarteraPorDni(api: PacientesHcApi, medicoId: Id, especialidad: String): Int {
-        val indice = indicePorDni(pq.pacientes().lista { it.id to it.dni }, especialidad)
-        val cartera = mutableMapOf<Long, HcPacienteFicha>()
+        val fichas = mutableListOf<HcPacienteFicha>()
         var desde = 0
         while (true) {
             val pagina = api.pagina(desde, PAGINA_PACIENTES)
             if (pagina.fichas.isEmpty()) break
-            val ahora = ahoraMillis()
-            db.transaction {
-                for (ficha in pagina.fichas) guardarPorDni(ficha, emparejarFicha(ficha, indice, especialidad), especialidad, medicoId, ahora)
-            }
-            pagina.fichas.forEach { cartera[it.id] = it }
+            fichas += pagina.fichas
             if (!pagina.hayMas) break
             desde += pagina.fichas.size
+        }
+        val cartera = fichas.associateBy { it.id }
+        val repetidos = dnisRepetidos(fichas)
+        val indice = indiceParaEmparejar(especialidad)
+        val vinculadas = fichasVinculadas(especialidad)
+        // En una transacción por tanda, como antes por página: de a una fila tarda demasiado.
+        for (tanda in fichas.chunked(PAGINA_PACIENTES)) {
+            val ahora = ahoraMillis()
+            db.transaction {
+                for (ficha in tanda) {
+                    guardarPorDni(ficha, emparejarConLaUnion(ficha, indice, especialidad, repetidos, vinculadas), especialidad, medicoId, ahora)
+                }
+            }
         }
         descartarVinculosQueNoValen(medicoId, especialidad, cartera)
         log.i { "llegaron ${cartera.size} pacientes de la cartera de $medicoId en $especialidad (por DNI)" }
@@ -313,28 +324,57 @@ class PacientesHcRepository(
 
     /**
      * Spec 103 (RF-32): el paciente de la app para una ficha de la cartera por DNI, sin pedir nada a la web: el que ya está
-     * vinculado con esa ficha; si no, el de las reglas de la cartera ([emparejarFicha], RF-27, RF-29, RF-29b), que lo agrega o
-     * lo vincula, con `dirty = 0`. Un paciente de la app vinculado con **otra** ficha del mismo DNI no se toma: la ficha queda
-     * con su copia propia (nunca se mezclan dos fichas).
+     * vinculado con esa ficha; si no, el de las reglas de la cartera ([emparejarConLaUnion], RF-27, RF-29, RF-29b), que lo
+     * agrega o lo vincula, con `dirty = 0`.
      */
     suspend fun pacienteDeFichaPorDni(ficha: HcPacienteFicha, especialidad: String, medicoId: Id): Id {
         val ahora = ahoraMillis()
-        val vinculado = pq.extrasConPrefijo(especialidad, EXTRA_HC_PACIENTE_ID).lista { it.toModel() }
-            .filter { it.clave == EXTRA_HC_PACIENTE_ID && it.valor == ficha.id.toString() }.map { it.pacienteId }.sorted()
-            .firstOrNull { pq.pacientePorId(it).uno { p -> p } != null }
+        val vinculado = fichasVinculadas(especialidad)[ficha.id]
         if (vinculado != null) {
             if (pq.vinculo(medicoId, vinculado).uno { it } == null) {
                 pq.upsertMedicoPaciente(MedicoPaciente(medicoId, vinculado).toRow(ahora, dirty = false))
             }
             return vinculado
         }
-        val indice = indicePorDni(pq.pacientes().lista { it.id to it.dni }, especialidad)
-        val emparejado = emparejarFicha(ficha, indice, especialidad).let {
-            val otra = fichaConocida(it.pacienteId, especialidad)
-            if (it is EmparejamientoCartera.DeLaApp && otra != null && otra != ficha.id) EmparejamientoCartera.Propio(idLocalDeFicha(especialidad, ficha)) else it
-        }
+        val emparejado = emparejarConLaUnion(ficha, indiceParaEmparejar(especialidad), especialidad, emptySet(), emptyMap())
         db.transaction { guardarPorDni(ficha, emparejado, especialidad, medicoId, ahora) }
         return emparejado.pacienteId
+    }
+
+    /**
+     * Con qué registro va una ficha de la cartera por DNI (RF-27 con la spec 009):
+     * 1. el que ya está vinculado con esa ficha ([vinculadas]);
+     * 2. si no, el paciente de la app de [emparejarFicha] (sin satélites, y nadie si el DNI tiene varias fichas en la cartera),
+     *    salvo que ya tenga **otra** ficha de esta HC: nunca se mezclan dos fichas en un registro;
+     * 3. si no, su registro propio o, si ese ya se unió con otro, el que quedó (009 RF-12: no se vuelve a crear).
+     */
+    private suspend fun emparejarConLaUnion(
+        ficha: HcPacienteFicha,
+        indice: Map<String, List<Id>>,
+        especialidad: String,
+        repetidos: Set<String>,
+        vinculadas: Map<Long, Id>,
+    ): EmparejamientoCartera {
+        vinculadas[ficha.id]?.let { return EmparejamientoCartera.DeLaApp(it) }
+        val emparejado = emparejarFicha(ficha, indice, especialidad, repetidos)
+        if (emparejado is EmparejamientoCartera.DeLaApp) {
+            val otra = fichaConocida(emparejado.pacienteId, especialidad)
+            if (otra == null || otra == ficha.id) return emparejado
+        }
+        return EmparejamientoCartera.Propio(destinoDeUnion(pq, idLocalDeFicha(especialidad, ficha)))
+    }
+
+    /** Los pacientes de la app por DNI para emparejar, sin los satélites (spec 009). */
+    private suspend fun indiceParaEmparejar(especialidad: String): Map<String, List<Id>> =
+        indicePorDni(pq.pacientes().lista { it.id to it.dni }, especialidad, pq.satelites().lista { it.paciente_id }.toSet())
+
+    /** Ficha de [especialidad] → registro del dispositivo (no borrado) vinculado con ella; con varios, el de id menor. */
+    private suspend fun fichasVinculadas(especialidad: String): Map<Long, Id> {
+        val vivos = pq.pacientes().lista { it.id }.toSet()
+        return pq.extrasConPrefijo(especialidad, EXTRA_HC_PACIENTE_ID).lista { it.toModel() }
+            .filter { it.clave == EXTRA_HC_PACIENTE_ID && it.pacienteId in vivos }
+            .mapNotNull { e -> e.valor.toLongOrNull()?.let { it to e.pacienteId } }
+            .groupBy({ it.first }, { it.second }).mapValues { (_, ids) -> ids.min() }
     }
 
     /** RF-29c: con la cartera completa, descarta los vínculos de los pacientes del médico cuya ficha no vino o vino con otro DNI. */
@@ -372,7 +412,8 @@ class PacientesHcRepository(
             .firstOrNull { it.clave == "tobb_id" }?.valor?.toLongOrNull()
 
     private suspend fun guardarPacienteDeCartera(ficha: HcPacienteFicha, especialidad: String, medicoId: Id, ahora: Long) {
-        val id = idLocalDeFicha(especialidad, ficha)
+        // Si ese registro ya se unió con otro (spec 009), la ficha va al que quedó: no se vuelve a crear (RF-12).
+        val id = destinoDeUnion(pq, idLocalDeFicha(especialidad, ficha))
         if (pq.pacientePorId(id).uno { it } == null) {
             pq.upsertPaciente(
                 Paciente(

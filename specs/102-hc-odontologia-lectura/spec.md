@@ -134,12 +134,19 @@ es la referencia de esta spec, de la 103 y de la escritura. Lo que se vio en ell
   odontología con el DNI <documento> en tu cartera de la web».
 - RF-25: SI hay más de una ficha con ese DNI en la cartera, ENTONCES EL SISTEMA no vincula y muestra «Hay más de una
   ficha de odontología con el DNI <documento> en la web: avisale al administrador de la web»; no deja elegir una.
+  [modificado por la 009. Texto vigente: «SI hay más de una ficha con ese DNI en la cartera, ENTONCES EL SISTEMA, si
+  forman un grupo unible según la spec 009, vincula al paciente con todas y deja elegir cuál abrir (009 RF-15 a RF-18b);
+  si no, no vincula y muestra «Hay más de una ficha de odontología con el DNI <documento> en la web: avisale al
+  administrador de la web».»]
 - RF-26: MIENTRAS el paciente no esté vinculado, EL SISTEMA no pide nada de odontología para él, muestra el motivo de
   RF-23 a RF-25 arriba de la HC y no muestra datos de odontología (lo del dispositivo queda oculto, RF-52).
 - RF-27: CUANDO el médico abre su lista de pacientes, EL SISTEMA suma su cartera de odontología (como la de pediatría y
   la HC general): un paciente de la cartera cuyo DNI coincide con exactamente un paciente de la app se toma como ese
   paciente (y queda vinculado); si no coincide con ninguno, se agrega con un id propio de odontología, siempre el
-  mismo; si coincide con más de uno, se agrega con su id propio y no se vincula con ninguno.
+  mismo; si coincide con más de uno, se agrega con su id propio y no se vincula con ninguno. [modificado por la 009.
+  Texto vigente: «CUANDO el médico abre su lista de pacientes, EL SISTEMA suma su cartera de odontología: cada ficha se
+  une con los registros del dispositivo según la spec 009 (RF-3 a RF-8); si no hay con quién unirla, se agrega con un id
+  propio de odontología, siempre el mismo.»]
 - RF-28: SI la cartera no se pudo traer, ENTONCES EL SISTEMA muestra arriba de la lista el motivo nombrando la HC (los de
   RF-60), y sigue mostrando los pacientes que ya estaban.
 - RF-29: EL SISTEMA nunca reemplaza un dato de la ficha del paciente ya cargado en la app por uno vacío ni por otro
@@ -313,7 +320,7 @@ es la referencia de esta spec, de la 103 y de la escritura. Lo que se vio en ell
 - Consulta de la web en curso (`activo` 2): se lista con «En curso» y se abre en solo lectura (RF-41, RF-41b).
 - Fecha de una consulta creada cerca de la medianoche: se muestra la fecha de Argentina (RF-41).
 - Paciente fuera de la cartera: «No hay una ficha de odontología con el DNI … en tu cartera de la web» (RF-24).
-- Dos fichas en la cartera con el mismo DNI: no se vincula y se avisa (RF-25).
+- Dos fichas en la cartera con el mismo DNI: no se vincula y se avisa (RF-25). [modificado por la 009]
 - DNI con puntos o espacios: se comparan solo los dígitos; «12.345.678» y «12345678» son el mismo.
 - DNI 99999 o inválido: RF-23.
 - Paciente de la cartera con el mismo DNI que dos pacientes de la app: se agrega aparte, sin vincular (RF-27).

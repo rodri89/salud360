@@ -6,6 +6,7 @@ import com.salud360.core.data.lista
 import com.salud360.core.data.mappers.toModel
 import com.salud360.core.data.repos.HcBackend
 import com.salud360.core.data.repos.HcPediatriaBackend
+import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.uno
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
@@ -56,6 +57,8 @@ class HcApiSync(
      * `dirty`, tal cual, hasta que entre el suyo. `null` (tests anteriores): sin ese filtro.
      */
     private val medicoDeLaSesion: (() -> Id?)? = null,
+    /** Spec 009 (RF-30): el paciente queda «en uso» mientras se envía su consulta, así no se une a mitad del envío. */
+    private val enUso: PacientesEnUso? = null,
 ) {
     private val log = Logger.withTag("HcApiSync")
     private val hq get() = db.historiaClinicaQueries
@@ -156,6 +159,7 @@ class HcApiSync(
         medicoDeLaSesion?.let { sesion -> if (sesion() != fila.medicoId) return }
         // Sin backend, de solo lectura o de envío propio: no se manda nada y las filas siguen `dirty` (el candado de la clase).
         val backend = backends[fila.especialidad]?.takeUnless { noLoAtiendeEsteMotor(it) } ?: return
+        enUso?.marcar(fila.pacienteId)
         try {
             val remotoId = backend.asegurarConsulta(fila)
             if (remotoId == null) {
@@ -238,6 +242,7 @@ class HcApiSync(
                 log.e { "la consulta $consultaId sigue sin poder enviarse: ${e.message}" }
             }
         } finally {
+            enUso?.desmarcar(fila.pacienteId)
             candado.withLock { jobs.remove(consultaId) }
             recontar()
         }

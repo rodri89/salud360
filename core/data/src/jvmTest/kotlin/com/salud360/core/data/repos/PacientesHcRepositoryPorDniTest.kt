@@ -15,6 +15,7 @@ import com.salud360.core.data.network.hc.PaginaCartera
 import com.salud360.core.data.odontologia.MotivoSinVinculo
 import com.salud360.core.data.odontologia.TextosVinculoOdontologia
 import com.salud360.core.data.odontologia.VinculoPorDni
+import com.salud360.core.data.lista
 import com.salud360.core.data.uno
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.Salud360Db
@@ -22,6 +23,7 @@ import com.salud360.core.model.pacientes.MedicoPaciente
 import com.salud360.core.model.pacientes.Paciente
 import com.salud360.core.model.pacientes.PacienteExtra
 import com.salud360.core.model.pacientes.Sexo
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
 import java.io.File
@@ -185,6 +187,97 @@ class PacientesHcRepositoryPorDniTest {
         db.pacientesQueries.upsertPaciente(leer(db, "hc-odontologia-p11")!!.copy(telefono = "cargado en la app").toRow(2, dirty = false))
         repo(db, ApiFalsa(listOf(ficha(11, "30111999").copy(telefono = "")))).traerCartera(medico, odo)
         assertEquals("cargado en la app", leer(db, "hc-odontologia-p11")!!.telefono)
+    }
+
+    // ---------- Con la unión de la spec 009 (102 RF-25 y RF-27 modificadas, 009 RF-12, RF-15, RF-19) ----------
+
+    private fun unificador(db: Salud360Db) = UnificadorDePacientes(db, PacientesRepository(db), PacientesEnUso(), setOf(odo))
+
+    private fun vivos(driver: SqlDriver): List<String> =
+        driver.executeQuery(null, "SELECT id FROM paciente WHERE deleted = 0 ORDER BY id", { c ->
+            QueryResult.Value(buildList { while (c.next().value) add(c.getString(0).orEmpty()) })
+        }, 0).value
+
+    private suspend fun gemelaDe(db: Salud360Db, id: String): String? =
+        db.pacientesQueries.extraPorClave(id, EXTRA_UNION, EXTRA_GEMELA_DE).uno { it }?.takeIf { it.deleted == 0L }?.valor
+
+    @Test
+    fun dos_fichas_unibles_con_el_mismo_dni_quedan_como_principal_y_satelite_sin_el_aviso_de_varias_fichas() = conBase { db, driver ->
+        paciente(db, Paciente(id = "tobb-p1", dni = "30111222", nombre = "Ana", apellido = "Turnos"))
+        val api = ApiFalsa(listOf(ficha(10, "30111222"), ficha(11, "30.111.222")))
+        val r = repo(db, api)
+        r.traerCartera(medico, odo)
+        unificador(db).unificar()
+
+        assertEquals(listOf("hc-odontologia-p11", "tobb-p1"), vivos(driver))
+        assertEquals(10L, r.fichaConocida("tobb-p1", odo))
+        assertEquals(11L, r.fichaConocida("hc-odontologia-p11", odo))
+        assertEquals("tobb-p1", gemelaDe(db, "hc-odontologia-p11"), "la otra ficha queda como gemela (RF-15)")
+        assertEquals(VinculoPorDni.Vinculado(10), r.vinculoPorDni("tobb-p1", odo), "sin el aviso de «varias fichas»")
+        assertTrue(api.busquedas.isEmpty())
+        assertEquals(listOf("tobb-p1"), PacientesRepository(db).observarPagina(medico, "", 50).first().map { it.id }, "una fila")
+        nadaDirty(driver)
+    }
+
+    @Test
+    fun dos_fichas_no_unibles_con_el_mismo_dni_no_se_vinculan_y_avisan_como_la_102() = conBase { db, driver ->
+        paciente(db, Paciente(id = "tobb-p1", dni = "30111222", nombre = "Ana", apellido = "Turnos"))
+        // Madre e hijo con el mismo DNI: fechas distintas (009 RF-5, RF-19).
+        val api = ApiFalsa(listOf(ficha(10, "30111222"), ficha(11, "30111222").copy(fechaNacimiento = "2018-02-03")))
+        val r = repo(db, api)
+        r.traerCartera(medico, odo)
+        unificador(db).unificar()
+
+        assertEquals(listOf("hc-odontologia-p10", "hc-odontologia-p11", "tobb-p1"), vivos(driver))
+        assertNull(r.fichaConocida("tobb-p1", odo))
+        assertNull(gemelaDe(db, "hc-odontologia-p11"))
+        assertNull(leer(db, "tobb-p1")!!.fechaNacimiento, "no se completa con ninguna de las dos")
+        val v = r.vinculoPorDni("tobb-p1", odo)
+        assertEquals(MotivoSinVinculo.VARIAS_FICHAS, (v as VinculoPorDni.SinVincular).motivo)
+        assertEquals(TextosVinculoOdontologia.variasFichas("30111222"), v.mensaje)
+        nadaDirty(driver)
+    }
+
+    @Test
+    fun repetir_la_cartera_despues_de_unir_no_recrea_ni_vuelve_a_unir() = conBase { db, driver ->
+        paciente(db, Paciente(id = "tobb-p1", dni = "30111222", nombre = "Ana", apellido = "Turnos"))
+        val api = ApiFalsa(listOf(ficha(10, "30111222"), ficha(11, "30111222"), ficha(12, "30111999")))
+        val u = unificador(db)
+        repo(db, api).traerCartera(medico, odo)
+        u.unificar()
+        val antes = vivos(driver)
+
+        repeat(2) { repo(db, api).traerCartera(medico, odo) }
+
+        assertEquals(antes, vivos(driver))
+        assertEquals(1L, contar(driver, "SELECT count(*) FROM paciente WHERE id = 'hc-odontologia-p10' AND deleted = 1"), "el absorbido no revive")
+        assertEquals(0, u.unificar().let { it.absorbidos + it.satelites + it.repuntados })
+        assertEquals(10L, repo(db, api).fichaConocida("tobb-p1", odo))
+        nadaDirty(driver)
+    }
+
+    @Test
+    fun una_ficha_con_el_dni_de_un_principal_y_su_satelite_va_con_el_principal() = conBase { db, driver ->
+        paciente(db, Paciente(id = "tobb-p1", dni = "30111222", nombre = "Ana", apellido = "Turnos"))
+        paciente(db, Paciente(id = "hc-pediatria-p5", dni = "30.111.222", nombre = "Ana", apellido = "Pediatria"))
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra("hc-pediatria-p5", EXTRA_UNION, EXTRA_GEMELA_DE, "tobb-p1").toRow(1, dirty = false))
+        val r = repo(db, ApiFalsa(listOf(ficha(10, "30111222"))))
+        r.traerCartera(medico, odo)
+
+        assertEquals(10L, r.fichaConocida("tobb-p1", odo), "el satélite no cuenta como otro paciente con ese DNI")
+        assertEquals(listOf("hc-pediatria-p5", "tobb-p1"), vivos(driver))
+        nadaDirty(driver)
+    }
+
+    @Test
+    fun una_ficha_nueva_de_un_paciente_que_ya_tiene_otra_va_con_su_id_propio() = conBase { db, driver ->
+        paciente(db, Paciente(id = "tobb-p1", dni = "30111222", nombre = "Ana", apellido = "Turnos"))
+        vincular(db, "tobb-p1", 10)
+        val r = repo(db, ApiFalsa(listOf(ficha(11, "30111222"))))
+        r.traerCartera(medico, odo)
+        assertEquals(11L, r.fichaConocida("hc-odontologia-p11", odo), "nunca se mezclan dos fichas en un registro")
+        assertTrue(db.pacientesQueries.extrasDePacienteTodas("tobb-p1").lista { it }.none { it.valor == "11" })
+        nadaDirty(driver)
     }
 
     // ---------- Descartar el vínculo (RF-29c) ----------

@@ -65,6 +65,23 @@ fun listadoDeLaWeb(dto: DeudoresDto, actualizado: Long): ListadoDeDeudores? {
 fun ordenarDeudores(lista: List<Deudor>): List<Deudor> =
     lista.sortedWith(compareByDescending<Deudor> { it.saldo }.thenBy { it.apellido }.thenBy { it.nombre })
 
+/**
+ * Spec 009 (RF-22): una fila por paciente. Los deudores cuyas fichas son de un principal y sus satélites (fichas gemelas) van en
+ * una fila con el saldo sumado y el último trabajo de cualquiera; la fila es la de la ficha del principal o, si no está, la de
+ * mayor deuda. [registroDeFicha]: ficha → registro del dispositivo vinculado; [principalDe]: satélite → principal. La cantidad
+ * pasa a contar filas; el total no cambia. Agrupar lo ya agrupado no cambia nada.
+ */
+fun agruparDeudores(listado: ListadoDeDeudores, registroDeFicha: Map<Long, Id>, principalDe: Map<Id, Id>): ListadoDeDeudores {
+    fun grupo(d: Deudor): Any = registroDeFicha[d.fichaId]?.let { principalDe[it] ?: it } ?: d.fichaId
+    val grupos = ordenarDeudores(listado.deudores).groupBy(::grupo)
+    if (grupos.size == listado.deudores.size) return listado
+    val filas = grupos.map { (clave, deudores) ->
+        val fila = deudores.firstOrNull { registroDeFicha[it.fichaId] == clave } ?: deudores.first()
+        fila.copy(saldo = deudores.sumOf { it.saldo }, fechaUltimoTrabajo = deudores.mapNotNull { it.fechaUltimoTrabajo }.maxOrNull())
+    }
+    return listado.copy(deudores = ordenarDeudores(filas), cantidad = listado.cantidad - (listado.deudores.size - filas.size))
+}
+
 /** RF-13, RF-15: dos decimales, coma, sin separador de miles (como la 102, RF-44b). */
 fun textoDeMontoDeDeudores(centavos: Long): String = montoParaMostrar(centavos)
 

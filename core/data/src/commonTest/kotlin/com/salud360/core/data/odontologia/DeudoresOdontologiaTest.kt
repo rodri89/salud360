@@ -158,6 +158,44 @@ class DeudoresOdontologiaTest {
         assertNull(ultimaConsultaDelDeudor(listOf(c("odw-c40", LocalDate(2026, 10, 1)).copy(medicoId = "otro")), medico, vinculado))
     }
 
+    // ---------- Una fila por paciente (spec 009, RF-22) ----------
+
+    private fun listado(vararg deudores: Deudor) =
+        ListadoDeDeudores(ordenarDeudores(deudores.toList()), deudores.size, deudores.sumOf { it.saldo }, false, 7L)
+
+    @Test
+    fun el_principal_y_su_satelite_van_en_una_fila_con_el_saldo_sumado() {
+        val l = listado(
+            d(5, "PRUEBA", "ANA", 130050).copy(fechaUltimoTrabajo = LocalDate(2026, 10, 5)),
+            d(6, "PRUEBA", "ANITA", 20000).copy(fechaUltimoTrabajo = LocalDate(2026, 11, 1)),
+            d(4, "PRUEBA B", "UNO", 70000),
+        )
+        val a = agruparDeudores(l, registroDeFicha = mapOf(5L to "p-1", 6L to "p-6", 4L to "p-4"), principalDe = mapOf("p-6" to "p-1"))
+        assertEquals(listOf(5L, 4L), a.deudores.map { it.fichaId }, "la fila es la de la ficha del principal")
+        assertEquals(150050L, a.deudores.first().saldo)
+        assertEquals("ANA", a.deudores.first().nombre, "con los datos del principal")
+        assertEquals(LocalDate(2026, 11, 1), a.deudores.first().fechaUltimoTrabajo, "el último trabajo de cualquiera de las dos")
+        assertEquals(2, a.cantidad, "la cantidad coincide con las filas")
+        assertEquals(l.total, a.total)
+        assertEquals(l.actualizado to l.incompleta, a.actualizado to a.incompleta)
+    }
+
+    @Test
+    fun sin_la_ficha_del_principal_la_fila_es_la_de_mayor_saldo_y_se_reordena() {
+        val l = listado(d(6, "PRUEBA", "S1", 100), d(7, "PRUEBA", "S2", 300), d(4, "PRUEBA B", "UNO", 350))
+        val a = agruparDeudores(l, mapOf(6L to "p-6", 7L to "p-7", 4L to "p-4"), mapOf("p-6" to "p-1", "p-7" to "p-1"))
+        assertEquals(listOf(7L to 400L, 4L to 350L), a.deudores.map { it.fichaId to it.saldo })
+    }
+
+    @Test
+    fun sin_satelites_ni_registros_el_listado_queda_igual() {
+        val l = listado(d(5, "PRUEBA", "ANA", 100), d(4, "PRUEBA B", "UNO", 50))
+        assertEquals(l, agruparDeudores(l, mapOf(5L to "p-1"), emptyMap()))
+        assertEquals(l, agruparDeudores(l, emptyMap(), emptyMap()))
+        val a = agruparDeudores(l, mapOf(5L to "p-1", 4L to "p-4"), mapOf("p-4" to "p-1"))
+        assertEquals(a, agruparDeudores(a, mapOf(5L to "p-1", 4L to "p-4"), mapOf("p-4" to "p-1")), "agrupar dos veces no cambia nada")
+    }
+
     // ---------- Entrada de menú (RF-1, T10) ----------
 
     @Test
