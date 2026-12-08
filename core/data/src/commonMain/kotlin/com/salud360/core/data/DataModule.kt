@@ -39,6 +39,7 @@ import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.PerfilesHcRepository
 import com.salud360.core.data.repos.TurnosPorConsulta
+import com.salud360.core.data.repos.RecordarIngreso
 import com.salud360.core.data.repos.RevocaSesion
 import com.salud360.core.data.repos.TurnosRepository
 import com.salud360.core.data.sync.HcApiSync
@@ -182,6 +183,9 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             turnosActual = config.turnosUrl,
         )
     }
+    // «Recordar este mail» (en Settings) y «Recordar contraseña» (cifrada): la `CredencialRecordada` la registra cada plataforma con
+    // `CredencialRecordadaDelSistema` (como `ArchivoStore`; en Android necesita el contexto).
+    single { RecordarIngreso(get<Settings>().comoAlmacenDeTexto(), get()) }
     // Spec 008 (RF-20 a RF-24): la licencia se vuelve a consultar con la app abierta. Al crearse escucha el `403 licencia_vencida`
     // de cada cliente de HC; `App` le avisa el primer plano. Una HC que vuelve a estar vigente destraba su cola.
     single {

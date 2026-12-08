@@ -1394,9 +1394,12 @@ class AuthRepositoryLicenciaServidorTest {
         /** La sesión del médico armada como la arma la app: desde la copia local, con el token que se le pasa. */
         suspend fun sesionMedico(token: String = "tok-a"): Sesion = resolverPerfil(db, usuario)!!.copy(token = token)
 
-        /** Deja guardada la sesión de un ingreso anterior, que es lo que `restaurar` lee al recargar la página. */
+        /**
+         * Deja guardada la sesión de un ingreso anterior, que es lo que `restaurar` lee al recargar la página. Del mismo día: una de otro
+         * día (o sin fecha) vence y `restaurar` la cierra sin mirar la licencia (`SesionDiariaTest`).
+         */
         suspend fun guardarSesion(sesion: Sesion? = null) {
-            val s = sesion ?: sesionMedico("tok-guardado")
+            val s = (sesion ?: sesionMedico("tok-guardado")).copy(fechaIngreso = hoy())
             db.authQueries.guardarSesion(s.usuario.id, s.token, json.encodeToString(s), 1L)
         }
 

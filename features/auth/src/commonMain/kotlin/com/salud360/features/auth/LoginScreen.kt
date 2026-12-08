@@ -114,6 +114,22 @@ fun LoginScreen(onLogin: (Sesion) -> Unit, vm: LoginViewModel = koinViewModel())
                     Checkbox(checked = state.recordarEmail, onCheckedChange = vm::onRecordarEmail)
                     Text("Recordar este mail", style = MaterialTheme.typography.bodyMedium)
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { vm.onRecordarPassword(!state.recordarPassword) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = state.recordarPassword, onCheckedChange = vm::onRecordarPassword)
+                    Column {
+                        Text("Recordar contraseña", style = MaterialTheme.typography.bodyMedium)
+                        if (state.avisoComputadoraCompartida) {
+                            Text(
+                                "No la tildes en computadoras compartidas.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
 
                 state.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
@@ -128,7 +144,7 @@ fun LoginScreen(onLogin: (Sesion) -> Unit, vm: LoginViewModel = koinViewModel())
                 else PillButton(text = "Iniciar sesión", onClick = { vm.login(onLogin) }, modifier = Modifier.fillMaxWidth())
 
                 Text(
-                    "Si ya ingresaste antes en este dispositivo, podés usar la app sin conexión.",
+                    "Si ya ingresaste hoy en este dispositivo, podés seguir usando la app sin conexión hasta que termine el día.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

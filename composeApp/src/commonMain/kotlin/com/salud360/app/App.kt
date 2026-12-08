@@ -83,7 +83,11 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
             LaunchedEffect(sesion?.token, esMedico) {
                 if (esMedico) revisionDeLicencia.alIniciarSesion() else revisionDeLicencia.detener()
             }
-            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (esMedico) revisionDeLicencia.alVolverAlFrente() }
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                // La sesión dura hasta que cambia el día: al volver a la app (en la web, a la pestaña) se revisa; con la app abierta no se corta.
+                appScope.launch { auth.revisarVencimiento() }
+                if (esMedico) revisionDeLicencia.alVolverAlFrente()
+            }
             LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { revisionDeLicencia.alIrseAlFondo() }
 
             when {

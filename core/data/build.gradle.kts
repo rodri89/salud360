@@ -11,6 +11,8 @@ kotlin {
             implementation(libs.ktor.serialization.json)
             api(libs.multiplatform.settings)
             api(libs.koin.core)
+            // La contraseña recordada, cifrada con la clave del sistema (Keystore, Keychain, WebCrypto): `CredencialRecordadaKSafe`.
+            implementation(libs.ksafe)
         }
         androidMain.dependencies { implementation(libs.ktor.client.okhttp) }
         jvmTest.dependencies { implementation(libs.sqldelight.sqlite) }
@@ -23,6 +25,8 @@ kotlin {
 // `HcPediatriaE2ETest` corre contra una API de pediatría de verdad (el MAMP en desarrollo). Se saltea
 // sola si no se le pasan estas propiedades, así el `jvmTest` de siempre sigue sin necesitar servidor.
 tasks.withType<Test>().configureEach {
+    // `CredencialRecordadaKSafeTest`: en la JVM KSafe guardaría la clave en el llavero del sistema; en los tests, por software.
+    systemProperty("ksafe.jvm.keyVault", "software")
     listOf(
         "salud360.test.hc.pediatria", "salud360.test.hc.token", "salud360.test.hc.paciente",
         "salud360.test.hc.dni", "salud360.test.hc.nombre", "salud360.test.hc.apellido",

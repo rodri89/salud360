@@ -20,6 +20,7 @@ kermit = "2.1.0"
 material-icons = "1.7.3"
 logback = "1.5.18"
 kotlinx-browser = "0.5.0"
+ksafe = "3.3.2"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -72,6 +73,7 @@ androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx
 multiplatform-settings = { module = "com.russhwolf:multiplatform-settings-no-arg", version.ref = "settings" }
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 kotlinx-browser = { module = "org.jetbrains.kotlinx:kotlinx-browser", version.ref = "kotlinx-browser" }
+ksafe = { module = "eu.anifantakis:ksafe", version.ref = "ksafe" }
 material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "material-icons" }
 
 # Plugins como dependencias de build-logic

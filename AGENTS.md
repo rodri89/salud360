@@ -95,6 +95,8 @@ Ver el KDoc de cada test y `core/data/build.gradle.kts`. No correrlos contra pro
 - HC con API (hoy pediatría): `HcPediatriaBackend` + `HcApiSync` (envío diferido, ~4 s). El autoguardado dispara
   cada 600 ms: nunca llamar a la API desde ahí.
 - Los datos cuyo dueño es remoto no deben quedar `dirty` en el dispositivo (ese fue un bug real en licencias).
+- La sesión dura hasta que cambia el día (`Sesion.fechaIngreso`, revisada en `restaurar` y al volver a la app con `revisarVencimiento`);
+  la contraseña recordada va cifrada con KSafe (`CredencialRecordada`), nunca en `Settings`.
 
 ## Base local (SQLDelight, `core/database`)
 - Cambios de esquema = nueva migración `migrations/N.sqm` (siguiente número) **y** actualizar el `.sq`

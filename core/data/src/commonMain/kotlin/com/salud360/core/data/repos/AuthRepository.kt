@@ -33,7 +33,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -44,6 +47,7 @@ sealed interface ResultadoLogin {
      * pero también que el usuario no tenga permiso para usar Salud 360, así que se muestra tal cual.
      */
     data class CredencialesInvalidas(val mensaje: String, val status: Int) : ResultadoLogin
+    /** Sin conexión y sin una sesión del día de este usuario en el dispositivo (la de otro día ya venció). */
     data object SinConexionYSinSesionPrevia : ResultadoLogin
     data class LicenciaVencida(val sesion: Sesion) : ResultadoLogin
     data class Error(val mensaje: String) : ResultadoLogin
@@ -57,7 +61,7 @@ sealed interface ResultadoLogin {
  * de turnos. Un médico puede tener más de una historia clínica.
  *
  * La última sesión se guarda cifrada por el sistema operativo (base local) para permitir abrir
- * la app sin conexión.
+ * la app sin conexión, pero solo el mismo día del ingreso: al cambiar el día vence ([sesionVencida]).
  */
 /**
  * @param settings copia de la sesión fuera de la base (SharedPreferences / NSUserDefaults / localStorage). En web la base
@@ -101,6 +105,9 @@ class AuthRepository(
     /** Spec 007 (RF-5): la vigencia de los catálogos y el turnos actual, para que el inicio de sesión no reactive nada. */
     private val vigenciaDelCatalogo: VigenciaDelCatalogo? = null,
     private val turnosActual: String? = null,
+    /** Reloj y zona horaria de la sesión diaria ([sesionVencida]): la sesión dura hasta que cambia el día. */
+    private val reloj: Clock = Clock.System,
+    private val zonaHoraria: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) {
     private val log = Logger.withTag("Auth")
     private val importador = TurnosImportador(db, vigenciaDelCatalogo, turnosActual)
@@ -125,21 +132,32 @@ class AuthRepository(
 
     val usuarioActual: Usuario? get() = _sesion.value?.usuario
 
+    private fun hoyLocal(): LocalDate = reloj.now().toLocalDateTime(zonaHoraria()).date
+
+    /** El perfil rearmado desde la base con el token y el día de ingreso de [desde] (todo lo que no es el login con conexión los conserva). */
+    private suspend fun rearmar(usuario: Usuario, desde: Sesion): Sesion? =
+        resolverPerfil(db, usuario)?.copy(token = desde.token, fechaIngreso = desde.fechaIngreso)
+
     /**
      * Restaura la sesión guardada al abrir la app y refresca médico/consultorio desde turnosonlinebb
      * (por si cambiaron desde el último login; si falla —sin conexión, etc.— sigue con lo guardado).
+     *
+     * Si la sesión guardada es de otro día ([sesionVencida]) la cierra (logout normal: lo pendiente de envío no se toca) y
+     * devuelve null, antes de publicar nada.
      */
     suspend fun restaurar(): Sesion? {
         val fila = db.authQueries.sesionActual().uno { it }
         // Sin fila en la base (web recién cargada) se usa la copia de Settings y se vuelve a dejar en la base.
         val texto = fila?.sesion_json ?: settings?.getStringOrNull(CLAVE_SESION)?.takeIf { it.isNotBlank() } ?: return null
         val guardada = runCatching { json.decodeFromString<Sesion>(texto) }.getOrNull() ?: return null
+        // El token todavía no está en los clientes: se pasa para que se revoque igual.
+        if (sesionVencida(guardada.fechaIngreso, hoyLocal())) { logout(guardada.token); return null }
         api.token = guardada.token
         turnos.token = guardada.token
         hcClients.values.forEach { it.token = guardada.token }
         // El perfil se rearma desde la base: el administrador pudo dar de baja la licencia después del último ingreso,
         // y la copia guardada en JSON todavía la tendría vigente.
-        val local = resolverPerfilLocal(guardada.usuario)?.copy(token = guardada.token) ?: guardada
+        val local = rearmar(guardada.usuario, guardada) ?: guardada
         // La licencia la decide el servidor de la HC (con la copia como respaldo sin señal) y se decide ANTES de publicar la
         // sesión: la app navega apenas `sesion` deja de ser null y arranca la sincronización de quien quedaría afuera.
         // Los clientes de HC ya tienen el token de arriba.
@@ -154,7 +172,7 @@ class AuthRepository(
     private suspend fun refrescarPerfilRemoto(actual: Sesion) {
         val perfil = turnos.perfil() ?: return
         val usuario = importador.importar(perfil)
-        val local = resolverPerfil(db, usuario)?.copy(token = actual.token) ?: return
+        val local = rearmar(usuario, actual) ?: return
         // Pasa por la misma decisión: justo después de `restaurar` cae en la memoria de 60 s (sin pedido), y la regla local
         // no le cierra la sesión a quien el servidor acaba de dejar entrar.
         val (nueva, bloqueada) = decidirLicencia(local, esperaRestaurar)
@@ -170,7 +188,8 @@ class AuthRepository(
         when (val r = turnos.login(email, credenciales.password)) {
             is TurnosOnlineClient.ResultadoLogin.Ok -> {
                 val usuario = importador.importar(r.perfil)
-                val local = resolverPerfil(db, usuario)?.copy(token = r.token)
+                // El único lugar que pone el día de ingreso: desde acá la sesión dura hasta que cambia el día.
+                val local = resolverPerfil(db, usuario)?.copy(token = r.token, fechaIngreso = hoyLocal())
                     ?: return ResultadoLogin.Error("El usuario no tiene perfil asignado")
                 // La licencia la decide el servidor de la HC, y para preguntarle los clientes de HC necesitan el token nuevo:
                 // `guardarSesion` los asigna, pero corre después (publica en `sesion`). Se les da acá, sin publicar nada.
@@ -191,13 +210,15 @@ class AuthRepository(
             }
             is TurnosOnlineClient.ResultadoLogin.Rechazado -> return ResultadoLogin.CredencialesInvalidas(r.mensaje, r.status)
             is TurnosOnlineClient.ResultadoLogin.Error -> {
-                // 2) sin conexión: solo si ya había una sesión previa de este mismo usuario en el dispositivo
+                // 2) sin conexión: solo si ya había una sesión previa de este mismo usuario en el dispositivo, y del día
                 val previa = db.authQueries.sesionActual().uno { it }
                 if (previa != null) {
                     val s = runCatching { json.decodeFromString<Sesion>(previa.sesion_json) }.getOrNull()
+                    // De otro día: se cierra como en `restaurar` y no se entra («Necesitás conexión para volver a ingresar»).
+                    if (s != null && sesionVencida(s.fechaIngreso, hoyLocal())) { logout(s.token); return ResultadoLogin.SinConexionYSinSesionPrevia }
                     if (s != null && s.usuario.email.equals(email, ignoreCase = true)) {
                         // Se rearma el perfil desde la base local por si cambió (especialidades, consultorios, licencia)
-                        val actualizada = resolverPerfilLocal(s.usuario)?.copy(token = s.token) ?: s
+                        val actualizada = rearmar(s.usuario, s) ?: s
                         // Sin conexión con turnos no se consulta la licencia al servidor de la HC: decide la copia, como siempre.
                         if (actualizada.licenciaBloqueada()) { logout(actualizada.token); return ResultadoLogin.LicenciaVencida(actualizada) }
                         _sesion.value = actualizada
@@ -226,6 +247,17 @@ class AuthRepository(
      * en [login]); sin él se revoca el de la sesión o, si no hay, el del cliente de turnos.
      */
     suspend fun logout(tokenARevocar: String? = null) = cerrar(tokenARevocar, porLicencia = false)
+
+    /**
+     * Al volver a la app (`App`, `ON_RESUME`): si la sesión abierta es de otro día, la cierra (logout normal) y devuelve `true`.
+     * Con la app abierta no se corta nada: solo se revisa al abrirla ([restaurar]) y al volver a ella.
+     */
+    suspend fun revisarVencimiento(): Boolean {
+        val s = _sesion.value ?: return false
+        if (!sesionVencida(s.fechaIngreso, hoyLocal())) return false
+        logout()
+        return true
+    }
 
     private suspend fun cerrar(tokenARevocar: String?, porLicencia: Boolean) {
         // Antes de borrar la sesión: la pantalla de ingreso aparece apenas queda null y tiene que ver ya el aviso.
@@ -298,7 +330,7 @@ class AuthRepository(
             memoriaLicencia = MemoriaLicencia(sesion.token, consultados, ahora())
             consultados
         }
-        val rearmada = resolverPerfil(db, sesion.usuario)?.copy(token = sesion.token) ?: sesion
+        val rearmada = rearmar(sesion.usuario, sesion) ?: sesion
         val conCopiaFrena = conCopia.isEmpty() ||
             licenciaBloqueadaSegun(combinarEstadosDeLicencia(conCopia.mapNotNull { estados[it.especialidad] }), rearmada)
         if (sinCopia.isEmpty()) return rearmada to conCopiaFrena
@@ -335,7 +367,7 @@ class AuthRepository(
      */
     suspend fun refrescarPerfil() {
         val s = _sesion.value ?: return
-        val local = resolverPerfilLocal(s.usuario)?.copy(token = s.token) ?: return
+        val local = rearmar(s.usuario, s) ?: return
         val (nueva, bloqueada) = decidirLicencia(local, esperaLogin)
         // La consulta puede tardar: si mientras tanto se cerró la sesión (o entró otra), este refresco ya no es de nadie y
         // no debe volver a publicar la sesión cerrada ni cerrar la nueva.
@@ -353,7 +385,7 @@ class AuthRepository(
     suspend fun revisarLicencia(): Map<String, EstadoLicenciaRemoto>? {
         val s = _sesion.value ?: return null
         if (s.medico == null) return null
-        val local = resolverPerfilLocal(s.usuario)?.copy(token = s.token) ?: return null
+        val local = rearmar(s.usuario, s) ?: return null
         memoriaLicencia = null
         val (nueva, bloqueada) = decidirLicencia(local, esperaLogin)
         if (_sesion.value?.token != s.token) return null

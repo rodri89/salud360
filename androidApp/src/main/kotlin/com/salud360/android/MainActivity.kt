@@ -9,6 +9,8 @@ import com.salud360.app.App
 import com.salud360.app.configEntorno
 import com.salud360.app.iniciarKoin
 import com.salud360.core.data.files.ArchivoStore
+import com.salud360.core.data.repos.CredencialRecordada
+import com.salud360.core.data.repos.CredencialRecordadaDelSistema
 import com.salud360.core.data.sync.ObservadorDeConexionDelSistema
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.createDatabase
@@ -29,6 +31,7 @@ class Salud360Application : Application() {
                 module {
                     single { ArchivoStore(this@Salud360Application) }
                     single { ObservadorDeConexionDelSistema(this@Salud360Application) }
+                    single<CredencialRecordada> { CredencialRecordadaDelSistema(this@Salud360Application) }
                 },
             ),
             config = configEntorno(hostLocal = "10.0.2.2"),

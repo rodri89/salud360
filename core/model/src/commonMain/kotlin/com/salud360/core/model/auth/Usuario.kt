@@ -1,6 +1,7 @@
 package com.salud360.core.model.auth
 
 import com.salud360.core.model.Id
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 
 /** Roles del sistema. Los pacientes no tienen usuario: la app es para el equipo de salud. */
@@ -31,6 +32,11 @@ data class Sesion(
     val token: String,
     val medico: PerfilMedico? = null,
     val secretaria: PerfilSecretaria? = null,
+    /**
+     * Día del último ingreso con conexión: la sesión dura hasta que cambia el día (`sesionVencida`, core/data). Las sesiones
+     * guardadas antes de este campo no lo traen (null) y cuentan como vencidas.
+     */
+    val fechaIngreso: LocalDate? = null,
 )
 
 @Serializable

@@ -828,7 +828,7 @@ class ConsultaViewModel(
 
 /** Cuánto espera «Guardar» a que las secciones con su propia espera vean el pedido y guarden (unos cuadros). */
 private const val ESPERA_DEL_VOLCADO_MS = 300L
-d
+
 /** Lista de consultas de un paciente en una especialidad + apertura de una nueva. */
 class HistoriaClinicaViewModel(
     private val hc: HcRepository,

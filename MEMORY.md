@@ -6,6 +6,16 @@ registros de personas): el repo es público.
 
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
+- Sesión diaria y «Recordar contraseña» (2026-12-08, sin spec, rama `sesion-diaria-y-recordar-contrasena`): `Sesion.fechaIngreso`
+  (solo la pone el login con conexión; lo demás la conserva con `AuthRepository.rearmar`); regla `repos/SesionDiaria.kt` (sin fecha o
+  distinta de hoy = vencida, también con el reloj atrasado). `restaurar` y el ingreso sin señal cierran la vencida con `logout` normal
+  (lo `dirty` queda); `App.kt` llama a `revisarVencimiento` en `ON_RESUME`. Sin señal y vencida: «Necesitás conexión para volver a
+  ingresar» (se reusa `SinConexionYSinSesionPrevia`). Dependencia KSafe 3.3.2 (`eu.anifantakis:ksafe`, solo el base, en core/data);
+  `CredencialRecordadaDelSistema` la arma cada plataforma (Android con contexto; web espera `awaitCacheReady`) y `RecordarIngreso`
+  decide cuándo guardar o borrar (solo con un Ok **con conexión**; se borra si turnos rechaza la recordada). En los tests JVM la clave
+  de KSafe va por software (`ksafe.jvm.keyVault`, en `core/data/build.gradle.kts`). **Pendiente (fuera de alcance):** el mismo día, sin
+  señal, se podría entrar solo con el mail si quedara una sesión previa tras cerrar sesión a mano (hoy `logout` la borra, así que en
+  la práctica no pasa; no se tocó).
 - Pediatría, consulta «Enfermedad» (2026-12-08, sin spec, rama `pediatria-curvas-enfermedad`): sin sección de curvas y el examen físico
   es solo el texto. `TipoConsultaDef` suma `examenFisicoCampos`/`conPercentilos` opcionales (null = los de la especialidad); reglas en
   `core/data/hcgeneral/ExamenFisicoCampos.kt` (`camposExamenDelTipo`, `percentilosDelTipo`, `muestraEnlaceCurvas`, `modoCampoExamen(..., tipo)`).
