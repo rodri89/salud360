@@ -78,6 +78,13 @@ data class TipoConsultaDef(
      * siempre, con todas las secciones juntas.
      */
     val grupos: List<PestaniaDef> = emptyList(),
+    /**
+     * Campos comunes del examen físico de este tipo de consulta; null = los de la especialidad. Los que quedan afuera no se
+     * muestran aunque la consulta los tenga cargados, pero no se borran (pediatría, «Enfermedad»: solo el texto).
+     */
+    val examenFisicoCampos: Set<CampoExamenFisico>? = null,
+    /** Percentilos en el examen físico de este tipo de consulta; null = lo de la especialidad. */
+    val conPercentilos: Boolean? = null,
 )
 
 /** Pestaña de un tipo de consulta con las secciones que muestra, en orden. */

@@ -20,6 +20,9 @@ import com.salud360.core.crecimiento.Medida
 import com.salud360.core.crecimiento.SexoOms
 import com.salud360.core.data.hcgeneral.ModoCampoExamen
 import com.salud360.core.data.hcgeneral.modoCampoExamen
+import com.salud360.core.data.hcgeneral.muestraEnlaceCurvas
+import com.salud360.core.data.hcgeneral.percentilosDelTipo
+import com.salud360.features.hc.RENDER_CURVAS_CRECIMIENTO
 import com.salud360.core.model.especialidad.CampoExamenFisico
 import com.salud360.core.model.especialidad.SeccionDef
 import com.salud360.core.model.hc.ExamenFisico
@@ -53,15 +56,17 @@ fun ExamenFisicoSeccion(s: SeccionDef, ctx: SeccionContext, ui: ConsultaUi, extr
     // Percentilos OMS: edad en días a la fecha de la consulta y sexo M/F. Sin eso, quedan manuales como en la web.
     val sexoOms = ui.paciente?.sexo.aSexoOms()
     val edadDias = ui.paciente?.fechaNacimiento?.let { nac -> ui.consulta?.fecha?.let { f -> nac.daysUntil(f) } }?.takeIf { it >= 0 }
-    val calculaPercentilos = def.conPercentilos && sexoOms != null && edadDias != null
+    val percentilos = percentilosDelTipo(def, ui.tipo)
+    val calculaPercentilos = percentilos && sexoOms != null && edadDias != null
     fun updMedida(t: (ExamenFisico) -> ExamenFisico) = upd { e -> t(e).let { if (calculaPercentilos) it.conPercentilosOms(sexoOms!!, edadDias!!) else it } }
 
     // En lectura cada campo se pinta solo si tiene valor; `visible(campo, valor)` combina la definición de la
-    // especialidad con esa regla (`modoCampoExamen`), y cada fila se pinta solo si le queda algún campo. Los que la
-    // especialidad ya no carga (FC y CA en la HC general) se leen si tienen valor, aunque la consulta esté abierta.
+    // especialidad y del tipo de consulta con esa regla (`modoCampoExamen`), y cada fila se pinta solo si le queda algún
+    // campo. Los que la especialidad ya no carga (FC y CA en la HC general) se leen si tienen valor, aunque la consulta
+    // esté abierta. Los que el tipo no carga (pediatría, «Enfermedad») no se ven, pero siguen en `ex` y se guardan tal cual.
     fun visible(campo: CampoExamenFisico, valor: String, conPercentilos: Boolean = false) =
-        (!conPercentilos || def.conPercentilos) && modoCampoExamen(def, campo, valor, ro) != ModoCampoExamen.OCULTO
-    fun soloLeer(campo: CampoExamenFisico, valor: String) = modoCampoExamen(def, campo, valor, ro) == ModoCampoExamen.LECTURA
+        (!conPercentilos || percentilos) && modoCampoExamen(def, campo, valor, ro, ui.tipo) != ModoCampoExamen.OCULTO
+    fun soloLeer(campo: CampoExamenFisico, valor: String) = modoCampoExamen(def, campo, valor, ro, ui.tipo) == ModoCampoExamen.LECTURA
     val imc = ex.calcularImc() ?: ex.imc
     val fila1 = visible(CampoExamenFisico.PESO, ex.peso) || visible(CampoExamenFisico.PESO, ex.pesoPercentil, true) ||
         visible(CampoExamenFisico.TALLA, ex.talla) || visible(CampoExamenFisico.TALLA, ex.tallaPercentil, true)
@@ -102,18 +107,20 @@ fun ExamenFisicoSeccion(s: SeccionDef, ctx: SeccionContext, ui: ConsultaUi, extr
         ).forEach { (campo, nombre, valor) ->
             if (visible(campo, valor)) avisoDeEnvioDelCampoDelExamen(campo, ui.seEnviaALaWeb)?.let { AvisoDeEnvioDelCampo("$nombre: $it") }
         }
-        if (def.conPercentilos) {
-            if (!ro) Text(
-                if (calculaPercentilos) "Percentilos OMS calculados automáticamente al cargar peso, talla y PC; se pueden corregir a mano."
-                else "Cargá la fecha de nacimiento y el sexo del paciente para calcular los percentilos OMS.",
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (percentilos && !ro) Text(
+            if (calculaPercentilos) "Percentilos OMS calculados automáticamente al cargar peso, talla y PC; se pueden corregir a mano."
+            else "Cargá la fecha de nacimiento y el sexo del paciente para calcular los percentilos OMS.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (muestraEnlaceCurvas(def, ui.tipo, RENDER_CURVAS_CRECIMIENTO)) {
             LinkButton(if (verCurvas) "Ocultar curvas de crecimiento" else "Ver curvas de crecimiento", onClick = { verCurvas = !verCurvas })
             if (verCurvas) CurvasCrecimiento(ctx)
         }
         if (extrasVisibles) CamposForm(def.examenFisicoExtra, extras, ro) { campo, valor -> ctx.setValor(s.id, campo, valor) }
         if (nota) TextAreaField("Examen físico", ex.nota, { v -> upd { it.copy(nota = v) } }, minLines = 4, readOnly = ro)
-        if (ex.peso.isNotBlank() && ex.talla.isNotBlank() && ex.calcularImc() == null) {
+        if (visible(CampoExamenFisico.PESO, ex.peso) && visible(CampoExamenFisico.TALLA, ex.talla) &&
+            ex.peso.isNotBlank() && ex.talla.isNotBlank() && ex.calcularImc() == null
+        ) {
             Text("Revisá peso y talla: no se pudo calcular el IMC", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
         }
     }

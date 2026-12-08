@@ -6,6 +6,11 @@ registros de personas): el repo es público.
 
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
+- Pediatría, consulta «Enfermedad» (2026-12-08, sin spec, rama `pediatria-curvas-enfermedad`): sin sección de curvas y el examen físico
+  es solo el texto. `TipoConsultaDef` suma `examenFisicoCampos`/`conPercentilos` opcionales (null = los de la especialidad); reglas en
+  `core/data/hcgeneral/ExamenFisicoCampos.kt` (`camposExamenDelTipo`, `percentilosDelTipo`, `muestraEnlaceCurvas`, `modoCampoExamen(..., tipo)`).
+  Las medidas que ya tenga la consulta se ocultan pero se conservan y viajan tal cual (`HcPediatriaExamenOcultoTest`). Primer test de
+  `especialidades/pediatria` (`PediatriaTest`). Control de salud y desarrollo infantil sin cambios.
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
 - Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
   (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de

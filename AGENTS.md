@@ -38,7 +38,7 @@ leer "Cosas que hay que saber antes de tocar" antes de tocar HC/sync/API).
   (comillas obligatorias en PowerShell).
 - Android: `.\gradlew devAndroid` / `releaseAndroid`. iOS solo en macOS (`iosApp`, XcodeGen); en Windows los
   targets iOS se saltean solos.
-- Tests: `.\gradlew :core:data:jvmTest`, `:core:crecimiento:jvmTest`, `:core:ui:jvmTest`, `:especialidades:clinica:jvmTest`
+- Tests: `.\gradlew :core:data:jvmTest`, `:core:crecimiento:jvmTest`, `:core:ui:jvmTest`, `:especialidades:clinica:jvmTest`, `:especialidades:pediatria:jvmTest`
   (no hay tests en `features/*`, `composeApp` ni `:server`). Uno solo: `.\gradlew :core:data:jvmTest --tests '*LicenciaTest*'`.
 - Compilación rápida de un módulo: `.\gradlew :features:hc:compileKotlinJvm` (todos los módulos KMP tienen target `jvm`).
 - No hay linter/formatter configurado; estilo `kotlin.code.style=official`.

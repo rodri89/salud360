@@ -95,7 +95,9 @@ val pediatria = EspecialidadDefinition(
             secciones = listOf("vacunas", "alimentacion", "diuresis_catarsis", "somnia", "escolaridad", "actividades", "pantallas", "habitos", "menarca", "desarrollo",
                 C.EXAMEN_FISICO, CURVAS, C.EXAMENES_COMPLEMENTARIOS, C.INTERCONSULTA, "screening", C.CONDUCTAS, C.OBSERVACIONES, C.NOTA)),
         TipoConsultaDef(C.TIPO_ENFERMEDAD, "Enfermedad", "enfermedad", pestanias = listOf(C.DATOS_PACIENTE, "perinatales", "neonatales", C.ANTECEDENTES_PERSONALES, C.ANTECEDENTES_FAMILIARES),
-            secciones = listOf(C.MOTIVO_CONSULTA, C.EXAMEN_FISICO, CURVAS, C.EXAMENES_COMPLEMENTARIOS, C.INTERCONSULTA, C.CONDUCTAS, C.OBSERVACIONES)),
+            secciones = listOf(C.MOTIVO_CONSULTA, C.EXAMEN_FISICO, C.EXAMENES_COMPLEMENTARIOS, C.INTERCONSULTA, C.CONDUCTAS, C.OBSERVACIONES),
+            // Sin curvas ni medidas: el examen físico es solo el texto. Las medidas que ya tenga la consulta no se ven, pero no se borran.
+            examenFisicoCampos = setOf(CampoExamenFisico.NOTA), conPercentilos = false),
         TipoConsultaDef(C.TIPO_TELEMEDICINA, "Telemedicina", "telemedicina", pestanias = listOf(C.DATOS_PACIENTE, C.ANTECEDENTES_PERSONALES, C.ANTECEDENTES_FAMILIARES),
             secciones = listOf(C.DATOS_SUBJETIVOS, C.DATOS_OBJETIVOS, C.EXAMENES_COMPLEMENTARIOS, C.INTERCONSULTA, C.CONDUCTAS, C.OBSERVACIONES)),
         TipoConsultaDef("prenatal", "Consulta prenatal", "prenatal", pestanias = listOf(C.DATOS_PACIENTE),
