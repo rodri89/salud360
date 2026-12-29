@@ -12,7 +12,7 @@ el plan (D18): rutas, ramas, archivos y número de migración.
 3. La rama `feature/consultorio-estilo-api` de turnos la crea el usuario desde `origin/main` (`0b931f5`).
 4. Las T5 y T8 de la primera versión (datos, y pantalla con selectores) se parten: quedan 13 tareas, en una sola entrega
    (§13).
-5. `11.sqm` (de v11 a v12) está autorizada, con una precondición: que el usuario confirme que el 11 está libre en todas
+5. `11.sqm` (de v11 a v12) está autorizada (**renumerada a `13.sqm`, de v13 a v14, el 2026-12-29: ver §4.1**), con una precondición: que el usuario confirme que el 11 está libre en todas
    las ramas (T5).
 
 ## 1. Resumen
@@ -21,7 +21,7 @@ el plan (D18): rutas, ramas, archivos y número de migración.
   `config` y versión del ícono en los dos catálogos) y dos públicos para el login (consulta e ícono), con reglas puras y
   phpunit.
 - **App:**
-  - una migración local (`11.sqm`) que suma las columnas del estilo y del ícono a `consultorio`;
+  - una migración local (`13.sqm`; reservada como `11.sqm`, ver §4.1) que suma las columnas del estilo y del ícono a `consultorio`;
   - reglas puras en `core/data`: color, contraste, imagen, consultorio del tema y parámetro del link;
   - un repositorio de estilos e íconos, con el ícono guardado en `ArchivoStore`;
   - el tema en `Salud360Theme`, y en `MainShell` la cabecera del consultorio en la barra lateral y los colores en las
@@ -157,6 +157,11 @@ controladores en `app/Http/Controllers/Api/Salud360/` y respuestas `ok` / `error
 
 ### 4.1 Número de migración
 
+**Cambio después de la aprobación (2026-12-29): `13.sqm` (v13 → v14).** `main` publicó la `12.sqm` de la spec 011
+(esquema v13) y una base v13 nunca correría una `11.sqm`, así que el usuario autorizó renumerarla con el mismo contenido
+(`git mv`). Los tests que fijan la versión pasan a 14 y las bases viejas simuladas quitan también las columnas de la 13
+(`quitarColumnasDeLaV14`). Lo que sigue es la historia de la reserva original.
+
 **`11.sqm` (v11 → v12), autorizada por el usuario el 2026-12-23.** En este worktree la última es `10.sqm` (esquema
 v11).
 
@@ -169,7 +174,7 @@ para `origin/main`, `hc_odontologia`/`origin/hc_odontologia`, `hc-general`, `imp
 Sin esa confirmación, T5 no empieza. Si alguna rama ya tiene `11.sqm`, se para, se vuelve a preguntar y se corrige este
 plan con el número que quede.
 
-### 4.2 `11.sqm` y `Turnos.sq`
+### 4.2 `13.sqm` (antes `11.sqm`) y `Turnos.sq`
 
 Columnas nuevas **al final** de `consultorio`, una sentencia por columna, como en `10.sqm`:
 
@@ -213,7 +218,7 @@ Si no copian los campos nuevos del `previo`, **cada catálogo borraría el estil
 
 ### 4.4 Tests de migración
 
-Los tests que simulan una base vieja (los que en la T80 de la 005 sumaron `DROP COLUMN remoto_id`) pasan a v12 y suman
+Los tests que simulan una base vieja (los que en la T80 de la 005 sumaron `DROP COLUMN remoto_id`) pasan a v14 (antes v12) y suman
 el `DROP` de las columnas nuevas. Test nuevo `MigracionEstiloConsultorioTest`: una base v11 con un consultorio migra y
 queda igual, con `estilo_estado = 0` e `icono_estado = 0`.
 
@@ -470,7 +475,7 @@ Comandos (en la Mac, `./gradlew`; en Windows, `.\gradlew`):
 | RF-47 | `EstiloDeConsultoriosTest` + M3 |
 | RF-49, RF-50, RF-51 | `EstiloDeConsultoriosTest` + `CatalogoConservaEstiloTest` (los cuatro caminos de `upsert`) |
 | RF-52, RF-53 | `EstiloDeConsultoriosTest` (cambio de origen) + `LoginTematizadoTest` |
-| Migración | `MigracionEstiloConsultorioTest` + los tests de base vieja pasados a v12 |
+| Migración | `MigracionEstiloConsultorioTest` + los tests de base vieja pasados a v14 (antes v12) |
 
 **Prueba manual** con `./gradlew devWeb` (http://localhost:8080) contra la copia local de turnos en la rama nueva; los
 pasos M1 a M9 están en T13. Nunca contra producción.
@@ -478,7 +483,7 @@ pasos M1 a M9 están en T13. Nunca contra producción.
 ## 11. Riesgos
 
 - **Columnas borradas por un `upsert`** (4.3). Lo cubren los tests de los cuatro caminos.
-- **Número de migración.** Otra rama puede reservar `11.sqm`; la confirmación del usuario es precondición de T5. La
+- **Número de migración.** Otra rama puede reservar `11.sqm` (pasó: main publicó la `12.sqm` y la de esta spec es ahora la `13.sqm`, 2026-12-29); la confirmación del usuario es precondición de T5. La
   base web de :8080 queda en v12 y una rama v11 servida en el mismo puerto la descarta (usar otro puerto o perfil del
   navegador).
 - **iOS.** El gancho del selector de archivos de `features/hc` **no está registrado en `iosApp`** (hoy no hay subida en
@@ -499,7 +504,7 @@ pasos M1 a M9 están en T13. Nunca contra producción.
 Ninguna. Las cinco de la primera versión quedaron respondidas (ver el encabezado). Quedan dos condiciones a cargo del
 usuario:
 - crear la rama de turnos antes de T1;
-- confirmar que `11.sqm` está libre antes de T5.
+- confirmar que `11.sqm` está libre antes de T5 (hecho; después renumerada a `13.sqm`, 2026-12-29).
 
 ## 13. Orden de las tareas (13, una sola entrega)
 

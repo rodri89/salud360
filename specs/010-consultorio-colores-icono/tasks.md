@@ -4,6 +4,14 @@ Estado: segunda versión (2026-12-23): 13 tareas en una sola entrega. Plan en `p
 **Avance (2026-12-23): T1 a T12 hechas en código (sin commit); T13 a medias: tests, phpunit, build web de desarrollo y la
 parte de M1 a M3, M6 y M7 que no necesita pantalla, verificadas contra la copia local de turnos; falta la prueba manual
 (navegador, Xcode, Android) y la validación del reviewer.**
+**2026-12-29 (cambio después de la aprobación, autorizado por el usuario):** commit local del trabajo (`d76f855`), merge de
+`origin/main` publicado (`6295251`) y renumeración de la migración local de `11.sqm` (v11 → v12) a `13.sqm` (v13 → v14), con
+el mismo contenido, porque `main` publicó la `12.sqm` de la spec 011 (esquema v13). Donde estas tareas dicen `11.sqm` o v12,
+hoy es `13.sqm` o v14. Detalle en T5. Después del merge y la renumeración: `./gradlew :core:data:jvmTest
+:core:crecimiento:jvmTest :core:ui:jvmTest :especialidades:clinica:jvmTest :especialidades:pediatria:jvmTest
+:especialidades:odontologia:jvmTest --rerun --continue` → `BUILD SUCCESSFUL` (core:data 4134, crecimiento 6, ui 30, clinica 39,
+pediatria 11, odontologia 247; 0 fallas) y `:composeApp:compileKotlinWasmJs :composeApp:compileAndroidMain
+:composeApp:compileKotlinIosSimulatorArm64 -Pentorno=dev` → `BUILD SUCCESSFUL`. T14 todavía no empezó.
 
 Las tareas van en orden. Cada una se termina con los tests en verde y se marca acá con su resultado.
 
@@ -207,6 +215,10 @@ T4 puede empezar en paralelo con T1.
 
 - [x] **T5. Migración `11.sqm` y modelo: el consultorio guarda el estilo y el ícono, y ningún catálogo los borra.**
       RF-32, RF-46, RF-50
+  - **Renumerada (2026-12-29):** la migración es ahora `13.sqm` (v13 → v14), mismo contenido (`git mv`); los tests que fijan la
+    versión pasan a 14, `quitarColumnasDeLaV12` pasa a `quitarColumnasDeLaV14` (y `COLUMNAS_DE_LA_V12` a `COLUMNAS_DE_LA_V14`)
+    y `MigracionEstiloConsultorioTest` arma una base v13 (con las tablas de la 011) que migra a v14. El test de la 011
+    (`MigracionFichasAntecedentesTest`) quita también las columnas de la 13 en sus bases v11 y v12.
   - **Resultado (2026-12-23):** precondición cumplida (el usuario confirmó con `git ls-tree` que `11.sqm` no existía en
     ninguna rama). `11.sqm` (v11 → v12, 8 columnas al final de `consultorio`, una sentencia por columna) y el mismo
     `CREATE TABLE` en `Turnos.sq`; consultas `guardarEstiloConsultorio`, `guardarIconoConsultorio`, `rutasDeIconos` y

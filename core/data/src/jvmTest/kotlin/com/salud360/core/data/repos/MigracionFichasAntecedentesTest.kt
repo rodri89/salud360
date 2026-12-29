@@ -27,8 +27,8 @@ import kotlin.test.assertTrue
  * de verdad en un archivo temporal, con datos inventados.
  *
  * Una base de la v12 se arma con el esquema actual quitándole las dos tablas nuevas y con `user_version = 12`, como en
- * `MigracionLaboratorioTest`. En este worktree no hay `11.sqm` (es de la spec 010 y se publica antes): SQLDelight genera una
- * migración por archivo y la versión es la del mayor número más uno, así que la 12 corre igual desde una base v11 o v12.
+ * `MigracionLaboratorioTest`, y sin las columnas de la `13.sqm` (spec 010, que corre después). No hay `11.sqm`: la 010 la
+ * renumeró a 13 porque main publicó la 12; la versión es la del mayor número más uno, así que la 12 corre igual desde una v11 o v12.
  */
 class MigracionFichasAntecedentesTest {
 
@@ -77,8 +77,8 @@ class MigracionFichasAntecedentesTest {
         val driver = DriverFactory(archivo.absolutePath).createDriver()
         ejecutar(driver, "DROP TABLE ficha_antecedente")
         ejecutar(driver, "DROP TABLE aviso_para_copiar")
-        // Una base v11 tampoco tiene las columnas de la `11.sqm` (spec 010).
-        if (version <= 11) quitarColumnasDeLaV12(driver)
+        // Ninguna base anterior a la v14 tiene las columnas de la `13.sqm` (spec 010), que corre después de la 12.
+        quitarColumnasDeLaV14(driver)
         ejecutar(driver, "PRAGMA user_version = $version")
 
         // Notas de familiares de pediatría: con texto (sin enviar y enviada), vacía, solo espacios y dada de baja.
@@ -123,9 +123,9 @@ class MigracionFichasAntecedentesTest {
     }
 
     @Test
-    fun la_version_es_la_13_y_las_tablas_nuevas_quedan_como_en_el_esquema() = conBaseMigrada { driver, _ ->
-        assertEquals(13L, Salud360Db.Schema.version)
-        assertEquals(13L, numero(driver, "PRAGMA user_version"))
+    fun la_version_es_la_14_y_las_tablas_nuevas_quedan_como_en_el_esquema() = conBaseMigrada { driver, _ ->
+        assertEquals(14L, Salud360Db.Schema.version)
+        assertEquals(14L, numero(driver, "PRAGMA user_version"))
         assertEquals(
             listOf(
                 "id|TEXT|1|null|1", "paciente_id|TEXT|1|null|0", "especialidad|TEXT|1|null|0", "categoria|TEXT|1|null|0",
@@ -182,8 +182,8 @@ class MigracionFichasAntecedentesTest {
 
     @Test
     fun desde_una_base_v11_de_este_worktree_tambien_migra() = conBaseMigrada(version = 11) { driver, _ ->
-        // Sin `11.sqm` acá, la base v11 (la de producción hoy) pasa directo a la 13 corriendo solo la 12.
-        assertEquals(13L, numero(driver, "PRAGMA user_version"))
+        // Sin `11.sqm`, la base v11 pasa directo a la 14 corriendo la 12 (spec 011) y la 13 (spec 010).
+        assertEquals(14L, numero(driver, "PRAGMA user_version"))
         assertEquals(2L, numero(driver, "SELECT COUNT(*) FROM aviso_para_copiar"))
     }
 
@@ -208,13 +208,13 @@ class MigracionFichasAntecedentesTest {
 
     /** El camino de la web: `migrate(guardada, version)` sobre el mismo driver, sin reabrir (`DriverFactory.wasmJs`). */
     @Test
-    fun migrate_de_la_12_a_la_13_hace_lo_mismo_que_el_driver() {
+    fun migrate_de_la_12_a_la_14_hace_lo_mismo_que_el_driver() {
         val archivo = archivoTemporal()
         try {
             runBlocking {
                 val driver = crearAnterior(archivo, 12)
                 try {
-                    Salud360Db.Schema.synchronous().migrate(driver, 12, 13)
+                    Salud360Db.Schema.synchronous().migrate(driver, 12, 14)
                     assertEquals(2L, numero(driver, "SELECT COUNT(*) FROM aviso_para_copiar"))
                     assertEquals("Abuela con HTA (prueba)", texto(driver, "SELECT texto FROM aviso_para_copiar WHERE id = 'nota-a-nota-sucia'"))
                     assertEquals(0L, numero(driver, "SELECT COUNT(*) FROM ficha_antecedente"))

@@ -4,10 +4,16 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 `specs/*/tasks.md` y en `git log`. Nunca datos sensibles (tokens, contraseñas, datos de pacientes, fechas de
 registros de personas): el repo es público.
 
-- **OJO, migración de la 010 (2026-12-29):** hay que renumerar `11.sqm` a `13.sqm` (y ajustar el `.sq`, los tests que fijan
-  la versión y los que simulan bases viejas a la versión 14). `main` ya trae la v13 con `12.sqm` (spec 011, antecedentes
-  de pediatría): una base v13 no correría una `11.sqm` nunca (SQLDelight corre solo las migraciones con número ≥ la versión
-  guardada). Después de renumerar, mergear `main` y volver a correr la suite antes de publicar.
+- **Migración de la 010 renumerada (2026-12-29, hecho):** `11.sqm` → `13.sqm` (v13 → v14), mismo contenido, porque `main`
+  publicó la `12.sqm` (spec 011, v13). Commits locales en `feature/consultorio-colores-icono`, sin push: `d76f855` (trabajo de
+  la 010, T1–T12), `6295251` (merge de `origin/main` publicado: odontología 105–108, barra de desplazamiento, 011 y 012) y el
+  de la renumeración. Las bases viejas de los tests quitan las columnas de la 13 con `quitarColumnasDeLaV14` (`BaseVieja.kt`)
+  y las tablas de la 12 con sus `DROP TABLE`; una migración nueva tiene que sumar ahí lo suyo. Ojo: el comentario de
+  cabecera de `13.sqm` todavía dice «v11 -> v12» y el de la `12.sqm` (publicada) dice que la 11 es de la 010: no se tocaron
+  (el usuario pidió no cambiar el contenido). Suite después del merge: core:data 4134, crecimiento 6, ui 30, clinica 39,
+  pediatria 11, odontologia 247, en verde; compilan wasm, Android e iOS (simulador). Ojo: un comentario con coma dentro de un
+  `CREATE TABLE` del `.sq` rompe el `DROP COLUMN` de SQLite de los tests de base vieja. Sigue T14 (editar el consultorio
+  completo) cuando lo pida el usuario.
 - **Spec 012 (desarrollo madurativo de pediatría como en la web; worktree `salud360-desarrollo`, rama `fix/desarrollo-madurativo`;
   API en pediatría, rama `salud360-desarrollo`, sin upstream):** la app mostraba menos hitos que la web porque solo veía las
   consultas abiertas en el dispositivo (la web junta los de todas). **T1 hecha** (2026-12-29, sin commit): en
@@ -70,7 +76,7 @@ registros de personas): el repo es público.
   (decisión del usuario). La tanda de turnos (T1 a T3) está completa. **T4 hecha (2026-12-23, sin commit)**: reglas
   puras de la app en `core/data/.../consultorio/` (`EstiloReglas`, `IconoReglas`, `TemaReglas`, `LinkDelConsultorio`),
   iguales a turnos (formato de color, 7 tipos de letra CSS, firmas PNG/JPEG, 2 097 152 bytes, 4096 px); `core:data`
-  3586 tests en verde y wasm compila. **T5 hecha (2026-12-23, sin commit): `11.sqm` reservada y aplicada (esquema v12, sin
+  3586 tests en verde y wasm compila. **T5 hecha (2026-12-23; renumerada a `13.sqm`/v14 el 2026-12-29): `11.sqm` reservada y aplicada (esquema v12, sin
   vuelta atrás)**: 8 columnas al final de `consultorio` (estilo, `estilo_estado`, versión/estado/ruta del ícono), consultas
   que no tocan `dirty`, `Consultorio.conEstiloEIconoDe(previo)` en los cuatro caminos de `upsertConsultorio`. Los tests de
   base vieja usan `quitarColumnasDeLaV12` (`core/data/src/jvmTest/.../repos/BaseVieja.kt`); una migración futura tiene que

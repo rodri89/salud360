@@ -584,6 +584,11 @@ Las tomó el planificador al corregir la QA (2026-12-23):
   RF-66b). Cambian RF-2, RF-3, RF-6, RF-11, RF-30, «Usuarios», «Relación con otras specs» y «Fuera de alcance», cada uno
   con su nota. Pedido nuevo en turnos para editar los datos. Detalle en «Cambio aprobado: editar el consultorio
   completo».
+- **2026-12-29 (técnico, autorizado por el usuario; sin cambio de requisitos): número de la migración local.** La
+  migración de la base del dispositivo de esta spec pasa de `11.sqm` (v11 → v12) a `13.sqm` (v13 → v14), con el mismo
+  contenido. Motivo: `main` publicó la `12.sqm` de la spec 011 (esquema v13), y una base v13 nunca correría una `11.sqm`
+  (SQLDelight corre solo las migraciones con número mayor o igual que la versión guardada). Lo de RNF «Cambio de esquema de
+  la base local» no cambia; el número y el detalle siguen en el plan (D18).
 
 ## Cambio aprobado: editar el consultorio completo (2026-12-28)
 

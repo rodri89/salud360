@@ -75,6 +75,6 @@ class AdjuntosPropiosTest {
             HcClinicaPruebas.textos(driver, "SELECT name FROM pragma_table_info('archivo') ORDER BY cid"),
             "agregar la consulta al .sq no toca el esquema",
         )
-        assertEquals(13L, Salud360Db.Schema.version, "la versión del esquema no cambia en esta spec (la 13 es de la 12.sqm, spec 011)")
+        assertEquals(14L, Salud360Db.Schema.version, "la versión del esquema no cambia en esta spec (la 14 es de la 13.sqm de la spec 010; la 13, de la 12.sqm de la 011)")
     }
 }

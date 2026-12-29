@@ -120,6 +120,6 @@ class LimpiezaCatalogo007Test {
 
     @Test
     fun las_consultas_nuevas_no_cambian_el_esquema() {
-        assertEquals(13L, Salud360Db.Schema.version, "sin migración nueva en esta spec (la última es la 12.sqm, esquema v13, spec 011)")
+        assertEquals(14L, Salud360Db.Schema.version, "sin migración de la 007 (la última es la 13.sqm de la spec 010, esquema v14)")
     }
 }

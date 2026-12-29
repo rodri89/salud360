@@ -205,7 +205,7 @@ class ConfigHcRepositoryTest {
     @Test
     fun la_migracion_6_crea_la_tabla_en_una_base_de_la_version_anterior() {
         // La versión del esquema es 1 + la cantidad de migraciones (9.sqm, marca de consulta propia de la spec 005, la subió de 9 a 10).
-        assertEquals(13L, Salud360Db.Schema.version)
+        assertEquals(14L, Salud360Db.Schema.version)
         val archivo = File.createTempFile("salud360-migracion", ".db").also { it.delete() }
         try {
             runBlocking {
@@ -238,7 +238,7 @@ class ConfigHcRepositoryTest {
                     // Sin las columnas de la `10.sqm` (T80), que el driver agrega al migrar.
                     execute(null, "ALTER TABLE laboratorio DROP COLUMN remoto_id", 0)
                     execute(null, "ALTER TABLE pendiente DROP COLUMN remoto_id", 0)
-                    quitarColumnasDeLaV12(this)
+                    quitarColumnasDeLaV14(this)
                     execute(null, "DROP TABLE ficha_antecedente", 0)
                     execute(null, "DROP TABLE aviso_para_copiar", 0)
                     execute(null, "PRAGMA user_version = 6", 0)
@@ -247,7 +247,7 @@ class ConfigHcRepositoryTest {
                 }
                 val driver = DriverFactory(archivo.absolutePath).createDriver()
                 val db = Salud360Db(driver)
-                assertEquals(13L, consultar(driver, "PRAGMA user_version"))
+                assertEquals(14L, consultar(driver, "PRAGMA user_version"))
                 // Lo que ya había en la base sigue ahí.
                 assertEquals(3L, consultar(driver, "SELECT ultima_version FROM sync_estado WHERE tabla = 'paciente'"))
                 val repo = ConfigHcRepository(db, ApiFalsa().apply { respuesta = null })

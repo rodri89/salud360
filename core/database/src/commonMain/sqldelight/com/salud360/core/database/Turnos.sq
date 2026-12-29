@@ -10,7 +10,7 @@ CREATE TABLE consultorio (
     updated_at INTEGER NOT NULL,
     deleted INTEGER NOT NULL DEFAULT 0,
     dirty INTEGER NOT NULL DEFAULT 0,
-    -- Spec 010 (11.sqm): estilo e ícono que informa turnos; siempre al final (`upsertConsultorio` es posicional).
+    -- Spec 010 (13.sqm: de v13 a v14; sin comas en este comentario: DROP COLUMN de SQLite las lee): estilo e ícono que informa turnos; siempre al final (`upsertConsultorio` es posicional).
     color_terciario TEXT,
     color_titulo TEXT,
     color_subtitulo TEXT,
