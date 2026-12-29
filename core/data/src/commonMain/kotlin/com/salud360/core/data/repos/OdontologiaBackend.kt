@@ -18,7 +18,7 @@ import com.salud360.core.data.network.hc.OdontologiaEscrituraApi
 import com.salud360.core.data.network.hc.OdontologiaEscrituraApiRemota
 import com.salud360.core.data.odontologia.ColaOdontologia
 import com.salud360.core.data.odontologia.EnvioOdontologia
-import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
+import com.salud360.core.data.odontologia.SECCIONES_QUE_ESCRIBEN
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
 import com.salud360.core.data.odontologia.seDejaPisar
 import com.salud360.core.data.odontologia.yaNoExisteEnLaWeb
@@ -38,6 +38,24 @@ import com.salud360.core.data.network.hc.LicenciasOdontologiaDto
 import com.salud360.core.data.network.hc.OdontologiaApi
 import com.salud360.core.data.network.hc.OdontologiaApiRemota
 import com.salud360.core.data.odontologia.IdsOdontologiaWeb
+import com.salud360.core.data.odontologia.CASILLAS_EXAMEN_CLINICO
+import com.salud360.core.data.odontologia.CASILLAS_EXAMEN_INTRABUCAL
+import com.salud360.core.data.odontologia.EXTRA_BLOQUE_ORTODONCIA
+import com.salud360.core.data.odontologia.SeccionDeOrtodoncia
+import com.salud360.core.data.odontologia.TIPOS_DE_ORTODONCIA
+import com.salud360.core.data.odontologia.TIPO_CUOTA
+import com.salud360.core.data.odontologia.TIPO_EXAMEN_CLINICO
+import com.salud360.core.data.odontologia.TIPO_EXAMEN_INTRABUCAL
+import com.salud360.core.data.odontologia.TIPO_HISTORIA_MEDICA
+import com.salud360.core.data.odontologia.claveDeConsultaDeOrtodoncia
+import com.salud360.core.data.odontologia.consultasDeOrtodoncia
+import com.salud360.core.data.odontologia.cuotaDeLaWeb
+import com.salud360.core.data.odontologia.esConsultaDeOrtodoncia
+import com.salud360.core.data.odontologia.examenDeLaWeb
+import com.salud360.core.data.odontologia.historiaMedicaDeLaWeb
+import com.salud360.core.data.odontologia.llegoElBloqueDeOrtodoncia
+import com.salud360.core.data.network.hc.OrtodonciaWebDto
+import com.salud360.core.data.network.hc.CuotaWebDto
 import com.salud360.core.data.odontologia.MotivoSinVinculo
 import com.salud360.core.data.odontologia.VinculoPorDni
 import com.salud360.core.data.odontologia.aCampos
@@ -88,11 +106,20 @@ import kotlinx.serialization.json.JsonNull
  * consultas de la web listadas. Todo se guarda en las tablas genéricas con ids propios `odw-…` (RF-55), `remoto_id` y
  * `dirty = 0` (RF-56): nada sale hacia la web ni hacia turnos. Lo del dispositivo (ids sin `odw-`, spec 101) nunca se toca.
  *
- * - RF-57: un error no escribe nada; un valor vacío no pisa uno ya traído; una fila que no se entiende no se guarda.
+ * - RF-57: un error no escribe nada; un valor vacío no pisa uno ya traído; una fila que no se entiende no se guarda. (Spec 108
+ *   RF-16b, excepción a la 105 RF-39: en las cuatro secciones de ortodoncia «la web manda»: una fila completa y válida reemplaza
+ *   también los textos vacíos; una clave que no vino sigue sin pisar.)
  * - RF-58: lo ya traído que deja de venir en una respuesta correcta se conserva y se marca «Ya no figura en la web» (filas
  *   `odo_ausente_<id>` de `paciente_extra`, como la HC general); la marca se quita sola si vuelve.
  * - RF-59: un valor distinto que manda la web reemplaza al que había.
  * - Una lectura por minuto por paciente y médico; «Actualizar» ([Refrescable]) se lo salta.
+ * - Spec 105: las consultas de ortodoncia (tipo 1) se guardan como las demás, con la marca `odo_ortodoncia_<id>`; el bloque
+ *   `ortodoncia` va a `registro_clinico` (tipos `odo_historia_medica`, `odo_examen_clinico`, `odo_examen_intrabucal` y una fila
+ *   `odo_plan_pagos` por cuota). Sin bloque (servidor viejo) lo de ortodoncia no se marca ni se desmarca (RF-38c).
+ * - Spec 108: lo que la app escribe en esas secciones pasa por la misma regla de la 104 (RF-30): lo que tiene un envío vigente
+ *   (también cada cuota de un «Generar cuotas») no se pisa; el borrador de la historia médica no es un envío y no frena nada
+ *   (RF-11b). Una cuota que la web borró sin envío de la app se marca como cualquier fila (RF-28c); la que borró la app ya no
+ *   está en el dispositivo (RF-28b).
  */
 class OdontologiaBackend internal constructor(
     private val db: Salud360Db,
@@ -116,11 +143,13 @@ class OdontologiaBackend internal constructor(
 
     /**
      * Spec 104 (RF-3, RF-3b; cambio del 2026-12-01): las secciones que escriben: las cinco siempre con la API de escritura (el
-     * perfil las informa, pero no decide), ninguna sin ella.
+     * perfil las informa, pero no decide), ninguna sin ella. Es la lista con que la pantalla decide «Solo lectura»; desde la 108
+     * (A5) también las cuatro de ortodoncia ([SECCIONES_QUE_ESCRIBEN], la misma de [escribe]).
      */
-    val seccionesQueEscriben: StateFlow<List<String>> = MutableStateFlow(if (escritura != null) SECCIONES_ESCRITURA else emptyList()).asStateFlow()
+    val seccionesQueEscriben: StateFlow<List<String>> = MutableStateFlow(if (escritura != null) SECCIONES_QUE_ESCRIBEN else emptyList()).asStateFlow()
 
-    fun escribe(seccion: String): Boolean = seccion in seccionesQueEscriben.value
+    /** Spec 108: con la API de escritura escriben las cinco de la 104 y las cuatro de ortodoncia ([SECCIONES_QUE_ESCRIBEN]); sin ella, ninguna. */
+    fun escribe(seccion: String): Boolean = escritura != null && seccion in SECCIONES_QUE_ESCRIBEN
 
     /** Spec 104: de solo lectura (como la 102) solo sin API de escritura. */
     override val soloLectura: Boolean get() = escritura == null
@@ -299,7 +328,15 @@ class OdontologiaBackend internal constructor(
             if (actual != null && actual.pacienteId != pacienteId) continue
             val web = Consulta(leida.id, pacienteId, medicoId, especialidad, TIPO_CONSULTA, fecha, leida.estado, remotoId = c.id.toString())
             if (actual == null || actual.copy(updatedAt = null) != web) hq.upsertConsulta(web.toRow(sello, dirty = false))
+            // Spec 105 (D1): la de ortodoncia lleva su marca aparte; sin tipo (servidor viejo), la marca queda como estaba.
+            esConsultaDeOrtodoncia(c.tipo)?.let { marcarOrtodoncia(pacienteId, leida.id, it, sello) }
         }
+
+        // Spec 105 (RF-38c): sin bloque (servidor viejo) lo de ortodoncia ya traído no se marca ni se desmarca.
+        val noTocar = h.ortodoncia?.let { o ->
+            aplicarOrtodoncia(pacienteId, ficha, o, presentes, sello)
+            emptySet()
+        } ?: deOrtodonciaYaTraido(pacienteId, ficha)
 
         h.alerta?.let { a ->
             presentes += IdsOdontologiaWeb.alerta(ficha)
@@ -333,21 +370,85 @@ class OdontologiaBackend internal constructor(
             if (!guardar(registro, sello)) continue
             guardarArchivo(archivo, sello)
         }
-        marcar(pacienteId, medicoId, ficha, presentes, sello)
+        marcar(pacienteId, medicoId, ficha, presentes, sello, noTocar)
     }
 
     /**
-     * Escribe [web] salvo que lo que hay sea de otro paciente o tenga cambios sin enviar (nunca pasa con `odw-`, pero no se
-     * pisa). RF-57: un campo vacío (o una fecha o consulta de referencia que no vino) conserva el valor anterior. `false` si
-     * no se pudo escribir.
+     * Spec 105: el bloque `ortodoncia`. Cada sección de una fila con datos se guarda (spec 108 RF-16b: la web manda, también los
+     * vacíos; RF-30: salvo lo pendiente o rechazado); «sin cargar» no guarda nada y, si ya había una, no la suma a [presentes]:
+     * queda con «Ya no figura en la web» (RF-38b). Las cuotas, una fila cada una (D2), con la misma regla. Lo que no se entiende
+     * no se guarda ni se marca. Anota que el bloque llegó para esta ficha (RF-36).
      */
-    private suspend fun guardar(web: RegistroClinico, sello: Long): Boolean {
+    private suspend fun aplicarOrtodoncia(pacienteId: Id, ficha: Long, o: OrtodonciaWebDto, presentes: MutableSet<Id>, sello: Long) {
+        val secciones = listOf(
+            Triple(IdsOdontologiaWeb.historiaMedica(ficha), TIPO_HISTORIA_MEDICA, historiaMedicaDeLaWeb(o.historiaMedica)),
+            Triple(IdsOdontologiaWeb.examenClinico(ficha), TIPO_EXAMEN_CLINICO, examenDeLaWeb(o.examenClinico, CASILLAS_EXAMEN_CLINICO)),
+            Triple(IdsOdontologiaWeb.examenIntrabucal(ficha), TIPO_EXAMEN_INTRABUCAL, examenDeLaWeb(o.examenIntrabucal, CASILLAS_EXAMEN_INTRABUCAL)),
+        )
+        for ((id, tipo, seccion) in secciones) {
+            when (seccion) {
+                SeccionDeOrtodoncia.SinCargar -> Unit
+                SeccionDeOrtodoncia.NoSeEntiende -> {
+                    presentes += id
+                    log.w { "la sección $tipo de la web no se entiende: no se guarda" }
+                }
+                is SeccionDeOrtodoncia.ConFila -> {
+                    presentes += id
+                    guardar(filaDeSeccionWeb(pacienteId, ficha, id, tipo, seccion), sello, laWebManda = true)
+                }
+            }
+        }
+        for (c in o.planPagos) {
+            presentes += IdsOdontologiaWeb.cuota(c.id)
+            val fila = filaDeCuotaWeb(pacienteId, ficha, c)
+            if (fila == null) {
+                log.w { "la cuota ${c.id} de la web no se entiende (valor): no se guarda" }
+                continue
+            }
+            guardar(fila, sello, laWebManda = true)
+        }
+        pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, EXTRA_BLOQUE_ORTODONCIA, ficha.toString()).toRow(sello, dirty = false))
+    }
+
+    /** Lo de ortodoncia ya traído de esta ficha (secciones nuevas y consultas marcadas): lo que no se toca sin bloque. */
+    private suspend fun deOrtodonciaYaTraido(pacienteId: Id, ficha: Long): Set<Id> = buildSet {
+        hq.registrosDePacienteTodos(pacienteId, especialidad).lista { it.toModel() }
+            .filter { it.tipo in TIPOS_DE_ORTODONCIA && it.campos[CAMPO_FICHA] == ficha.toString() }
+            .forEach { add(it.id) }
+        addAll(consultasDeOrtodoncia(pacienteId))
+    }
+
+    /** La marca de consulta de ortodoncia (`dirty = 0`): se pone o se quita según el tipo que mandó la web. */
+    private suspend fun marcarOrtodoncia(pacienteId: Id, consultaId: Id, esOrtodoncia: Boolean, sello: Long) {
+        val clave = claveDeConsultaDeOrtodoncia(consultaId)
+        val tiene = pq.extrasDePaciente(pacienteId, especialidad).lista { it.toModel() }.any { it.clave == clave }
+        if (esOrtodoncia == tiene) return
+        pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, clave, "1").toRow(sello, deleted = !esOrtodoncia, dirty = false))
+    }
+
+    /** Spec 105 (RF-20, D1): las consultas de la web del paciente que son de ortodoncia (ids `odw-c…`). */
+    suspend fun consultasDeOrtodoncia(pacienteId: Id): Set<Id> =
+        consultasDeOrtodoncia(pq.extrasDePaciente(pacienteId, especialidad).lista { it.toModel() })
+
+    /** Spec 105 (RF-36, RF-36b): si llegó alguna vez el bloque `ortodoncia` para la ficha vinculada del paciente. */
+    suspend fun llegoElBloqueDeOrtodoncia(pacienteId: Id): Boolean =
+        llegoElBloqueDeOrtodoncia(pq.extrasDePaciente(pacienteId, especialidad).lista { it.toModel() })
+
+    /**
+     * Escribe [web] salvo que lo que hay sea de otro paciente o tenga cambios sin enviar (nunca pasa con `odw-`, pero no se
+     * pisa). RF-57: un campo vacío (o una fecha o consulta de referencia que no vino) conserva el valor anterior; con
+     * [laWebManda] (spec 108 RF-16b, las filas completas de ortodoncia) un campo vacío sí reemplaza y solo se conservan las
+     * claves que no vinieron. `false` si no se pudo escribir.
+     */
+    private suspend fun guardar(web: RegistroClinico, sello: Long, laWebManda: Boolean = false): Boolean {
         if (!seDejaPisar(web.id, envios)) return false
         val fila = hq.registroPorId(web.id).uno { it }
         val actual = fila?.toModel()
         if (actual != null && (actual.pacienteId != web.pacienteId || fila.dirty != 0L)) return false
         val nuevo = if (actual == null) web else web.copy(
-            campos = actual.campos + web.campos.filter { (k, v) -> v.isNotBlank() && !(k == CAMPO_PIEZAS && v == PIEZAS_VACIAS) || actual.campos[k].isNullOrBlank() },
+            campos = actual.campos + if (laWebManda) web.campos else web.campos.filter { (k, v) ->
+                v.isNotBlank() && !(k == CAMPO_PIEZAS && v == PIEZAS_VACIAS) || actual.campos[k].isNullOrBlank()
+            },
             fecha = web.fecha ?: actual.fecha,
             consultaId = web.consultaId ?: actual.consultaId,
         )
@@ -371,10 +472,10 @@ class OdontologiaBackend internal constructor(
 
     /**
      * RF-58: lo ya traído de esta ficha (y las consultas de la web del médico) que no vino se marca; lo marcado que volvió se
-     * desmarca. Solo filas `odw-` limpias: lo del dispositivo nunca se marca.
+     * desmarca. Solo filas `odw-` limpias: lo del dispositivo nunca se marca. Lo de [noTocar] (spec 105, RF-38c) queda como está.
      */
-    private suspend fun marcar(pacienteId: Id, medicoId: Id, ficha: Long, presentes: Set<Id>, sello: Long) {
-        val traido = buildSet {
+    private suspend fun marcar(pacienteId: Id, medicoId: Id, ficha: Long, presentes: Set<Id>, sello: Long, noTocar: Set<Id> = emptySet()) {
+        val traido = buildSet<Id> {
             hq.registrosDePacienteTodos(pacienteId, especialidad).lista { it }
                 .filter { it.dirty == 0L && esDeLaWebOdontologia(it.id) }
                 .map { it.toModel() }
@@ -383,19 +484,31 @@ class OdontologiaBackend internal constructor(
             hq.consultasDePaciente(pacienteId, especialidad).lista { it }
                 .filter { it.dirty == 0L && esDeLaWebOdontologia(it.id) && it.medico_id == medicoId }
                 .forEach { add(it.id) }
-        }
+        } - noTocar
         // Spec 104 (RF-41): la fila que no vino y cuyo envío la web rechazó porque ya no existe deja de verse (inactiva, sin
-        // borrarse) sin marca, y ese envío deja de estar pendiente.
+        // borrarse) sin marca, y ese envío deja de estar pendiente. Spec 108 (RF-28): sin marca aunque una lectura anterior se la
+        // hubiera puesto (la web la borró antes de que saliera el cambio).
         val yaNoExisten = (traido - presentes).filter { id -> envios.any { it.datoId == id && yaNoExisteEnLaWeb(it) } }.toSet()
+        // Lo mismo si ese envío ya se descartó antes de releer: el descarte de una fila de la web solo la oculta cuando la web
+        // respondió que ya no existe (`ocultaAlDescartar`), así que inactiva + envío descartado = descartada por inexistente.
+        val descartadasPorInexistentes = (traido - presentes - yaNoExisten).filter { id ->
+            envios.any { it.datoId == id && it.estado == EstadoEnvioOdontologia.Descartado } &&
+                hq.registroPorId(id).uno { it.toModel() }?.activo == false
+        }.toSet()
+        val marcadasAntes = marcasAusentes(pacienteId)
+        for (id in descartadasPorInexistentes) {
+            marcadasAntes[id]?.let { pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, PREFIJO_MARCA + id, it).toRow(sello, deleted = true, dirty = false)) }
+        }
         for (id in yaNoExisten) {
             hq.registroPorId(id).uno { it.toModel() }?.takeIf { it.activo }?.let { hq.upsertRegistro(it.copy(activo = false).toRow(sello, dirty = false)) }
+            marcadasAntes[id]?.let { pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, PREFIJO_MARCA + id, it).toRow(sello, deleted = true, dirty = false)) }
             envios.filter { it.datoId == id && yaNoExisteEnLaWeb(it) }.forEach { e ->
                 cola?.actualizar(pacienteId, e.clave) { it.copy(estado = EstadoEnvioOdontologia.Descartado) }
             }
         }
         val marcadas = marcasAusentes(pacienteId)
         val hoy = hoyEnArgentina(sello).toString()
-        (traido - presentes - marcadas.keys - yaNoExisten).sorted().forEach {
+        (traido - presentes - marcadas.keys - yaNoExisten - descartadasPorInexistentes).sorted().forEach {
             pq.upsertPacienteExtra(PacienteExtra(pacienteId, especialidad, PREFIJO_MARCA + it, hoy).toRow(sello, dirty = false))
         }
         (marcadas.keys intersect presentes).sorted().forEach {
@@ -522,6 +635,16 @@ internal fun filaDeTrabajoWeb(pacienteId: Id, ficha: Long, t: TrabajoWebDto, med
         IdsOdontologiaWeb.trabajo(t.id), pacienteId, refDeConsulta(t.consultaId), ESPECIALIDAD_ODO, TIPO_TRABAJO, fila.fecha, campos.conFicha(ficha),
         remotoId = t.id.toString(),
     )
+}
+
+/** Spec 105: una sección de una fila de ortodoncia con datos (spec 108: también la que devuelve la web al escribirla). */
+internal fun filaDeSeccionWeb(pacienteId: Id, ficha: Long, id: Id, tipo: String, s: SeccionDeOrtodoncia.ConFila): RegistroClinico =
+    RegistroClinico(id, pacienteId, refDeConsulta(s.consultaId), ESPECIALIDAD_ODO, tipo, campos = s.campos.conFicha(ficha), remotoId = s.remotoId.toString())
+
+/** Spec 105: una cuota del plan de pagos de la web (spec 108: también la que devuelve al escribirla); null si el valor no se entiende. */
+internal fun filaDeCuotaWeb(pacienteId: Id, ficha: Long, c: CuotaWebDto): RegistroClinico? {
+    val leida = cuotaDeLaWeb(c.id, c.cuota, c.valor, c.descripcion, c.extra, c.fecha, c.pagado) ?: return null
+    return RegistroClinico(leida.id, pacienteId, refDeConsulta(c.consultaId), ESPECIALIDAD_ODO, TIPO_CUOTA, leida.fecha, leida.campos.conFicha(ficha), remotoId = c.id.toString())
 }
 
 /** Una radiografía de la web: su registro y la fila de su archivo (sin bytes: se bajan a pedido). */

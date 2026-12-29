@@ -60,11 +60,142 @@ class EscrituraOdontologiaTest {
         assertEquals("radiografias", AccionOdontologia.RADIOGRAFIA_BAJA.seccion)
         assertNull(AccionOdontologia.CONSULTA_ALTA.seccion, "la consulta pide alguna sección, no una")
         assertNull(AccionOdontologia.FICHA.seccion, "la ficha del paciente nuevo, igual (spec 104, T23c)")
-        // Los códigos son los tipos de envío del servidor.
+        // Los códigos son los tipos de envío del servidor (spec 108: los siete de ortodoncia, al final).
         assertEquals(
             listOf("consulta_alta", "alerta", "odontograma", "plan_alta", "plan_fecha", "plan_completado", "plan_texto", "plan_baja",
-                "trabajo_alta", "trabajo_editar", "trabajo_baja", "radiografia_alta", "radiografia_baja", "ficha", "completar_ficha"),
+                "trabajo_alta", "trabajo_editar", "trabajo_baja", "radiografia_alta", "radiografia_baja", "ficha", "completar_ficha",
+                "historia_medica", "examen_clinico", "examen_intrabucal", "cuota_alta", "cuotas_generar", "cuota_editar", "cuota_baja"),
             AccionOdontologia.entries.map { it.codigo },
+        )
+    }
+
+    // ---------- Spec 108 (A2): las acciones de ortodoncia ----------
+
+    @Test
+    fun las_cuatro_secciones_de_ortodoncia_escriben_aparte_de_las_cinco_de_la_104() {
+        assertEquals(listOf("historia_medica", "examen_clinico", "examen_intrabucal", "plan_pagos"), SECCIONES_ESCRITURA_ORTODONCIA)
+        assertEquals(SECCIONES_ESCRITURA + SECCIONES_ESCRITURA_ORTODONCIA, SECCIONES_QUE_ESCRIBEN)
+        assertEquals("historia_medica", AccionOdontologia.HISTORIA_MEDICA.seccion)
+        assertEquals("examen_clinico", AccionOdontologia.EXAMEN_CLINICO.seccion)
+        assertEquals("examen_intrabucal", AccionOdontologia.EXAMEN_INTRABUCAL.seccion)
+        for (a in listOf(AccionOdontologia.CUOTA_ALTA, AccionOdontologia.CUOTAS_GENERAR, AccionOdontologia.CUOTA_EDITAR, AccionOdontologia.CUOTA_BAJA)) {
+            assertEquals("plan_pagos", a.seccion, "$a")
+            assertEquals(TIPO_CUOTA, seccionDelEnvio(a), "en el contador, la sección del catálogo ($a)")
+        }
+        assertEquals(TIPO_HISTORIA_MEDICA, seccionDelEnvio(AccionOdontologia.HISTORIA_MEDICA))
+        assertEquals(TIPO_EXAMEN_CLINICO, seccionDelEnvio(AccionOdontologia.EXAMEN_CLINICO))
+        assertEquals(TIPO_EXAMEN_INTRABUCAL, seccionDelEnvio(AccionOdontologia.EXAMEN_INTRABUCAL))
+        assertTrue(SECCIONES_ESCRITURA_ORTODONCIA.containsAll(AccionOdontologia.entries.mapNotNull { it.seccion }.filterNot { it in SECCIONES_ESCRITURA }))
+        assertTrue(AccionOdontologia.CUOTA_ALTA.esAlta && AccionOdontologia.CUOTAS_GENERAR.esAlta && AccionOdontologia.CUOTA_BAJA.esBaja)
+        assertFalse(AccionOdontologia.HISTORIA_MEDICA.esAlta || AccionOdontologia.CUOTA_EDITAR.esAlta || AccionOdontologia.CUOTA_EDITAR.esBaja)
+    }
+
+    @Test
+    fun las_claves_de_las_acciones_de_ortodoncia_las_acepta_el_servidor() {
+        assertEquals("odo:disp:odw-historia_medica-7:historia_medica", claveDeEnvio("disp", "odw-historia_medica-7", AccionOdontologia.HISTORIA_MEDICA))
+        assertEquals("odo:disp:odp-gabc:cuotas_generar", claveDeEnvio("disp", IdsOdontologiaPropios.generacion("abc"), AccionOdontologia.CUOTAS_GENERAR))
+        for (a in AccionOdontologia.entries) assertTrue(CLAVE_VALIDA.matches(claveDeEnvio("disp", "odp-qabc", a, secuencia = 3)), "$a")
+        assertEquals("odp-qabc", IdsOdontologiaPropios.cuota("abc"))
+        assertTrue(esPropioOdontologia(IdsOdontologiaPropios.cuota("abc")))
+    }
+
+    @Test
+    fun una_seccion_de_una_fila_que_no_salio_se_reemplaza_entera_con_el_ultimo_cambio() {
+        // RF-15: la sección va entera; varios cambios seguidos que no salieron son un solo envío, con la consulta del último.
+        val primero = envio("k1", AccionOdontologia.EXAMEN_CLINICO, "odw-examen_clinico-7", 1, datos = mapOf("check1" to "1", "check2" to "0"))
+        val nuevo = envio("k2", AccionOdontologia.EXAMEN_CLINICO, "odw-examen_clinico-7", 2, consulta = "odw-c50", datos = mapOf("check1" to "0", "check2" to "1"))
+        assertEquals(listOf(primero.copy(datos = nuevo.datos, consultaId = "odw-c50")), sumarALaCola(listOf(primero), nuevo))
+        // Si ya salió, el nuevo va aparte; y otra sección no la reemplaza.
+        val salido = primero.copy(estado = EstadoEnvioOdontologia.EnEspera(MOTIVO_SIN_CONEXION, false), intentos = 1)
+        assertEquals(listOf(salido, nuevo), sumarALaCola(listOf(salido), nuevo))
+        val historia = envio("k3", AccionOdontologia.HISTORIA_MEDICA, "odw-historia_medica-7", 3, datos = mapOf("tratamiento_medico" to "si"))
+        assertEquals(listOf(primero, historia), sumarALaCola(listOf(primero), historia))
+        val otraHistoria = envio("k4", AccionOdontologia.HISTORIA_MEDICA, "odw-historia_medica-7", 4, datos = mapOf("tratamiento_medico" to "no"))
+        assertEquals(listOf(primero, historia.copy(datos = otraHistoria.datos)), sumarALaCola(listOf(primero, historia), otraHistoria))
+        val intrabucal = envio("k5", AccionOdontologia.EXAMEN_INTRABUCAL, "odw-examen_intrabucal-7", 5)
+        assertEquals(listOf(intrabucal.copy(datos = mapOf("x" to "1"))), sumarALaCola(listOf(intrabucal), intrabucal.copy(clave = "k6", orden = 6, datos = mapOf("x" to "1"))))
+    }
+
+    private val cuotaNueva = mapOf("cuota" to "Cuota adicional", "valor" to "100.00", "descripcion" to "", "extra" to "", "fecha" to "2026-12-12", "pagado" to "0")
+
+    @Test
+    fun el_cambio_de_una_cuota_que_no_llego_a_la_web_se_suma_a_su_alta_y_si_no_va_aparte() {
+        val alta = envio("k1", AccionOdontologia.CUOTA_ALTA, "odp-q1", 1, datos = cuotaNueva)
+        val cambio = envio("k2", AccionOdontologia.CUOTA_EDITAR, "odp-q1", 2, datos = mapOf("pagado" to "1", "descripcion" to "Seña"))
+        assertEquals(listOf(alta.copy(datos = cuotaNueva + cambio.datos)), sumarALaCola(listOf(alta), cambio))
+        // RF-20, RF-25: con el alta ya salida, o una cuota de la web, cada cambio es un envío aparte con solo sus campos.
+        val altaSalida = alta.copy(estado = EstadoEnvioOdontologia.Enviando, intentos = 1)
+        assertEquals(listOf(altaSalida, cambio), sumarALaCola(listOf(altaSalida), cambio))
+        val deLaWeb = envio("k3", AccionOdontologia.CUOTA_EDITAR, "odw-q9", 3, datos = mapOf("descripcion" to "a"))
+        val pagado = envio("k4", AccionOdontologia.CUOTA_EDITAR, "odw-q9", 4, datos = mapOf("pagado" to "1"))
+        assertEquals(listOf(deLaWeb, pagado), sumarALaCola(listOf(deLaWeb), pagado), "no se pisan: cada uno lleva sus campos")
+    }
+
+    @Test
+    fun borrar_una_cuota_que_nunca_llego_a_la_web_saca_su_alta_y_sus_cambios_sin_mandar_nada() {
+        val alta = envio("k1", AccionOdontologia.CUOTA_ALTA, "odp-q1", 1, datos = cuotaNueva)
+        val cambioSalido = envio("k2", AccionOdontologia.CUOTA_EDITAR, "odp-q1", 2)
+        val otro = envio("k3", AccionOdontologia.HISTORIA_MEDICA, "odw-historia_medica-7", 3)
+        val baja = envio("k4", AccionOdontologia.CUOTA_BAJA, "odp-q1", 4)
+        assertEquals(listOf(otro), sumarALaCola(listOf(alta, cambioSalido, otro), baja))
+        // Una cuota de la web (o con el alta salida) se borra en la web: la baja va.
+        val bajaWeb = envio("k5", AccionOdontologia.CUOTA_BAJA, "odw-q9", 5)
+        assertEquals(listOf(otro, bajaWeb), sumarALaCola(listOf(otro), bajaWeb))
+    }
+
+    private val generadas = listOf(
+        CuotaDelEnvio("odp-qa", cuotaNueva + ("cuota" to "Cuota inicial 1")),
+        CuotaDelEnvio("odp-qb", cuotaNueva + ("cuota" to "Cuota mensual 1")),
+    )
+
+    @Test
+    fun generar_es_un_solo_envio_con_todas_las_cuotas_y_sus_ids_del_dispositivo() {
+        // RF-22, D2: un pedido, todas o ninguna; cada cuota con su id `odp-q…` para confirmarla después.
+        val datos = datosDeGenerar(generadas)
+        val e = envio("k1", AccionOdontologia.CUOTAS_GENERAR, IdsOdontologiaPropios.generacion("g"), 1, datos = datos)
+        assertEquals(generadas, cuotasDelEnvio(e))
+        assertEquals(emptyList(), cuotasDelEnvio(envio("k2", AccionOdontologia.CUOTA_ALTA, "odp-qa", 2, datos = cuotaNueva)))
+        assertTrue(e.cubre("odp-g" + "g") && e.cubre("odp-qa") && e.cubre("odp-qb"))
+        assertFalse(e.cubre("odp-qc"))
+        // RF-29: cada cuota generada muestra el estado del envío de todas; la lectura no la pisa mientras tanto.
+        val rechazado = e.copy(estado = EstadoEnvioOdontologia.Rechazado("Cuota 2: Valor: hasta 8 enteros y 2 decimales, sin negativos"))
+        assertEquals(rechazado.estado, estadoVisible("odp-qb", listOf(rechazado)))
+        assertFalse(seDejaPisar("odp-qa", listOf(rechazado)))
+        assertEquals(listOf("k1"), clavesDeLaAccion("odp-qa", listOf(rechazado), AccionDeEnvio.DESCARTAR), "se descarta desde cualquiera de sus cuotas")
+        assertEquals(listOf("k1"), clavesDeLaAccion("odp-qb", listOf(rechazado), AccionDeEnvio.REINTENTAR))
+    }
+
+    @Test
+    fun el_cambio_y_la_baja_de_una_cuota_generada_que_no_salio_se_hacen_dentro_del_generar() {
+        val gen = envio("k1", AccionOdontologia.CUOTAS_GENERAR, "odp-gg", 1, datos = datosDeGenerar(generadas))
+        val cambio = envio("k2", AccionOdontologia.CUOTA_EDITAR, "odp-qb", 2, datos = mapOf("valor" to "250.50"))
+        val conCambio = sumarALaCola(listOf(gen), cambio).single()
+        assertEquals("k1", conCambio.clave)
+        assertEquals(listOf(generadas[0], generadas[1].copy(campos = generadas[1].campos + ("valor" to "250.50"))), cuotasDelEnvio(conCambio))
+        // La baja saca esa cuota (y sus cambios aparte); la última que queda saca el generar entero.
+        val bajaA = envio("k3", AccionOdontologia.CUOTA_BAJA, "odp-qa", 3)
+        val sinA = sumarALaCola(listOf(gen), bajaA).single()
+        assertEquals(listOf(generadas[1]), cuotasDelEnvio(sinA))
+        val bajaB = envio("k4", AccionOdontologia.CUOTA_BAJA, "odp-qb", 4)
+        val otro = envio("k5", AccionOdontologia.EXAMEN_CLINICO, "odw-examen_clinico-7", 5)
+        assertEquals(listOf(otro), sumarALaCola(listOf(sinA, otro), bajaB))
+        // Con el generar ya salido (la web puede tenerlas), el cambio y la baja van aparte.
+        val salido = gen.copy(estado = EstadoEnvioOdontologia.EnEspera(MOTIVO_SIN_CONEXION, false), intentos = 1)
+        assertEquals(listOf(salido, cambio), sumarALaCola(listOf(salido), cambio))
+        assertEquals(listOf(salido, bajaA), sumarALaCola(listOf(salido), bajaA))
+    }
+
+    @Test
+    fun la_cuota_que_ya_no_existe_en_la_web_se_rechaza_y_un_servidor_sin_la_108_queda_en_espera() {
+        // RF-28, RF-41, RF-44.
+        assertEquals(
+            EstadoEnvioOdontologia.Rechazado("Esa cuota ya no existe en la web", yaNoExiste = true),
+            clasificarErrorOdontologia(TobbException(404, "no_encontrado", "Esa cuota ya no existe en la web")),
+        )
+        assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_WEB_SIN_ESCRITURA, porPermiso = true), clasificarErrorOdontologia(TobbException(404, null, "")))
+        assertEquals(
+            EstadoEnvioOdontologia.Rechazado("Tratamiento médico tiene que ser «si» o «no»."),
+            clasificarErrorOdontologia(TobbException(422, "validacion", "Tratamiento médico tiene que ser «si» o «no».")),
         )
     }
 

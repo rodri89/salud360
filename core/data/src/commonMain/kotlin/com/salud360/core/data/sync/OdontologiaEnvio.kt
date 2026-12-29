@@ -47,9 +47,21 @@ import com.salud360.core.data.repos.filaDeOdontogramaWeb
 import com.salud360.core.data.repos.filaDePlanWeb
 import com.salud360.core.data.repos.filaDeRadiografiaWeb
 import com.salud360.core.data.repos.filaDeTrabajoWeb
+import com.salud360.core.data.repos.filaDeCuotaWeb
+import com.salud360.core.data.repos.filaDeSeccionWeb
+import com.salud360.core.data.network.hc.CuotaWebDto
+import com.salud360.core.data.odontologia.CAMPO_ALTA_CUOTA
+import com.salud360.core.data.odontologia.SeccionDeOrtodoncia
+import com.salud360.core.data.odontologia.SeccionDeUnaFila
+import com.salud360.core.data.odontologia.cubre
+import com.salud360.core.data.odontologia.cuotasDelEnvio
+import com.salud360.core.data.odontologia.examenDeLaWeb
+import com.salud360.core.data.odontologia.historiaMedicaDeLaWeb
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
 import com.salud360.core.model.hc.Consulta
+import com.salud360.core.model.hc.RegistroClinico
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,8 +152,17 @@ class OdontologiaEnvio(
         val oculta = envioAntes?.takeIf(::ocultaAlDescartar)
         cola.actualizar(pacienteId, clave) { it.copy(estado = EstadoEnvioOdontologia.Descartado) }
         val envio = oculta ?: return
-        val fila = hq.registroPorId(envio.datoId).lista { it.toModel() }.firstOrNull()?.takeIf { it.pacienteId == pacienteId && it.activo } ?: return
-        hq.upsertRegistro(fila.copy(activo = false).toRow(ahora(), dirty = false))
+        // Spec 108: el alta descartada de cuotas oculta cada una (en «Generar cuotas», todas) y descarta sus cambios: la web nunca las tuvo.
+        val esAltaDeCuotas = envio.accion == AccionOdontologia.CUOTA_ALTA || envio.accion == AccionOdontologia.CUOTAS_GENERAR
+        val filas = if (envio.accion == AccionOdontologia.CUOTAS_GENERAR) cuotasDelEnvio(envio).map { it.id } else listOf(envio.datoId)
+        for (id in filas) {
+            val fila = hq.registroPorId(id).lista { it.toModel() }.firstOrNull()?.takeIf { it.pacienteId == pacienteId && it.activo } ?: continue
+            hq.upsertRegistro(fila.copy(activo = false).toRow(ahora(), dirty = false))
+        }
+        if (esAltaDeCuotas && esPropioOdontologia(envio.datoId)) {
+            cola.envios(pacienteId).filter { it.datoId in filas && it.estado != EstadoEnvioOdontologia.Descartado }
+                .forEach { e -> cola.actualizar(pacienteId, e.clave) { it.copy(estado = EstadoEnvioOdontologia.Descartado) } }
+        }
     }
 
     /** Manda ahora lo que corresponde del paciente (sin esperar los 4 s). [conPermisos]: también lo que esperaba un permiso. */
@@ -256,6 +277,12 @@ class OdontologiaEnvio(
         data class DeBaja(val saldos: List<SaldoWebDto> = emptyList()) : Respuesta
         data class DeRadiografia(val dto: RadiografiaWebDto) : Respuesta
         data class DeFicha(val dto: HcPacienteFicha) : Respuesta
+
+        /** Spec 108: la sección de una fila como la guardó la web (forma de la lectura). */
+        data class DeSeccion(val seccion: SeccionDeUnaFila, val json: JsonObject) : Respuesta
+
+        /** Spec 108: las cuotas guardadas, en el orden enviado (una sola salvo en «Generar cuotas»). */
+        data class DeCuotas(val cuotas: List<CuotaWebDto>) : Respuesta
     }
 
     private suspend fun mandar(api: OdontologiaEscrituraApi, ficha: Long, e: EnvioOdontologia): Respuesta {
@@ -314,7 +341,25 @@ class OdontologiaEnvio(
                 api.borrarRadiografia(e.clave, fila())
                 Respuesta.DeBaja()
             }
+            // Spec 108: las secciones de una fila enteras (gana lo último) y cada cuota con solo lo suyo (RF-20, RF-25, RF-26).
+            AccionOdontologia.HISTORIA_MEDICA, AccionOdontologia.EXAMEN_CLINICO, AccionOdontologia.EXAMEN_INTRABUCAL -> {
+                val seccion = seccionDeUnaFila(e.accion)
+                Respuesta.DeSeccion(seccion, api.guardarSeccionDeUnaFila(e.clave, seccion, ficha, d - FORZAR, consulta()))
+            }
+            AccionOdontologia.CUOTA_ALTA -> Respuesta.DeCuotas(listOf(api.agregarCuota(e.clave, ficha, d - FORZAR, consulta())))
+            AccionOdontologia.CUOTAS_GENERAR -> Respuesta.DeCuotas(api.generarCuotas(e.clave, ficha, cuotasDelEnvio(e).map { it.campos }, consulta()))
+            AccionOdontologia.CUOTA_EDITAR -> Respuesta.DeCuotas(listOf(api.cambiarCuota(e.clave, fila(), d - FORZAR, consulta())))
+            AccionOdontologia.CUOTA_BAJA -> {
+                api.borrarCuota(e.clave, fila())
+                Respuesta.DeBaja()
+            }
         }
+    }
+
+    private fun seccionDeUnaFila(accion: AccionOdontologia): SeccionDeUnaFila = when (accion) {
+        AccionOdontologia.HISTORIA_MEDICA -> SeccionDeUnaFila.HISTORIA_MEDICA
+        AccionOdontologia.EXAMEN_CLINICO -> SeccionDeUnaFila.EXAMEN_CLINICO
+        else -> SeccionDeUnaFila.EXAMEN_INTRABUCAL
     }
 
     // ---------- Confirmación (dentro de la transacción) ----------
@@ -371,7 +416,50 @@ class OdontologiaEnvio(
                     hq.upsertArchivo(archivo.copy(rutaLocal = local?.rutaLocal, tamanioBytes = local?.tamanioBytes ?: 0).toRow(sello, dirty = false))
                 }
             }
+            is Respuesta.DeSeccion -> {
+                val id = when (r.seccion) {
+                    SeccionDeUnaFila.HISTORIA_MEDICA -> IdsOdontologiaWeb.historiaMedica(ficha)
+                    SeccionDeUnaFila.EXAMEN_CLINICO -> IdsOdontologiaWeb.examenClinico(ficha)
+                    SeccionDeUnaFila.EXAMEN_INTRABUCAL -> IdsOdontologiaWeb.examenIntrabucal(ficha)
+                }
+                val leida = if (r.seccion == SeccionDeUnaFila.HISTORIA_MEDICA) historiaMedicaDeLaWeb(r.json) else examenDeLaWeb(r.json, r.seccion.casillas)
+                // La web ya la guardó: si su respuesta no se entiende, la próxima lectura trae cómo quedó (reintentar no cambia nada).
+                if (leida is SeccionDeOrtodoncia.ConFila) {
+                    val web = filaDeSeccionWeb(p, ficha, id, r.seccion.tipo, leida)
+                    reemplazar(e, id, sello) { escribirConfirmada(e, e.datoId, web, sello) }
+                } else {
+                    log.w { "la ${r.seccion} que devolvió la web no se entiende: queda la del dispositivo" }
+                }
+            }
+            is Respuesta.DeCuotas -> {
+                // En «Generar cuotas» la web las devuelve en el orden enviado: cada cuota del dispositivo pasa a la suya.
+                val viejas = if (e.accion == AccionOdontologia.CUOTAS_GENERAR) cuotasDelEnvio(e).map { it.id } else listOf(e.datoId)
+                if (viejas.size != r.cuotas.size) log.w { "la web devolvió ${r.cuotas.size} cuotas de ${viejas.size}" }
+                for ((vieja, dto) in viejas.zip(r.cuotas)) {
+                    val web = filaDeCuotaWeb(p, ficha, dto)
+                    if (web == null) log.w { "la cuota ${dto.id} que devolvió la web no se entiende (valor): no se guarda" }
+                    reemplazar(e, IdsOdontologiaWeb.cuota(dto.id), sello, vieja) { web?.let { escribirConfirmada(e, vieja, it, sello) } }
+                }
+            }
         }
+    }
+
+    /**
+     * Spec 108 (RF-16, RF-30): la fila confirmada con lo que devolvió la web; si todavía quedan otros envíos del mismo dato (salieron
+     * o se cargaron después), sigue con lo del dispositivo encima, hasta que se confirme el último. Ya figura en la web: sin marca.
+     */
+    private suspend fun escribirConfirmada(e: EnvioOdontologia, vieja: Id, web: RegistroClinico, sello: Long) {
+        val quedan = cola.envios(e.pacienteId).any {
+            it.clave != e.clave && it.estado != EstadoEnvioOdontologia.Descartado && (it.cubre(vieja) || it.cubre(web.id))
+        }
+        val local = if (quedan) (hq.registroPorId(vieja).lista { it.toModel() }.firstOrNull() ?: hq.registroPorId(web.id).lista { it.toModel() }.firstOrNull()) else null
+        val fila = local?.let { l ->
+            web.copy(campos = web.campos + l.campos.filterKeys { it != OdontologiaBackend.CAMPO_FICHA && it != CAMPO_ALTA_CUOTA }, fecha = l.fecha ?: web.fecha)
+        } ?: web
+        hq.upsertRegistro(fila.toRow(sello, dirty = false))
+        val marca = OdontologiaBackend.PREFIJO_MARCA + web.id
+        db.pacientesQueries.extrasDePaciente(e.pacienteId, OdontologiaRepository.ESPECIALIDAD).lista { it.toModel() }.filter { it.clave == marca }
+            .forEach { db.pacientesQueries.upsertPacienteExtra(it.toRow(sello, deleted = true, dirty = false)) }
     }
 
     /**
@@ -407,13 +495,16 @@ class OdontologiaEnvio(
         db.pacientesQueries.upsertPacienteExtra(PacienteExtra(pacienteId, OdontologiaRepository.ESPECIALIDAD, EXTRA_FICHA_COMPLETADA, "1").toRow(sello, dirty = false))
     }
 
-    /** Escribe la fila de la web ([escribir]) y, si el envío era de una fila del dispositivo (`odp-`), la borra y repunta la cola. */
-    private suspend fun reemplazar(e: EnvioOdontologia, idWeb: Id, sello: Long, escribir: suspend () -> Unit) {
+    /**
+     * Escribe la fila de la web ([escribir]) y, si el envío era de una fila del dispositivo ([vieja], `odp-`; en «Generar cuotas»,
+     * cada cuota), la borra y repunta la cola.
+     */
+    private suspend fun reemplazar(e: EnvioOdontologia, idWeb: Id, sello: Long, vieja: Id = e.datoId, escribir: suspend () -> Unit) {
         escribir()
-        if (e.datoId == idWeb) return
-        borrarRegistro(e.datoId, sello)
-        anotarReemplazo(e.pacienteId, e.datoId, idWeb, sello)
-        cola.envios(e.pacienteId).filter { it.datoId == e.datoId && it.clave != e.clave }.forEach { cola.guardar(it.copy(datoId = idWeb)) }
+        if (vieja == idWeb) return
+        borrarRegistro(vieja, sello)
+        anotarReemplazo(e.pacienteId, vieja, idWeb, sello)
+        cola.envios(e.pacienteId).filter { it.datoId == vieja && it.clave != e.clave }.forEach { cola.guardar(it.copy(datoId = idWeb)) }
     }
 
     /**

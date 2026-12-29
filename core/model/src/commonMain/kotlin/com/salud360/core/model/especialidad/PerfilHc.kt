@@ -79,8 +79,16 @@ data class AsignacionPerfil(
     val vinculado: Boolean,
     val activo: Boolean? = null,
     val perfilId: Long? = null,
-    /** `users.perfil` de hclinica: el perfil con el que la web arma la HC (2 = hepatología). */
+    /**
+     * `users.perfil` de la web de la historia clínica: el perfil con el que la web arma la HC, según la historia clínica
+     * (clínica: 2 = hepatología; odontología: 1 = ortodoncia, 2 = odontología general; `textoPerfilWeb` de core/data).
+     */
     val perfilWeb: Int? = null,
+    /**
+     * Por qué no está vinculado, si la API lo dice (spec 106: odontología manda `medico_duplicado` cuando dos usuarios de la
+     * web tienen ese número). Clínica no lo manda: null.
+     */
+    val motivo: String? = null,
 )
 
 /** Sección que la app sabe mostrar, con lo que necesita además de su [def]. */
@@ -98,13 +106,26 @@ data class SeccionCatalogo(
  * Lo que la app sabe de la HC general: la [base] (código, nombre, ficha, examen físico) y las secciones que puede
  * mostrar, en orden de catálogo. [legadas] son secciones que la app tenía antes de los perfiles (diagnósticos, audio,
  * fotos...): no se ofrecen en los perfiles, solo se muestran para leer datos viejos.
+ *
+ * [muestraFueraDelPerfil]: si la consulta muestra al final, en solo lectura, lo cargado en secciones que no están en el perfil
+ * (clínica, RF-22/RF-34 de su spec). Odontología no (spec 107, RF-11).
  */
 data class CatalogoHc(
     val base: EspecialidadDefinition,
     val secciones: List<SeccionCatalogo>,
     val legadas: List<SeccionCatalogo> = emptyList(),
+    val muestraFueraDelPerfil: Boolean = true,
 ) {
     val ids: List<String> get() = secciones.map { it.id }
     fun seccion(id: String): SeccionCatalogo? = secciones.firstOrNull { it.id == id }
     fun legada(id: String): SeccionCatalogo? = legadas.firstOrNull { it.id == id }
+}
+
+/**
+ * Lo que la app sabe mostrar de cada historia clínica con perfiles, por código (spec 106: clínica y odontología), para el
+ * panel del administrador. Envuelto en un tipo propio porque Koin borra los genéricos; el `single<CatalogoHc>` de clínica
+ * sigue registrado aparte.
+ */
+class CatalogosHc(val porHc: Map<String, CatalogoHc>) {
+    operator fun get(codigoHc: String): CatalogoHc? = porHc[codigoHc]
 }

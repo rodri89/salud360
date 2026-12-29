@@ -86,7 +86,8 @@ fun accionesDeEnvio(estado: EstadoEnvioOdontologia?): List<AccionDeEnvio> = when
  * «Reintentar» lo que esperaba una consulta que no se creó vuelve a intentar también su alta (rechazada o descartada), primero.
  */
 fun clavesDeLaAccion(datoId: String, envios: List<EnvioOdontologia>, accion: AccionDeEnvio): List<String> {
-    val delDato = envios.filter { it.datoId == datoId }.sortedBy { it.orden }
+    // Spec 108: una cuota generada va al envío de su «Generar cuotas».
+    val delDato = envios.filter { it.cubre(datoId) }.sortedBy { it.orden }
     // Spec 104 (RF-77): lo que no salió porque la ficha no se creó va con la ficha y las consultas que esperaban de ella.
     val porFicha = delDato.filter { (it.estado as? EstadoEnvioOdontologia.Rechazado)?.motivo == MOTIVO_FICHA_NO_CREADA }
     if (porFicha.isNotEmpty() && (accion == AccionDeEnvio.REINTENTAR || accion == AccionDeEnvio.DESCARTAR)) {

@@ -15,10 +15,13 @@ import com.salud360.core.data.network.hc.BajaConSaldosDto
 import com.salud360.core.data.network.hc.CambioDelPlan
 import com.salud360.core.data.network.hc.HcPacienteFicha
 import com.salud360.core.data.odontologia.AccionDeEnvio
+import com.salud360.core.data.odontologia.Cara
+import com.salud360.core.data.odontologia.OdontogramaPaciente
 import com.salud360.core.data.odontologia.DATO_FICHA
 import com.salud360.core.data.odontologia.IdsFichaPendiente
 import com.salud360.core.data.odontologia.MOTIVO_FICHA_NO_CREADA
 import com.salud360.core.data.odontologia.clavesDeLaAccion
+import com.salud360.core.data.odontologia.claveDeConsultaDeOrtodoncia
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.model.pacientes.PacienteExtra
 import com.salud360.core.data.network.hc.ConsultaOdontologiaWebDto
@@ -53,6 +56,22 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import com.salud360.core.data.network.hc.CuotaWebDto
+import com.salud360.core.data.odontologia.CAMPO_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_DESCRIPCION_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_MEDICACION
+import com.salud360.core.data.odontologia.CAMPO_PAGADO
+import com.salud360.core.data.odontologia.CAMPO_TRATAMIENTO_MEDICO
+import com.salud360.core.data.odontologia.CAMPO_VALOR_CENTAVOS
+import com.salud360.core.data.odontologia.CuotaDelEnvio
+import com.salud360.core.data.odontologia.MOTIVO_WEB_SIN_ESCRITURA
+import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
+import com.salud360.core.data.odontologia.SeccionDeUnaFila
+import com.salud360.core.data.odontologia.TIPO_CUOTA
+import com.salud360.core.data.odontologia.TIPO_EXAMEN_CLINICO
+import com.salud360.core.data.odontologia.TIPO_HISTORIA_MEDICA
+import com.salud360.core.data.odontologia.datosDeGenerar
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -94,6 +113,8 @@ class OdontologiaEnvioTest {
         var ultimoForzar: Boolean? = null
         var ultimaVersion: String? = "-"
         var ultimaConsultaRef: Long? = null
+        /** Spec 105: la consulta de referencia de cada pedido que la lleva, en orden. */
+        val referencias = mutableListOf<Long>()
 
         private fun pedido(que: String, clave: String) {
             pedidos += que
@@ -118,16 +139,19 @@ class OdontologiaEnvioTest {
             ultimoForzar = forzar
             ultimaVersion = version
             ultimaConsultaRef = consultaWebId
+            referencias += consultaWebId
             pedido("alerta $alerta $consultaWebId", clave)
             return AlertaWebDto(2, alerta, descripcion, consultaWebId, "2026-11-22 16:00:00", "2026-11-22 16:00:01", version = "2026-11-22 16:00:01")
         }
 
         override suspend fun guardarOdontograma(clave: String, pacienteWebId: Long, cuadrados: JsonObject, circulos: JsonObject, tiempoEstimado: String, planTratamiento: String, consultaWebId: Long, version: String?, forzar: Boolean): OdontogramaWebDto {
+            referencias += consultaWebId
             pedido("odontograma ${cuadrados.size}", clave)
             return OdontogramaWebDto(3, cuadrados, circulos, tiempoEstimado, planTratamiento, consultaWebId, version = "v2")
         }
 
         override suspend fun agregarPlan(clave: String, pacienteWebId: Long, trabajoRealizar: String, fecha: LocalDate, consultaWebId: Long): PlanWebDto {
+            referencias += consultaWebId
             pedido("plan alta $trabajoRealizar $fecha", clave)
             return PlanWebDto(9, trabajoRealizar, fecha.toString(), false, consultaWebId)
         }
@@ -143,11 +167,13 @@ class OdontologiaEnvioTest {
         }
 
         override suspend fun agregarTrabajo(clave: String, pacienteWebId: Long, fecha: LocalDate, trabajoRealizado: String, debe: String, haber: String, consultaWebId: Long): TrabajoEscritoDto {
+            referencias += consultaWebId
             pedido("trabajo alta $fecha $debe $haber", clave)
             return TrabajoEscritoDto(TrabajoWebDto(34, fecha.toString(), trabajoRealizado, debe, haber, "500.25", consultaWebId), listOf(SaldoWebDto(34, "500.25"), SaldoWebDto(32, "1500.25")))
         }
 
         override suspend fun cambiarTrabajo(clave: String, trabajoWebId: Long, fecha: LocalDate, trabajoRealizado: String, debe: MontoAEnviar, haber: MontoAEnviar, consultaWebId: Long): TrabajoEscritoDto {
+            referencias += consultaWebId
             pedido("trabajo $trabajoWebId ${debe.texto}/${debe.sinTocar} ${haber.texto}/${haber.sinTocar}", clave)
             return TrabajoEscritoDto(TrabajoWebDto(trabajoWebId, fecha.toString(), trabajoRealizado, debe.texto, haber.texto, "1.00", consultaWebId), listOf(SaldoWebDto(trabajoWebId, "1.00")))
         }
@@ -158,6 +184,7 @@ class OdontologiaEnvioTest {
         }
 
         override suspend fun subirRadiografia(clave: String, pacienteWebId: Long, nombre: String, bytes: ByteArray, titulo: String, descripcion: String, consultaWebId: Long): RadiografiaWebDto {
+            referencias += consultaWebId
             pedido("radiografia $nombre ${bytes.size}", clave)
             return RadiografiaWebDto(5, titulo, descripcion, nombre, true, consultaWebId, "2026-11-22 16:00:00", "2026-11-22 16:00:00")
         }
@@ -165,6 +192,50 @@ class OdontologiaEnvioTest {
         override suspend fun borrarRadiografia(clave: String, radiografiaWebId: Long): Long {
             pedido("radiografia baja $radiografiaWebId", clave)
             return radiografiaWebId
+        }
+
+        // Spec 108: la web devuelve lo guardado con la forma de la lectura (la sección con id 11; cuotas nuevas desde el 61 o el 71).
+        override suspend fun guardarSeccionDeUnaFila(clave: String, seccion: SeccionDeUnaFila, pacienteWebId: Long, datos: Map<String, String>, consultaWebId: Long): JsonObject {
+            referencias += consultaWebId
+            pedido("seccion ${seccion.name} $pacienteWebId $datos", clave)
+            return JsonObject(
+                mapOf("sin_cargar" to JsonPrimitive(false), "id" to JsonPrimitive(11), "consulta_id" to JsonPrimitive(consultaWebId)) +
+                    datos.mapValues { (k, v) -> if (k in seccion.casillas) JsonPrimitive(v == "1") else JsonPrimitive(v) },
+            )
+        }
+
+        /** Las cuotas de la web: un cambio pisa solo los campos enviados. */
+        private val cuotasWeb = mutableMapOf<Long, CuotaWebDto>()
+
+        private fun cuotaWeb(id: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto {
+            val antes = cuotasWeb[id] ?: CuotaWebDto(id, "Cuota inicial 1", "1500.00", fecha = "2026-12-01")
+            return CuotaWebDto(
+                id, campos["cuota"] ?: antes.cuota, campos["valor"] ?: antes.valor, campos["descripcion"] ?: antes.descripcion ?: "",
+                campos["extra"] ?: antes.extra ?: "", campos["fecha"] ?: antes.fecha, campos["pagado"]?.let { it == "1" } ?: antes.pagado, consultaWebId,
+            ).also { cuotasWeb[id] = it }
+        }
+
+        override suspend fun agregarCuota(clave: String, pacienteWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto {
+            referencias += consultaWebId
+            pedido("cuota alta ${campos["cuota"]} ${campos["valor"]}", clave)
+            return cuotaWeb(61, campos, consultaWebId)
+        }
+
+        override suspend fun generarCuotas(clave: String, pacienteWebId: Long, cuotas: List<Map<String, String>>, consultaWebId: Long): List<CuotaWebDto> {
+            referencias += consultaWebId
+            pedido("cuotas generar ${cuotas.map { it["cuota"] }}", clave)
+            return cuotas.mapIndexed { i, c -> cuotaWeb(71L + i, c, consultaWebId) }
+        }
+
+        override suspend fun cambiarCuota(clave: String, cuotaWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto {
+            referencias += consultaWebId
+            pedido("cuota $cuotaWebId $campos", clave)
+            return cuotaWeb(cuotaWebId, campos, consultaWebId)
+        }
+
+        override suspend fun borrarCuota(clave: String, cuotaWebId: Long): Long {
+            pedido("cuota baja $cuotaWebId", clave)
+            return cuotaWebId
         }
     }
 
@@ -746,5 +817,253 @@ class OdontologiaEnvioTest {
         m.enviar(paciente, conPermisos = true)
         m.enviar(absorbido, conPermisos = true)
         assertEquals(listOf("consulta 7", "alerta si 45"), api.pedidos, "no se manda dos veces")
+    }
+
+    // ---------- Spec 105 (T7, RF-7, RF-9, RF-23): una consulta de ortodoncia como referencia ----------
+
+    private val ortodoncia = "odw-c50"
+
+    /** Una consulta de ortodoncia (tipo 1) del médico traída de la web, con su marca, como la deja la lectura (T4). */
+    private suspend fun conConsultaDeOrtodoncia() {
+        preparar()
+        consultaDe(ortodoncia, medico)
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(paciente, OdontologiaRepository.ESPECIALIDAD, claveDeConsultaDeOrtodoncia(ortodoncia), "1").toRow(1, dirty = false))
+    }
+
+    private val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3)
+
+    /** Lo que el médico carga desde la consulta de ortodoncia en las cinco secciones de la 104. */
+    private suspend fun cargarDesdeOrtodoncia(repo: OdontologiaRepository) {
+        repo.guardarAlerta(paciente, ortodoncia, AlertaMedica(true, "Penicilina"))
+        repo.guardarOdontograma(paciente, ortodoncia, OdontogramaPaciente(tiempoEstimado = "18 meses").cambiarPieza(16) { it.tocarCara(Cara.CENTRO) })
+        repo.agregarTrabajoPlan(paciente, ortodoncia, hoyC3, "Brackets")
+        repo.agregarTrabajoRealizado(paciente, ortodoncia, hoyC3, "Cuota", debe = 0, haber = 30_000)
+        repo.agregarRadiografia(paciente, ortodoncia, "Tele", "", "tele.png", png, hoyC3).getOrThrow()
+    }
+
+    @Test
+    fun desde_una_consulta_de_ortodoncia_cada_seccion_sale_con_esa_consulta_y_se_confirma_como_siempre() = runTest {
+        conConsultaDeOrtodoncia()
+        val repo = repoDeLaApp()
+        val m = motorDe { medico }
+        cargarDesdeOrtodoncia(repo)
+        m.enviar(paciente)
+        assertEquals(listOf("alerta si 50", "odontograma 52", "plan alta Brackets 2026-12-05", "trabajo alta 2026-12-05 0.00 300.00", "radiografia tele.png 11"), api.pedidos)
+        assertEquals(List(5) { 50L }, api.referencias, "la web recibe la consulta de ortodoncia como referencia")
+        assertTrue(cola.envios(paciente).isEmpty(), "todo confirmado")
+        // Confirmado como en la 104: lo de la web cuelga de la consulta de ortodoncia y el trabajo es del médico de esa consulta.
+        assertEquals(ortodoncia, hq.registroPorId(IdsOdontologiaWeb.alerta(ficha)).lista { it.toModel() }.single().consultaId)
+        assertEquals(ortodoncia, hq.registroPorId(IdsOdontologiaWeb.plan(9)).lista { it.toModel() }.single().consultaId)
+        val t = hq.registroPorId(IdsOdontologiaWeb.trabajo(34)).lista { it.toModel() }.single()
+        assertEquals(Triple(ortodoncia, "1", medico), Triple(t.consultaId, t.campos[OdontologiaBackend.CAMPO_DEL_MEDICO], t.campos[OdontologiaBackend.CAMPO_DEL_MEDICO_DE]))
+        // La edición del trabajo desde la consulta de ortodoncia también la lleva (RF-25 de la 104).
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarTrabajoRealizado(IdsOdontologiaWeb.trabajo(34), hoyC3, "Cuota 1", debe = 0, haber = 30_000, consultaId = ortodoncia))
+        m.enviar(paciente)
+        assertEquals(50L, api.referencias.last())
+        assertTrue(hq.registrosDirty().lista { it.id }.isEmpty() && hq.consultasDirty().lista { it.id }.isEmpty(), "nada queda dirty")
+    }
+
+    @Test
+    fun si_la_web_todavia_no_acepta_la_consulta_de_ortodoncia_queda_rechazado_sin_perder_nada() = runTest {
+        // RF-9 / R-2: la lectura de la 105 llegó a producción sin la escritura: la web rechaza la referencia (422 de la 104).
+        conConsultaDeOrtodoncia()
+        val repo = repoDeLaApp()
+        val m = motorDe { medico }
+        cargarDesdeOrtodoncia(repo)
+        val ajena = "La consulta de referencia no es una consulta de odontología de este paciente."
+        repeat(5) { api.fallas.addLast(TobbException(422, "validacion", ajena)) }
+        repeat(5) { m.enviar(paciente) }
+        assertEquals(5, api.pedidos.size, "cada uno se intentó una vez")
+        assertTrue(cola.envios(paciente).all { it.estado == EstadoEnvioOdontologia.Rechazado(ajena) }, "«No se pudo enviar: <motivo de la web>»")
+        advanceTimeBy(3_600_000); runCurrent()
+        assertEquals(5, api.pedidos.size, "un rechazo no se reintenta solo")
+
+        // Nada del dispositivo se perdió: se sigue viendo lo cargado y nada quedó dirty.
+        assertEquals(AlertaMedica(true, "Penicilina"), repo.alerta(paciente))
+        assertEquals("18 meses", repo.odontograma(paciente).tiempoEstimado)
+        assertEquals(listOf("Brackets"), repo.plan(paciente).map { it.texto })
+        assertEquals(listOf("Cuota"), repo.trabajosRealizados(paciente).map { it.trabajo.texto })
+        assertEquals(listOf("Tele"), repo.radiografias(paciente).map { it.titulo })
+        assertTrue(hq.registrosDirty().lista { it.id }.isEmpty() && hq.archivosDirty().lista { it.id }.isEmpty())
+
+        // Con la web ya actualizada: «Reintentar» lo manda con la misma consulta; «Descartar» no manda y oculta el alta.
+        val plan = repo.plan(paciente).single().id
+        clavesDeLaAccion(plan, cola.envios(paciente), AccionDeEnvio.DESCARTAR).forEach { m.descartar(paciente, it) }
+        assertTrue(repo.plan(paciente).isEmpty())
+        cola.envios(paciente).filter { it.estado is EstadoEnvioOdontologia.Rechazado }.forEach { m.reintentar(paciente, it.clave) }
+        assertEquals(List(5) { 50L } + List(4) { 50L }, api.referencias)
+        assertEquals(1, api.pedidos.count { it.startsWith("plan alta") }, "el plan descartado no salió de nuevo")
+        assertEquals(listOf(EstadoEnvioOdontologia.Descartado), cola.envios(paciente).map { it.estado })
+    }
+
+    // ---------- Spec 108 (A3, RF-16, RF-26, RF-28, RF-28b, RF-30): secciones de una fila y cuotas ----------
+
+    private val historia = IdsOdontologiaWeb.historiaMedica(ficha)
+    private val esp = OdontologiaRepository.ESPECIALIDAD
+
+    private fun fila(id: String, tipo: String, campos: Map<String, String>, fecha: LocalDate? = null, consulta: String? = "odw-c40", activo: Boolean = true) =
+        RegistroClinico(id, paciente, consulta, esp, tipo, fecha, campos, activo = activo)
+
+    private suspend fun guardarFila(r: RegistroClinico) = hq.upsertRegistro(r.toRow(1, dirty = false))
+    private suspend fun leerFila(id: String) = hq.registroPorId(id).lista { it.toModel() }.singleOrNull()
+    private suspend fun marcas() = db.pacientesQueries.extrasDePaciente(paciente, esp).lista { it.toModel() }.filter { it.clave.startsWith(OdontologiaBackend.PREFIJO_MARCA) }
+    private suspend fun reemplazo(odp: String) = db.pacientesQueries.extrasDePaciente(paciente, esp).lista { it.toModel() }.firstOrNull { it.clave == PREFIJO_REEMPLAZO + odp }?.valor
+    private suspend fun nadaDirty() = hq.registrosDirty().lista { it.id }.isEmpty() && hq.consultasDirty().lista { it.id }.isEmpty()
+
+    private val datosHistoria = (1..8).associate { "check$it" to if (it == 2) "1" else "0" } + mapOf(CAMPO_TRATAMIENTO_MEDICO to "si", CAMPO_MEDICACION to "")
+
+    private fun cuotaCampos(cuota: String, valor: String = "1500.00") =
+        mapOf("cuota" to cuota, "valor" to valor, "descripcion" to "", "extra" to "", "fecha" to "2026-12-01", "pagado" to "0")
+
+    @Test
+    fun la_historia_medica_sale_entera_con_su_consulta_y_al_confirmarse_queda_lo_que_devolvio_la_web() = runTest {
+        preparar()
+        // La fila de la web, con medicación vieja y «Ya no figura en la web» (la web la había borrado: RF-14 la crea de nuevo).
+        guardarFila(fila(historia, TIPO_HISTORIA_MEDICA, mapOf("check1" to "1", CAMPO_TRATAMIENTO_MEDICO to "Si", CAMPO_MEDICACION to "Aspirina", OdontologiaBackend.CAMPO_FICHA to "7")))
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(paciente, esp, OdontologiaBackend.PREFIJO_MARCA + historia, "2026-12-01").toRow(1, dirty = false))
+        cola.sumar(envio("k-hm", AccionOdontologia.HISTORIA_MEDICA, historia, 1, datos = datosHistoria))
+        motor().enviar(paciente)
+        assertEquals(listOf("seccion HISTORIA_MEDICA 7 $datosHistoria"), api.pedidos)
+        assertEquals(listOf(43L), api.referencias, "con la consulta desde la que se guardó")
+        val r = leerFila(historia)!!
+        assertEquals("0", r.campos["check1"])
+        assertEquals("1", r.campos["check2"])
+        assertEquals("si", r.campos[CAMPO_TRATAMIENTO_MEDICO])
+        assertEquals("", r.campos[CAMPO_MEDICACION], "vacía = vacía: lo devuelto reemplaza la fila entera")
+        assertEquals(Triple("odw-c43", "11", "7"), Triple(r.consultaId, r.remotoId, r.campos[OdontologiaBackend.CAMPO_FICHA]))
+        assertTrue(marcas().isEmpty(), "confirmada, ya figura en la web")
+        assertTrue(cola.envios(paciente).isEmpty())
+        assertTrue(nadaDirty())
+    }
+
+    @Test
+    fun un_examen_sin_fila_en_el_dispositivo_se_crea_con_lo_que_devolvio_la_web() = runTest {
+        preparar()
+        val id = IdsOdontologiaWeb.examenClinico(ficha)
+        val datos = SeccionDeUnaFila.EXAMEN_CLINICO.casillas.associateWith { "0" }
+        cola.sumar(envio("k-ec", AccionOdontologia.EXAMEN_CLINICO, id, 1, datos = datos))
+        motor().enviar(paciente)
+        val r = leerFila(id)!!
+        assertEquals(TIPO_EXAMEN_CLINICO, r.tipo)
+        assertEquals(datos, r.campos - OdontologiaBackend.CAMPO_FICHA, "todo en «no», como la web")
+        assertTrue(nadaDirty())
+    }
+
+    @Test
+    fun con_otro_envio_de_la_misma_seccion_pendiente_se_sigue_viendo_lo_del_dispositivo() = runTest {
+        // RF-30: el primero (ya salido) se confirma; el segundo se rechaza: la fila sigue con lo último cargado en el dispositivo.
+        preparar()
+        val enDispositivo = fila(historia, TIPO_HISTORIA_MEDICA, datosHistoria + (CAMPO_MEDICACION to "Ibuprofeno") + (OdontologiaBackend.CAMPO_FICHA to "7"))
+        guardarFila(enDispositivo)
+        cola.guardar(envio("k1", AccionOdontologia.HISTORIA_MEDICA, historia, 1, datos = datosHistoria).copy(estado = EstadoEnvioOdontologia.Enviando, intentos = 1))
+        cola.guardar(envio("k2", AccionOdontologia.HISTORIA_MEDICA, historia, 2, datos = datosHistoria + (CAMPO_MEDICACION to "Ibuprofeno")))
+        api.fallas.addLast(null)
+        api.fallas.addLast(TobbException(422, "validacion", "x"))
+        motor().enviar(paciente)
+        assertEquals(2, api.pedidos.size)
+        assertEquals("Ibuprofeno", leerFila(historia)!!.campos[CAMPO_MEDICACION])
+        assertEquals(listOf("k2"), cola.envios(paciente).map { it.clave })
+    }
+
+    @Test
+    fun una_cuota_nueva_pasa_de_odp_a_odw_con_su_consulta_y_su_cambio_siguiente_va_a_la_cuota_de_la_web() = runTest {
+        preparar()
+        guardarFila(fila("odp-q1", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota adicional", CAMPO_VALOR_CENTAVOS to "150050"), LocalDate(2026, 12, 1), consulta = "odw-c43"))
+        cola.guardar(envio("k1", AccionOdontologia.CUOTA_ALTA, "odp-q1", 1, datos = cuotaCampos("Cuota adicional", "1500.50")).copy(estado = EstadoEnvioOdontologia.Enviando, intentos = 1))
+        cola.guardar(envio("k2", AccionOdontologia.CUOTA_EDITAR, "odp-q1", 2, consulta = "odw-c44", datos = mapOf("pagado" to "1")))
+        motor().enviar(paciente)
+        assertEquals(listOf("cuota alta Cuota adicional 1500.50", "cuota 61 {pagado=1}"), api.pedidos)
+        assertEquals(listOf(43L, 44L), api.referencias, "cada cuota con la consulta desde la que se creó o se cambió")
+        assertNull(leerFila("odp-q1"))
+        assertEquals("odw-q61", reemplazo("odp-q1"), "la pantalla sigue con el odp- (C3)")
+        val r = leerFila("odw-q61")!!
+        assertEquals(TIPO_CUOTA, r.tipo)
+        assertEquals(Triple("150050", "1", "odw-c44"), Triple(r.campos[CAMPO_VALOR_CENTAVOS], r.campos[CAMPO_PAGADO], r.consultaId))
+        assertEquals(LocalDate(2026, 12, 1), r.fecha)
+        assertEquals("7", r.campos[OdontologiaBackend.CAMPO_FICHA])
+        assertTrue(cola.envios(paciente).isEmpty())
+        assertTrue(nadaDirty())
+    }
+
+    @Test
+    fun generar_manda_todas_las_cuotas_en_un_pedido_y_cada_una_pasa_a_su_cuota_de_la_web() = runTest {
+        preparar()
+        guardarFila(fila("odp-q1", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota inicial 1", CAMPO_VALOR_CENTAVOS to "150000"), LocalDate(2026, 12, 1)))
+        guardarFila(fila("odp-q2", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota mensual 1", CAMPO_VALOR_CENTAVOS to "50000"), LocalDate(2026, 12, 1)))
+        val cuotas = listOf(CuotaDelEnvio("odp-q1", cuotaCampos("Cuota inicial 1")), CuotaDelEnvio("odp-q2", cuotaCampos("Cuota mensual 1", "500.00")))
+        cola.guardar(envio("k-g", AccionOdontologia.CUOTAS_GENERAR, "odp-g1", 1, datos = datosDeGenerar(cuotas)).copy(estado = EstadoEnvioOdontologia.Enviando, intentos = 1))
+        cola.guardar(envio("k-e", AccionOdontologia.CUOTA_EDITAR, "odp-q2", 2, datos = mapOf("descripcion" to "Diciembre")))
+        motor().enviar(paciente)
+        assertEquals(listOf("cuotas generar [Cuota inicial 1, Cuota mensual 1]", "cuota 72 {descripcion=Diciembre}"), api.pedidos)
+        assertEquals(listOf("k-g", "k-e"), api.claves, "un solo envío para todas")
+        assertNull(leerFila("odp-q1"))
+        assertNull(leerFila("odp-q2"))
+        assertEquals(listOf("odw-q71", "odw-q72"), listOf(reemplazo("odp-q1"), reemplazo("odp-q2")))
+        assertEquals("Cuota inicial 1", leerFila("odw-q71")!!.campos[CAMPO_CUOTA])
+        assertEquals("50000", leerFila("odw-q72")!!.campos[CAMPO_VALOR_CENTAVOS])
+        assertEquals("Diciembre", leerFila("odw-q72")!!.campos[CAMPO_DESCRIPCION_CUOTA])
+        assertTrue(cola.envios(paciente).isEmpty())
+        assertTrue(nadaDirty())
+    }
+
+    @Test
+    fun la_baja_confirmada_saca_la_cuota_sin_marca() = runTest {
+        // RF-28b: borrada desde la app, no queda ni con «Ya no figura en la web».
+        preparar()
+        guardarFila(fila("odw-q30", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota mensual 3", OdontologiaBackend.CAMPO_FICHA to "7"), LocalDate(2026, 12, 1)))
+        cola.sumar(envio("k1", AccionOdontologia.CUOTA_BAJA, "odw-q30", 1))
+        motor().enviar(paciente)
+        assertEquals(listOf("cuota baja 30"), api.pedidos)
+        assertNull(leerFila("odw-q30"))
+        assertTrue(marcas().isEmpty())
+        assertTrue(cola.envios(paciente).isEmpty())
+        assertTrue(nadaDirty())
+    }
+
+    @Test
+    fun el_cambio_de_una_cuota_que_la_web_ya_no_tiene_queda_rechazado_y_al_descartar_deja_de_verse_sin_marca() = runTest {
+        // RF-28: «Esa cuota ya no existe en la web», con «Descartar»; no se recrea.
+        preparar()
+        guardarFila(fila("odw-q30", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota mensual 3", OdontologiaBackend.CAMPO_FICHA to "7"), LocalDate(2026, 12, 1)))
+        cola.sumar(envio("k1", AccionOdontologia.CUOTA_EDITAR, "odw-q30", 1, datos = mapOf("pagado" to "1")))
+        api.fallas.addLast(TobbException(404, "no_encontrado", "Esa cuota ya no existe en la web"))
+        val m = motor()
+        m.enviar(paciente)
+        assertEquals(EstadoEnvioOdontologia.Rechazado("Esa cuota ya no existe en la web", yaNoExiste = true), cola.envio(paciente, "k1")!!.estado)
+        assertTrue(leerFila("odw-q30")!!.activo, "hasta que el médico elija, se ve")
+        m.descartar(paciente, "k1")
+        assertEquals(false, leerFila("odw-q30")!!.activo)
+        assertTrue(marcas().isEmpty())
+        assertEquals(1, api.pedidos.size, "no se recrea")
+        assertTrue(nadaDirty())
+    }
+
+    @Test
+    fun una_web_sin_la_108_deja_las_cuotas_en_espera_sin_perder_nada() = runTest {
+        // RF-44: 404 sin código = la web todavía no acepta estos cambios.
+        preparar()
+        guardarFila(fila("odp-q1", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota adicional"), LocalDate(2026, 12, 1)))
+        cola.sumar(envio("k1", AccionOdontologia.CUOTA_ALTA, "odp-q1", 1, datos = cuotaCampos("Cuota adicional")))
+        api.fallas.addLast(TobbException(404, null, "Not Found"))
+        motor().enviar(paciente)
+        assertEquals(EstadoEnvioOdontologia.EnEspera(MOTIVO_WEB_SIN_ESCRITURA, porPermiso = true), cola.envio(paciente, "k1")!!.estado)
+        assertTrue(leerFila("odp-q1")!!.activo)
+    }
+
+    @Test
+    fun descartar_un_generar_rechazado_oculta_sus_cuotas_y_descarta_sus_cambios() = runTest {
+        preparar()
+        guardarFila(fila("odp-q1", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota inicial 1"), LocalDate(2026, 12, 1)))
+        guardarFila(fila("odp-q2", TIPO_CUOTA, mapOf(CAMPO_CUOTA to "Cuota mensual 1"), LocalDate(2026, 12, 1)))
+        val cuotas = listOf(CuotaDelEnvio("odp-q1", cuotaCampos("Cuota inicial 1")), CuotaDelEnvio("odp-q2", cuotaCampos("Cuota mensual 1")))
+        cola.guardar(envio("k-g", AccionOdontologia.CUOTAS_GENERAR, "odp-g1", 1, datos = datosDeGenerar(cuotas)).copy(estado = EstadoEnvioOdontologia.Rechazado("Cuota 2: x"), intentos = 1))
+        cola.guardar(envio("k-e", AccionOdontologia.CUOTA_EDITAR, "odp-q2", 2, datos = mapOf("pagado" to "1")))
+        val m = motor()
+        clavesDeLaAccion("odp-q1", cola.envios(paciente), AccionDeEnvio.DESCARTAR).forEach { m.descartar(paciente, it) }
+        assertEquals(listOf(false, false), listOf(leerFila("odp-q1")!!.activo, leerFila("odp-q2")!!.activo), "la web no las tiene")
+        assertTrue(cola.envios(paciente).all { it.estado == EstadoEnvioOdontologia.Descartado }, "el cambio de una cuota que nunca existió tampoco sale")
+        m.enviar(paciente, conPermisos = true)
+        assertEquals(emptyList(), api.pedidos)
+        assertTrue(nadaDirty())
     }
 }

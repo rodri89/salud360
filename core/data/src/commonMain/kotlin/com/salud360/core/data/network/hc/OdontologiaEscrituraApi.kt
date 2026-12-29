@@ -1,10 +1,13 @@
 package com.salud360.core.data.network.hc
 
 import com.salud360.core.data.odontologia.MontoAEnviar
+import com.salud360.core.data.odontologia.SeccionDeUnaFila
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -13,7 +16,7 @@ import kotlinx.serialization.json.put
  * médico» de `md/API_SALUD360_ODONTOLOGIA.md`. Los ids son los de la web. Cada pedido lleva su clave de envío en
  * `X-Salud360-Clave` (la web lo aplica una sola vez, RF-33) y es **uno**: si falla lanza [TobbException] con su estado, su
  * código y el cuerpo (`409 conflicto` con la `version` de la web, `413 archivo_muy_grande`, `422 validacion` con el texto de
- * la web, `licencia_vencida`, `no_corresponde`, `404 no_encontrado`, o `red` sin conexión), que
+ * la web, `licencia_vencida`, `no_corresponde`, `404 no_encontrado` —«Esa cuota ya no existe en la web» en la 108—, o `red` sin conexión), que
  * clasifica `clasificarErrorOdontologia`. No reintenta: eso es del motor de envío. Es una interfaz para probar sin red.
  */
 interface OdontologiaEscrituraApi {
@@ -97,7 +100,49 @@ interface OdontologiaEscrituraApi {
 
     /** `DELETE radiografias/{id}` (RF-27): borra la fila y el archivo; devuelve el id borrado. */
     suspend fun borrarRadiografia(clave: String, radiografiaWebId: Long): Long
+
+    // ---------- Spec 108: ortodoncia (RF-40, RF-41) ----------
+
+    /**
+     * `PUT pacientes/{id}/historia-medica`, `/examen-clinico` o `/examen-intrabucal` (RF-10, RF-12, RF-13): la [seccion] entera
+     * ([datos] de `historiaParaEnviar` o `examenParaEnviar`); gana lo último, sin versión. Devuelve la sección guardada con la forma
+     * de la lectura (`sin_cargar`, `id`, campos, `consulta_id`, fechas), la que lee `LecturaOrtodoncia`.
+     */
+    suspend fun guardarSeccionDeUnaFila(
+        clave: String,
+        seccion: SeccionDeUnaFila,
+        pacienteWebId: Long,
+        datos: Map<String, String>,
+        consultaWebId: Long,
+    ): JsonObject
+
+    /** `POST pacientes/{id}/plan-pagos` con una cuota (RF-20, RF-26): [campos] de `camposDeCuotaNueva`. */
+    suspend fun agregarCuota(clave: String, pacienteWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto
+
+    /** `POST pacientes/{id}/plan-pagos` con `cuotas` (RF-22, RF-23): todas o ninguna; las devuelve en el orden enviado. */
+    suspend fun generarCuotas(clave: String, pacienteWebId: Long, cuotas: List<Map<String, String>>, consultaWebId: Long): List<CuotaWebDto>
+
+    /** `PUT plan-pagos/{id}` (RF-25): solo los [campos] cambiados (de `camposCambiados`), también `pagado`. */
+    suspend fun cambiarCuota(clave: String, cuotaWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto
+
+    /** `DELETE plan-pagos/{id}` (RF-27): borrado físico; devuelve el id borrado. */
+    suspend fun borrarCuota(clave: String, cuotaWebId: Long): Long
 }
+
+/** Spec 108: la ruta y la clave de la respuesta de cada sección de una fila. */
+private val SeccionDeUnaFila.ruta: String
+    get() = when (this) {
+        SeccionDeUnaFila.HISTORIA_MEDICA -> "historia-medica"
+        SeccionDeUnaFila.EXAMEN_CLINICO -> "examen-clinico"
+        SeccionDeUnaFila.EXAMEN_INTRABUCAL -> "examen-intrabucal"
+    }
+
+private val SeccionDeUnaFila.claveDeRespuesta: String
+    get() = when (this) {
+        SeccionDeUnaFila.HISTORIA_MEDICA -> "historia_medica"
+        SeccionDeUnaFila.EXAMEN_CLINICO -> "examen_clinico"
+        SeccionDeUnaFila.EXAMEN_INTRABUCAL -> "examen_intrabucal"
+    }
 
 /** Un cambio del plan: siempre un solo campo (RF-42). */
 sealed interface CambioDelPlan {
@@ -280,8 +325,50 @@ class OdontologiaEscrituraApiRemota(private val cliente: HcApiClient) : Odontolo
     override suspend fun borrarRadiografia(clave: String, radiografiaWebId: Long): Long =
         cliente.leerTodo(Eliminado.serializer(), cliente.delete("radiografias/$radiografiaWebId", encabezados = clave(clave))).id
 
+    private fun conConsulta(campos: Map<String, String>, consultaWebId: Long) = buildJsonObject {
+        campos.forEach { (k, v) -> put(k, v) }
+        put("consulta_id", consultaWebId)
+    }
+
+    override suspend fun guardarSeccionDeUnaFila(
+        clave: String,
+        seccion: SeccionDeUnaFila,
+        pacienteWebId: Long,
+        datos: Map<String, String>,
+        consultaWebId: Long,
+    ): JsonObject {
+        val r = cliente.put("$PACIENTES/$pacienteWebId/${seccion.ruta}", conConsulta(datos, consultaWebId).toString(), clave(clave))
+        return cliente.leer(JsonObject.serializer(), r, seccion.claveDeRespuesta)
+    }
+
+    override suspend fun agregarCuota(clave: String, pacienteWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto =
+        cliente.leer(
+            CuotaWebDto.serializer(),
+            cliente.post("$PACIENTES/$pacienteWebId/$PLAN_PAGOS", conConsulta(campos, consultaWebId).toString(), clave(clave)),
+            "cuota",
+        )
+
+    override suspend fun generarCuotas(clave: String, pacienteWebId: Long, cuotas: List<Map<String, String>>, consultaWebId: Long): List<CuotaWebDto> {
+        val cuerpo = buildJsonObject {
+            put("cuotas", buildJsonArray { cuotas.forEach { c -> add(buildJsonObject { c.forEach { (k, v) -> put(k, v) } }) } })
+            put("consulta_id", consultaWebId)
+        }
+        return cliente.leer(
+            ListSerializer(CuotaWebDto.serializer()),
+            cliente.post("$PACIENTES/$pacienteWebId/$PLAN_PAGOS", cuerpo.toString(), clave(clave)),
+            "cuotas",
+        )
+    }
+
+    override suspend fun cambiarCuota(clave: String, cuotaWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto =
+        cliente.leer(CuotaWebDto.serializer(), cliente.put("$PLAN_PAGOS/$cuotaWebId", conConsulta(campos, consultaWebId).toString(), clave(clave)), "cuota")
+
+    override suspend fun borrarCuota(clave: String, cuotaWebId: Long): Long =
+        cliente.leerTodo(Eliminado.serializer(), cliente.delete("$PLAN_PAGOS/$cuotaWebId", encabezados = clave(clave))).id
+
     private companion object {
         const val PACIENTES = "pacientes"
+        const val PLAN_PAGOS = "plan-pagos"
         const val ENCABEZADO_CLAVE = "X-Salud360-Clave"
         const val CAMPO_ARCHIVO = "imagen"
     }

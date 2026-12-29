@@ -3,6 +3,8 @@ package com.salud360.core.data.odontologia
 import com.salud360.core.data.network.TobbException
 import com.salud360.core.model.Id
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,6 +24,12 @@ import kotlinx.serialization.json.put
  * todas** cuando hay API de escritura, como pediatría: sin habilitación por sección en la app ni en la web.
  */
 val SECCIONES_ESCRITURA = listOf("alerta", "plan_tratamiento", "trabajo_realizado", "odontograma", "radiografias")
+
+/** Spec 108: las cuatro secciones de ortodoncia que escriben (códigos de sus acciones; `secciones_escritura` del servidor no las informa). */
+val SECCIONES_ESCRITURA_ORTODONCIA = listOf("historia_medica", "examen_clinico", "examen_intrabucal", "plan_pagos")
+
+/** Todas las secciones que escriben con la API de escritura: las cinco de la 104 y las cuatro de ortodoncia (spec 108). */
+val SECCIONES_QUE_ESCRIBEN = SECCIONES_ESCRITURA + SECCIONES_ESCRITURA_ORTODONCIA
 
 /** Cada acción de escritura: su [codigo] es el tipo de envío del servidor y su [seccion], la que tiene que estar habilitada. */
 @Serializable
@@ -46,14 +54,35 @@ enum class AccionOdontologia(val codigo: String, val seccion: String?) {
 
     /** Spec 104 (RF-75b): completar solo los vacíos de la ficha que ya está en la cartera (el mismo pedido de ficha). */
     COMPLETAR_FICHA("completar_ficha", null),
+
+    // Spec 108: las secciones de ortodoncia. Al final: la cola guarda la acción por su nombre.
+
+    /** RF-10, RF-12: las secciones de una fila, enteras (como la alerta, sin versión: gana lo último, DW-108-1). */
+    HISTORIA_MEDICA("historia_medica", "historia_medica"),
+    EXAMEN_CLINICO("examen_clinico", "examen_clinico"),
+    EXAMEN_INTRABUCAL("examen_intrabucal", "examen_intrabucal"),
+
+    /** RF-20: cada acción sobre el plan de pagos es un envío aparte; generar, uno solo con todas las cuotas (D2, [datosDeGenerar]). */
+    CUOTA_ALTA("cuota_alta", "plan_pagos"),
+    CUOTAS_GENERAR("cuotas_generar", "plan_pagos"),
+
+    /** RF-25: solo los campos cambiados (también «Pagado»). */
+    CUOTA_EDITAR("cuota_editar", "plan_pagos"),
+    CUOTA_BAJA("cuota_baja", "plan_pagos"),
     ;
 
-    val esAlta: Boolean get() = this == CONSULTA_ALTA || this == PLAN_ALTA || this == TRABAJO_ALTA || this == RADIOGRAFIA_ALTA
-    val esBaja: Boolean get() = this == PLAN_BAJA || this == TRABAJO_BAJA || this == RADIOGRAFIA_BAJA
+    val esAlta: Boolean
+        get() = this == CONSULTA_ALTA || this == PLAN_ALTA || this == TRABAJO_ALTA || this == RADIOGRAFIA_ALTA || this == CUOTA_ALTA ||
+            this == CUOTAS_GENERAR
+    val esBaja: Boolean get() = this == PLAN_BAJA || this == TRABAJO_BAJA || this == RADIOGRAFIA_BAJA || this == CUOTA_BAJA
 
-    /** Reemplaza al envío anterior de lo mismo si ese todavía no salió: la alerta y el odontograma enteros, un campo del plan, la fila del trabajo. */
+    /**
+     * Reemplaza al envío anterior de lo mismo si ese todavía no salió: la alerta, el odontograma y las secciones de una fila
+     * enteros (RF-15 de la 108), un campo del plan, la fila del trabajo. El cambio de una cuota no: lleva solo sus campos.
+     */
     internal val reemplazable: Boolean
-        get() = this == ALERTA || this == ODONTOGRAMA || this == PLAN_FECHA || this == PLAN_COMPLETADO || this == PLAN_TEXTO || this == TRABAJO_EDITAR
+        get() = this == ALERTA || this == ODONTOGRAMA || this == PLAN_FECHA || this == PLAN_COMPLETADO || this == PLAN_TEXTO || this == TRABAJO_EDITAR ||
+            this == HISTORIA_MEDICA || this == EXAMEN_CLINICO || this == EXAMEN_INTRABUCAL
 }
 
 // ---------- Ids y claves (RF-33, RF-50) ----------
@@ -73,6 +102,12 @@ object IdsOdontologiaPropios {
     fun plan(uuid: String): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}p$uuid"
     fun trabajo(uuid: String): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}t$uuid"
     fun radiografia(uuid: String): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}r$uuid"
+
+    /** Spec 108: una cuota del plan de pagos. */
+    fun cuota(uuid: String): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}q$uuid"
+
+    /** Spec 108: el envío de «Generar cuotas» (no es una fila: sus cuotas van en [cuotasDelEnvio]). */
+    fun generacion(uuid: String): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}g$uuid"
 }
 
 fun esPropioOdontologia(id: Id): Boolean = id.startsWith(PREFIJO_ODONTOLOGIA_PROPIO)
@@ -143,10 +178,34 @@ data class EnvioOdontologia(
      * (se toma el de su consulta). Va en el JSON con valor por defecto: sin migración.
      */
     val medicoId: Id? = null,
+    /**
+     * Spec 108 (A10, RF-15, RF-17b): en las secciones de una fila, la fila del dispositivo como estaba antes de este envío, para
+     * deshacerlo si el médico vuelve a eso antes de que salga. `null` en las demás acciones y en los envíos de antes (sin migración).
+     */
+    val anterior: FilaAnterior? = null,
 ) {
     /** Nunca salió: se puede cambiar o sacar sin que la web lo haya visto. */
     val sinSalir: Boolean get() = estado == EstadoEnvioOdontologia.Pendiente && intentos == 0
+
+    /** A10: se puede sacar de la cola volviendo la fila a [anterior]: tiene la foto y no está saliendo ni resuelto por la web. */
+    val deshacible: Boolean get() = anterior != null && (estado == EstadoEnvioOdontologia.Pendiente || estado is EstadoEnvioOdontologia.EnEspera)
 }
+
+/**
+ * A10: la fila de una sección de una fila antes de un envío. [fila] `null`: no había (sección sin cargar); deshacer la quita.
+ * La fecha va como texto `aaaa-mm-dd`.
+ */
+@Serializable
+data class FilaAnterior(val fila: FotoDeFila? = null)
+
+@Serializable
+data class FotoDeFila(
+    val consultaId: Id? = null,
+    val fecha: String? = null,
+    val campos: Map<String, String> = emptyMap(),
+    val activo: Boolean = true,
+    val remotoId: String = "",
+)
 
 // ---------- Textos (spec 104) ----------
 
@@ -231,7 +290,7 @@ private fun EstadoEnvioOdontologia.peso(): Int = when (this) {
 
 /** El estado que muestra el dato [datoId]: el más importante de sus envíos vigentes; null si no tiene (es lo de la web). */
 fun estadoVisible(datoId: Id, envios: List<EnvioOdontologia>): EstadoEnvioOdontologia? =
-    envios.filter { it.datoId == datoId && it.estado != EstadoEnvioOdontologia.Descartado }.maxByOrNull { it.estado.peso() }?.estado
+    envios.filter { it.cubre(datoId) && it.estado != EstadoEnvioOdontologia.Descartado }.maxByOrNull { it.estado.peso() }?.estado
 
 /** Cuántos envíos del paciente faltan confirmar (para la cabecera); lo descartado no cuenta. */
 fun pendientesDelPaciente(envios: List<EnvioOdontologia>): Int = envios.count { it.estado != EstadoEnvioOdontologia.Descartado }
@@ -245,13 +304,26 @@ fun seDejaPisar(datoId: Id, envios: List<EnvioOdontologia>): Boolean = estadoVis
  * Suma [nuevo] a la [cola] del paciente juntando lo que todavía no salió (lo que salió puede estar aplicado en la web: no se toca):
  * - la baja de una fila del dispositivo cuya alta no salió saca el alta y sus cambios, sin mandar nada;
  * - el cambio de una fila cuya alta no salió se suma a los datos del alta;
- * - un cambio que reemplaza a otro igual que no salió (la alerta, el odontograma, un mismo campo del plan, la fila del trabajo)
- *   le pone sus datos;
+ * - un cambio que reemplaza a otro igual que no salió (la alerta, el odontograma, un mismo campo del plan, la fila del trabajo,
+ *   una sección de una fila de ortodoncia) le pone sus datos;
+ * - spec 108: el cambio de una cuota generada cuyo «Generar cuotas» no salió se suma a esa cuota dentro de él, y su baja la saca
+ *   (con la última, sale el generar entero);
  * - si no, va al final.
  */
-private val SE_JUNTAN_CON_EL_ALTA = setOf(AccionOdontologia.PLAN_TEXTO, AccionOdontologia.PLAN_FECHA, AccionOdontologia.TRABAJO_EDITAR)
+private val SE_JUNTAN_CON_EL_ALTA =
+    setOf(AccionOdontologia.PLAN_TEXTO, AccionOdontologia.PLAN_FECHA, AccionOdontologia.TRABAJO_EDITAR, AccionOdontologia.CUOTA_EDITAR)
 
 fun sumarALaCola(cola: List<EnvioOdontologia>, nuevo: EnvioOdontologia): List<EnvioOdontologia> {
+    // Spec 108: el cambio o la baja de una cuota generada cuyo «Generar» no salió se hace dentro de él.
+    val generarSinSalir = cola.firstOrNull { it.accion == AccionOdontologia.CUOTAS_GENERAR && it.sinSalir && it.cubre(nuevo.datoId) }
+    if (generarSinSalir != null && (nuevo.accion == AccionOdontologia.CUOTA_EDITAR || nuevo.accion == AccionOdontologia.CUOTA_BAJA)) {
+        val cuotas = cuotasDelEnvio(generarSinSalir)
+        val quedan = if (nuevo.accion == AccionOdontologia.CUOTA_BAJA) cuotas.filterNot { it.id == nuevo.datoId }
+        else cuotas.map { if (it.id == nuevo.datoId) it.copy(campos = it.campos + nuevo.datos) else it }
+        val sinLaCuota = if (nuevo.accion == AccionOdontologia.CUOTA_BAJA) cola.filterNot { it.datoId == nuevo.datoId } else cola
+        return if (quedan.isEmpty()) sinLaCuota.filterNot { it === generarSinSalir }
+        else sinLaCuota.map { if (it === generarSinSalir) it.copy(datos = it.datos + datosDeGenerar(quedan)) else it }
+    }
     val altaSinSalir = cola.firstOrNull { it.datoId == nuevo.datoId && it.accion.esAlta && it.sinSalir }
     if (altaSinSalir != null && nuevo.accion.esBaja) return cola.filterNot { it.datoId == nuevo.datoId }
     // C3: solo se junta con el alta lo que el alta manda (texto y fecha del plan, la fila del trabajo); el completado del plan
@@ -265,6 +337,32 @@ fun sumarALaCola(cola: List<EnvioOdontologia>, nuevo: EnvioOdontologia): List<En
     }
     return cola + nuevo
 }
+
+// ---------- Generar cuotas (spec 108, RF-22, D2) ----------
+
+/** El dato del envío de «Generar cuotas» con la lista de cuotas (JSON). */
+const val DATO_CUOTAS = "cuotas"
+
+/** Una cuota de un «Generar cuotas»: su [id] del dispositivo (`odp-q…`) y sus [campos] como los recibe la API ([camposDeCuotaNueva]). */
+@Serializable
+data class CuotaDelEnvio(val id: Id, val campos: Map<String, String>)
+
+private val jsonDeLaCola = Json { ignoreUnknownKeys = true }
+
+/** Los datos del envío de «Generar cuotas»: todas las cuotas, en el orden en que se generaron (la web las devuelve en ese orden). */
+fun datosDeGenerar(cuotas: List<CuotaDelEnvio>): Map<String, String> =
+    mapOf(DATO_CUOTAS to jsonDeLaCola.encodeToString(ListSerializer(CuotaDelEnvio.serializer()), cuotas))
+
+/** Las cuotas de un «Generar cuotas»; vacía en cualquier otra acción. */
+fun cuotasDelEnvio(e: EnvioOdontologia): List<CuotaDelEnvio> {
+    if (e.accion != AccionOdontologia.CUOTAS_GENERAR) return emptyList()
+    val texto = e.datos[DATO_CUOTAS] ?: return emptyList()
+    return runCatching { jsonDeLaCola.decodeFromString(ListSerializer(CuotaDelEnvio.serializer()), texto) }.getOrDefault(emptyList())
+}
+
+/** El envío es del dato [datoId]: el suyo o, en «Generar cuotas», cualquiera de sus cuotas (RF-29: cada una muestra su estado). */
+fun EnvioOdontologia.cubre(datoId: Id): Boolean =
+    this.datoId == datoId || (accion == AccionOdontologia.CUOTAS_GENERAR && cuotasDelEnvio(this).any { it.id == datoId })
 
 /** Lo que sale ahora y lo que queda frenado por su consulta, con el estado que le corresponde (RF-16). */
 data class PlanDeEnvioOdontologia(val aEnviar: List<EnvioOdontologia>, val bloqueados: Map<String, EstadoEnvioOdontologia>)

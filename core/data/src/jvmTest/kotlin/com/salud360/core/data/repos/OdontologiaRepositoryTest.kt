@@ -26,6 +26,13 @@ import com.salud360.core.data.network.hc.PlanWebDto
 import com.salud360.core.data.network.hc.RadiografiaWebDto
 import com.salud360.core.data.network.hc.TrabajoWebDto
 import com.salud360.core.data.odontologia.AusenciasOdontologia
+import com.salud360.core.data.network.hc.CuotaWebDto
+import com.salud360.core.data.network.hc.OrtodonciaWebDto
+import com.salud360.core.data.odontologia.CAMPO_TRATAMIENTO_MEDICO
+import com.salud360.core.data.odontologia.IdsOdontologiaWeb
+import com.salud360.core.data.odontologia.OrtodonciaDelPaciente
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import com.salud360.core.data.odontologia.Cara
 import com.salud360.core.data.odontologia.ResultadoEdicion
 import com.salud360.core.data.odontologia.OdontogramaPaciente
@@ -578,7 +585,7 @@ class OdontologiaRepositoryTest {
     // ---------- Spec 102, T14 (RF-51, RF-52, RF-53): con la lectura de la web, solo lo de la web; lo de la 101, oculto ----------
 
     /** La web de odontología: una ficha (7) con el DNI del paciente y su historia, todo inventado. */
-    private class WebFalsa : OdontologiaApi {
+    private class WebFalsa(var ortodoncia: OrtodonciaWebDto? = null) : OdontologiaApi {
         override suspend fun perfil(): PerfilOdontologiaDto = PerfilOdontologiaDto()
         override suspend fun pagina(desde: Int, limite: Int): PaginaCartera = PaginaCartera(emptyList(), false)
         override suspend fun buscarPorDni(dni: String): List<HcPacienteFicha> = listOf(HcPacienteFicha(id = FICHA, dni = DNI))
@@ -591,6 +598,7 @@ class OdontologiaRepositoryTest {
             trabajoRealizado = listOf(TrabajoWebDto(id = 26, fecha = "2025-10-14", trabajoRealizado = "Trabajo de la web", debe = "1500.50", haber = "0.00")),
             radiografias = listOf(RadiografiaWebDto(id = 9001, titulo = "Placa de la web", nombreOriginal = "placa.png", esImagen = true, createdAt = "2026-11-20 13:00:00")),
             consultas = listOf(ConsultaOdontologiaWebDto(id = 42, estado = "cerrada", activo = 1, fecha = "2026-11-20")),
+            ortodoncia = ortodoncia,
         )
     }
 
@@ -603,7 +611,7 @@ class OdontologiaRepositoryTest {
     }
 
     /** Carga de todo en el dispositivo (101) y, si [traerDeLaWeb], lee la historia de la web con el backend de odontología. */
-    private suspend fun cargarDispositivoYWeb(db: Salud360Db, repo101: OdontologiaRepository, traerDeLaWeb: Boolean = true) {
+    private suspend fun cargarDispositivoYWeb(db: Salud360Db, repo101: OdontologiaRepository, traerDeLaWeb: Boolean = true, web: WebFalsa = WebFalsa()) {
         db.pacientesQueries.upsertPaciente(Paciente(id = paciente, dni = DNI, nombre = "Ana", apellido = "Prueba").toRow(0, dirty = false))
         repo101.guardarAlerta(paciente, consultaA1, AlertaMedica(alerta = true, descripcion = "del dispositivo"))
         repo101.guardarOdontograma(paciente, consultaA1, OdontogramaPaciente(tiempoEstimado = "del dispositivo"))
@@ -611,11 +619,16 @@ class OdontologiaRepositoryTest {
         repo101.agregarTrabajoRealizado(paciente, consultaA1, hoy, "Trabajo del dispositivo", debe = 1000, haber = 0)
         repo101.agregarRadiografia(paciente, consultaA1, "Placa del dispositivo", "", "pano.jpg", JPEG, hoy).getOrThrow()
         if (!traerDeLaWeb) return
+        traerDeLaWeb(db, web)
+    }
+
+    /** Lee la historia de [web] con el backend de odontología, como al abrir la HC. */
+    private suspend fun traerDeLaWeb(db: Salud360Db, web: WebFalsa) {
         val pacientes = PacientesHcRepository(
-            db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(WebFalsa()))), emptyMap(),
+            db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(web))), emptyMap(),
             estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI),
         )
-        OdontologiaBackend(db, WebFalsa(), pacientes).traerConsultas(paciente, medicoA)
+        OdontologiaBackend(db, web, pacientes).traerConsultas(paciente, medicoA)
     }
 
     private fun conLectura(bloque: suspend (Salud360Db, lectura: OdontologiaRepository, delDispositivo: OdontologiaRepository) -> Unit) {
@@ -827,6 +840,82 @@ class OdontologiaRepositoryTest {
         assertEquals(a, lectura.observarAusencias(paciente).first())
         // Sin la lectura no hay marcas que mostrar.
         assertEquals(AusenciasOdontologia(), repo101.ausencias(paciente))
+    }
+
+    // ---------- Spec 105, T8 (RF-31, RF-36 a RF-38b, RF-40): lo de ortodoncia que muestran las tarjetas, solo de la ficha vinculada ----------
+
+    private fun json(texto: String) = Json.parseToJsonElement(texto).jsonObject
+
+    /** El bloque `ortodoncia` de la ficha 7, inventado: historia médica e intrabucal con fila, examen clínico sin cargar, dos cuotas. */
+    private fun bloque(historia: String = """{"sin_cargar":false,"id":11,"check1":true,"check2":false,"tratamiento_medico":"si","comentario_historia_medica":"Ninguna"}""") =
+        OrtodonciaWebDto(
+            historiaMedica = json(historia),
+            examenClinico = json("""{"sin_cargar":true}"""),
+            examenIntrabucal = json("""{"sin_cargar":false,"id":13,"encias_normal":1,"encias_edematosa":0}"""),
+            planPagos = listOf(
+                CuotaWebDto(id = 8, cuota = "2", valor = "100.00", fecha = "2026-04-01"),
+                CuotaWebDto(id = 7, cuota = "1", valor = "15000.50", fecha = "2026-03-01", pagado = true),
+            ),
+        )
+
+    @Test
+    fun con_el_bloque_las_tarjetas_leen_lo_de_ortodoncia_de_la_ficha() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101, web = WebFalsa(bloque()))
+        val o = lectura.observarOrtodoncia(paciente).first()
+        assertTrue(o.llegoElBloque)
+        assertEquals(IdsOdontologiaWeb.historiaMedica(FICHA), o.historiaMedica?.id)
+        assertEquals("1", o.historiaMedica!!.campos["check1"])
+        assertEquals("si", o.historiaMedica!!.campos[CAMPO_TRATAMIENTO_MEDICO])
+        assertNull(o.examenClinico, "sin cargar: no hay fila (RF-36)")
+        assertEquals(IdsOdontologiaWeb.examenIntrabucal(FICHA), o.examenIntrabucal?.id)
+        assertEquals(setOf(IdsOdontologiaWeb.cuota(7), IdsOdontologiaWeb.cuota(8)), o.cuotas.map { it.id }.toSet())
+        assertEquals(AusenciasOdontologia(), o.ausencias)
+        // Leer no escribe ni deja nada para enviar.
+        assertTrue(db.sucias().isEmpty())
+    }
+
+    @Test
+    fun sin_bloque_no_llego_nunca_y_las_tarjetas_no_tienen_datos() = conLectura { db, lectura, repo101 ->
+        // Servidor viejo (RF-36b): la historia sin `ortodoncia`.
+        cargarDispositivoYWeb(db, repo101)
+        assertEquals(OrtodonciaDelPaciente(), lectura.observarOrtodoncia(paciente).first())
+    }
+
+    @Test
+    fun lo_que_la_web_deja_de_mandar_se_sigue_viendo_con_su_marca() = conLectura { db, lectura, repo101 ->
+        val web = WebFalsa(bloque())
+        cargarDispositivoYWeb(db, repo101, web = web)
+        // La historia médica pasa a «sin cargar» y el plan se regenera con una cuota menos (RF-38, RF-38b).
+        web.ortodoncia = bloque(historia = """{"sin_cargar":true}""").let { it.copy(planPagos = it.planPagos.filter { c -> c.id == 7L }) }
+        traerDeLaWeb(db, web)
+        val o = lectura.observarOrtodoncia(paciente).first()
+        assertEquals("1", o.historiaMedica!!.campos["check1"], "los últimos datos traídos")
+        assertTrue(o.ausencias.fila(o.historiaMedica!!.id))
+        assertEquals(setOf(IdsOdontologiaWeb.cuota(7), IdsOdontologiaWeb.cuota(8)), o.cuotas.map { it.id }.toSet())
+        assertTrue(o.ausencias.fila(IdsOdontologiaWeb.cuota(8)))
+        assertFalse(o.ausencias.fila(IdsOdontologiaWeb.cuota(7)))
+        // Y después llega una historia sin bloque (servidor viejo): nada se marca ni se desmarca, sigue lo último traído.
+        web.ortodoncia = null
+        traerDeLaWeb(db, web)
+        assertEquals(o, lectura.observarOrtodoncia(paciente).first())
+    }
+
+    @Test
+    fun lo_de_ortodoncia_de_otra_ficha_no_se_muestra() = conLectura { db, lectura, repo101 ->
+        cargarDispositivoYWeb(db, repo101, web = WebFalsa(bloque()))
+        db.pacientesQueries.upsertPacienteExtra(
+            PacienteExtra(paciente, OdontologiaRepository.ESPECIALIDAD, PacientesHcRepository.EXTRA_HC_PACIENTE_ID, "8").toRow(1, dirty = false),
+        )
+        // Ni las filas ni «el bloque llegó» de la ficha 7 valen para la 8.
+        assertEquals(OrtodonciaDelPaciente(), lectura.observarOrtodoncia(paciente).first())
+        assertTrue(db.historiaClinicaQueries.registroPorId(IdsOdontologiaWeb.historiaMedica(FICHA)).uno { it } != null, "no se borra")
+    }
+
+    @Test
+    fun sin_la_lectura_de_la_web_no_hay_nada_de_ortodoncia() = conLectura { db, _, repo101 ->
+        // Sin URL de odontología las secciones nuevas no existen (definición fija de la 101).
+        cargarDispositivoYWeb(db, repo101, web = WebFalsa(bloque()))
+        assertEquals(OrtodonciaDelPaciente(), repo101.observarOrtodoncia(paciente).first())
     }
 
     // ---------- Spec 102, T16 (RF-45 a RF-47b): las radiografías de la web se bajan al mostrarlas y quedan guardadas ----------

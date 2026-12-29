@@ -55,7 +55,9 @@ class OdontologiaDefinicionTest {
 
     @Test
     fun cada_seccion_tiene_su_renderer_registrado() {
-        assertEquals(def.secciones.map { it.renderKey!! }.toSet(), odontologiaContribution.renderers.keys)
+        // Las de la definición fija y, desde la 105 (T8), las cuatro de ortodoncia del catálogo: una por sección, ninguna de más.
+        assertTrue(odontologiaContribution.renderers.keys.containsAll(def.secciones.map { it.renderKey!! }))
+        assertEquals(catalogoHcOdontologia.secciones.map { it.def.renderKey!! }.toSet(), odontologiaContribution.renderers.keys)
     }
 
     @Test
@@ -75,8 +77,9 @@ class OdontologiaDefinicionTest {
     }
 
     @Test
-    fun sin_catalogo_de_perfiles_ni_datos_de_otras_hc() {
-        assertNull(odontologiaContribution.catalogo)
+    fun con_su_catalogo_de_perfiles_y_sin_datos_de_otras_hc() {
+        // Spec 107 (T3): el catálogo de perfiles es el suyo (antes, ninguno); sin URL igual queda la definición fija.
+        assertSame(catalogoHcOdontologia, odontologiaContribution.catalogo)
         assertTrue(def.antecedentes.isEmpty())
         assertTrue(def.laboratorios.isEmpty())
         assertTrue(def.registros.isEmpty())
