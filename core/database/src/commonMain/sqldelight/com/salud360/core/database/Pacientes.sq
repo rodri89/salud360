@@ -178,6 +178,7 @@ UNION SELECT c.paciente_id, c.especialidad FROM seccion_valor s JOIN consulta c 
 UNION SELECT c.paciente_id, c.especialidad FROM examen_fisico e JOIN consulta c ON c.id = e.consulta_id WHERE e.dirty = 1
 UNION SELECT paciente_id, especialidad FROM antecedente WHERE dirty = 1
 UNION SELECT paciente_id, especialidad FROM registro_clinico WHERE dirty = 1
+UNION SELECT paciente_id, especialidad FROM ficha_antecedente WHERE dirty = 1 AND deleted = 0
 UNION SELECT paciente_id, especialidad FROM laboratorio WHERE dirty = 1
 UNION SELECT a.paciente_id, coalesce(c.especialidad, r.especialidad, '') FROM archivo a
   LEFT JOIN consulta c ON c.id = a.consulta_id LEFT JOIN registro_clinico r ON r.id = a.registro_id WHERE a.dirty = 1
@@ -203,6 +204,8 @@ WHERE u.especialidad = 'salud360' AND u.clave = 'unido_a' AND u.deleted = 0 AND 
     UNION ALL SELECT paciente_id FROM archivo
     UNION ALL SELECT paciente_id FROM pendiente
     UNION ALL SELECT paciente_id FROM vacuna_aplicada
+    UNION ALL SELECT paciente_id FROM ficha_antecedente
+    UNION ALL SELECT paciente_id FROM aviso_para_copiar
     UNION ALL SELECT e.paciente_id FROM paciente_extra e
       JOIN paciente_extra m ON m.paciente_id = e.paciente_id AND m.especialidad = 'salud360' AND m.clave = 'unido_a'
       WHERE e.updated_at > m.updated_at AND (e.especialidad <> 'salud360' OR e.clave NOT IN ('unido_a', 'gemela_de'))

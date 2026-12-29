@@ -41,6 +41,41 @@ data class HistoriaOdontologiaDto(
     @SerialName("trabajo_realizado") val trabajoRealizado: List<TrabajoWebDto>,
     val radiografias: List<RadiografiaWebDto>,
     val consultas: List<ConsultaOdontologiaWebDto>,
+    /** Spec 105 (RF-2, RF-3): las secciones de ortodoncia; `null` = servidor anterior a la 105 («sin bloque»: no se marca ni borra nada). */
+    val ortodoncia: OrtodonciaWebDto? = null,
+)
+
+/**
+ * Spec 105: el bloque `ortodoncia` de la historia, por paciente. Las tres secciones de una fila llegan como objeto (`{"sin_cargar":
+ * true}` si la web no tiene fila; con fila, `sin_cargar: false`, `id`, las columnas de la web tal cual —booleanas, más
+ * `tratamiento_medico` y `comentario_historia_medica` en la historia médica—, `consulta_id` y las fechas): las lee
+ * `LecturaOrtodoncia`. Las cuatro claves son obligatorias, como las listas de la historia.
+ */
+@Serializable
+data class OrtodonciaWebDto(
+    @SerialName("historia_medica") val historiaMedica: JsonObject,
+    @SerialName("examen_clinico") val examenClinico: JsonObject,
+    @SerialName("examen_intrabucal") val examenIntrabucal: JsonObject,
+    /** Todas las cuotas del paciente (orden de la web: fecha e id); vacía = sin cuotas. */
+    @SerialName("plan_pagos") val planPagos: List<CuotaWebDto>,
+)
+
+/**
+ * Una cuota de `plan_pagos`: [valor] como texto con dos decimales y su signo (RF-4); la web manda los textos vacíos o `null` como
+ * `""`. [descripcion] y [extra] `null` = la clave no vino (spec 108 RF-16b: no vacía lo ya traído).
+ */
+@Serializable
+data class CuotaWebDto(
+    val id: Long,
+    val cuota: String = "",
+    val valor: String = "0.00",
+    val descripcion: String? = null,
+    val extra: String? = null,
+    val fecha: String? = null,
+    val pagado: Boolean = false,
+    @SerialName("consulta_id") val consultaId: Long? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
 )
 
 /** `alerta_medica`: una por paciente; [alerta] como la guarda la web («si» / «no»). */
@@ -154,6 +189,8 @@ data class ConsultaOdontologiaWebDto(
     val activo: Int = 1,
     val fecha: String? = null,
     val creada: String? = null,
+    /** Spec 105: el tipo de la web (5 odontología general, 1 ortodoncia); `null` = servidor anterior a la 105. */
+    val tipo: Int? = null,
 )
 
 /**

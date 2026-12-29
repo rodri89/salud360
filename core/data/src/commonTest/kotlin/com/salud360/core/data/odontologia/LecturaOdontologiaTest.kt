@@ -1,7 +1,10 @@
 package com.salud360.core.data.odontologia
 
 import com.salud360.core.data.hcgeneral.esIdDeLaWeb
+import com.salud360.core.data.repos.PacientesHcRepository
+import com.salud360.core.model.hc.Consulta
 import com.salud360.core.model.hc.EstadoConsulta
+import com.salud360.core.model.pacientes.PacienteExtra
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlin.test.Test
@@ -165,5 +168,63 @@ class LecturaOdontologiaTest {
         assertEquals(LocalDate(2026, 11, 20), c.fecha)
         assertEquals(LocalDateTime(2026, 11, 20, 23, 30, 0), c.creada)
         assertFalse(consultaWebLeida(36, "cerrada", 1, "2025-10-14", null).enCurso)
+    }
+
+    // ---------- Spec 105 (RF-20): la lista con los dos tipos y la marca «Ortodoncia» ----------
+
+    private fun consulta(id: String, fecha: LocalDate, estado: EstadoConsulta = EstadoConsulta.CERRADA, medicoId: String = "m1") =
+        Consulta(id, "p1", medicoId, "odontologia", "consulta", fecha, estado, remotoId = if (id.startsWith("odw-c")) id.removePrefix("odw-c") else "")
+
+    private fun extra(clave: String, valor: String = "1") = PacienteExtra("p1", "odontologia", clave, valor)
+
+    private val vinculado = listOf(extra(PacientesHcRepository.EXTRA_HC_PACIENTE_ID, "7"))
+
+    @Test
+    fun las_de_ortodoncia_se_listan_junto_con_las_generales_por_fecha_con_su_marca() {
+        val consultas = listOf(
+            consulta("odw-c36", LocalDate(2025, 10, 14)),
+            consulta("odw-c90", LocalDate(2026, 11, 20), EstadoConsulta.ABIERTA),
+            consulta("odw-c43", LocalDate(2026, 11, 20)),
+            consulta("odw-c91", LocalDate(2026, 1, 5)),
+        )
+        val extras = vinculado + extra(claveDeConsultaDeOrtodoncia("odw-c90")) + extra(claveDeConsultaDeOrtodoncia("odw-c91"))
+        val filas = listaDeConsultasDeOdontologia(consultas, "m1", extras)
+        assertEquals(listOf("odw-c90", "odw-c43", "odw-c91", "odw-c36"), filas.map { it.consulta.id }, "a igual fecha, la creada después")
+        assertEquals(
+            listOf(listOf(ETIQUETA_ORTODONCIA, ETIQUETA_EN_CURSO), emptyList(), listOf(ETIQUETA_ORTODONCIA), emptyList()),
+            filas.map { it.etiquetas },
+        )
+        assertEquals("Ortodoncia", ETIQUETA_ORTODONCIA)
+    }
+
+    @Test
+    fun la_de_ortodoncia_de_otro_medico_o_anulada_no_se_lista() {
+        val consultas = listOf(
+            consulta("odw-c90", LocalDate(2026, 11, 20), medicoId = "otro"),
+            consulta("odw-c91", LocalDate(2026, 11, 21), EstadoConsulta.ANULADA),
+            consulta("odw-c92", LocalDate(2026, 11, 19)),
+        )
+        val extras = vinculado + listOf("odw-c90", "odw-c91", "odw-c92").map { extra(claveDeConsultaDeOrtodoncia(it)) }
+        assertEquals(listOf("odw-c92"), listaDeConsultasDeOdontologia(consultas, "m1", extras).map { it.consulta.id })
+    }
+
+    @Test
+    fun la_de_ortodoncia_que_ya_no_figura_lleva_las_dos_marcas_y_sin_marca_es_general() {
+        val consultas = listOf(consulta("odw-c90", LocalDate(2026, 11, 20)), consulta("odw-c43", LocalDate(2026, 11, 19)))
+        val extras = vinculado + extra(claveDeConsultaDeOrtodoncia("odw-c90")) + extra("odo_ausente_odw-c90", "2026-11-21") +
+            extra(claveDeConsultaDeOrtodoncia("odw-c43")).copy(especialidad = "clinica")
+        assertEquals(
+            listOf(listOf(ETIQUETA_ORTODONCIA, "Ya no figura en la web"), emptyList()),
+            listaDeConsultasDeOdontologia(consultas, "m1", extras).map { it.etiquetas },
+            "la marca de otra HC no cuenta",
+        )
+    }
+
+    @Test
+    fun la_creada_desde_la_app_va_primero_y_nunca_es_de_ortodoncia() {
+        val consultas = listOf(consulta("odw-c90", LocalDate(2026, 11, 20)), consulta("odp-cabc", LocalDate(2026, 11, 20)))
+        val filas = listaDeConsultasDeOdontologia(consultas, "m1", vinculado + extra(claveDeConsultaDeOrtodoncia("odw-c90")))
+        assertEquals(listOf("odp-cabc", "odw-c90"), filas.map { it.consulta.id })
+        assertEquals(listOf(listOf(TEXTO_FALTA_ENVIAR_CONSULTA), listOf(ETIQUETA_ORTODONCIA)), filas.map { it.etiquetas })
     }
 }

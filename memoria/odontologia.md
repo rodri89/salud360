@@ -1,5 +1,5 @@
 # Memoria — Odontología (odontologia)
-Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
+Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-12-15
 
 ## Estado
 - Spec 101 (pantallas, guardado local) aprobada el 2026-11-19; plan y tareas (T1–T17, etapas E1–E6) aprobados el mismo día.
@@ -935,3 +935,338 @@ Rama: hc_odontologia · Specs: 1xx · Última actualización: 2026-11-20
   aplicar el parche. HTTP 50/50 contra `hc_clinica`; restauración exacta. Producción: `/tmp/clinica-prod-008/`. Copia vuelta a
   `main`. `hc_clinica.sql` (volcado) está trackeado en ese repo.
 - Siguiente: T23 (integración), prueba manual de T14, API de pediatría (unir con origin) y API de clínica (falta su código).
+
+## Specs 106 → 107 → 105 (perfiles HC de odontología y secciones nuevas)
+- Spec, plan y tareas de las tres aprobados por el usuario el 2026-12-10. Orden: 106 → 107 → 105.
+- 106 T1 hecha (2026-12-10): copia A (`salud360-api`) ignora `/database/*.sql` (commit local `14e1f81`, solo `.gitignore`,
+  sin push); el volcado de `database/` queda sin seguir y sin abrir. No borrarlo ni moverlo.
+- 106 T2 hecha (2026-12-10): commit local `f1c2cd5` en `salud360-api` (sin push). Migración
+  `2026_12_10_000000_create_salud360_perfiles_tables.php` (4 tablas, sin FK; aplicada sola con `--path` en `hc_odontologia`,
+  batch 18, vacías; para producción va también sola con `--path`). `PerfilesReglas`: `catalogo` (9 ids `odo_*`; nuevos
+  `odo_historia_medica`, `odo_examen_clinico`, `odo_examen_intrabucal`, `odo_plan_pagos`), `iniciales`/`seccionesDelInicial`,
+  `inicialDelPerfilWeb`, `validar` (campos del 422 de clínica, `pestanias.0.secciones.N.*`; más de una pestaña = error),
+  `seccionesAGuardar`, `perfilParaLaApi` (una pestaña «Consulta», `consulta` true), `nombreCopia` «Copia de X (2)» (como la
+  app, no «X 2» del plan), `nombreLibre`, `debeAsignar` (NADA/ASIGNAR/SIN_PERFIL), `asignacionesDeCarga` (null = marca sin
+  perfil), `vinculosDelNumero`, `clave`. Test 36; Unit 480 / 799. Foto con `/tmp/odo-106-t2/foto.sh` (se pierde).
+  Ojo: `OdontologiaEnvioTest.el_trabajo_recien_agregado…` falló una vez con `UncaughtExceptionsBeforeTest` (excepción de otro
+  test con `runTest`), verde al repetir: posible test inestable.
+- 106 T3 hecha (2026-12-10): commit local `c1cf808` en `salud360-api` (sin push). `PerfilesController` + `PerfilesService` +
+  `PerfilesAdminReglas` (test `Salud360PerfilesRutasTest` 29; Unit 509 / 852). Rutas admin: `config/catalogo`,
+  `config/perfiles` (GET/POST), `config/perfiles/{id}` (GET/PUT/DELETE), `config/asignaciones` (GET),
+  `config/asignaciones/{n}` (PUT); médico: `GET config` (`{perfil}` o null; todavía sin asignación automática: T4).
+  Diferencias con clínica: `PUT asignaciones` con null **no borra la fila** (queda sin perfil, origen `admin` = marca, RF-46);
+  números duplicados salen no vinculados con `motivo: medico_duplicado`; 404 `no_encontrado`; número inválido 422 campo
+  `medico_id_tobb`. Curl 46/46 con `/tmp/odo-106-t3/{tokens.php,http.sh,restaurar.sh}` (se pierden al reiniciar).
+  Ojo: las sesiones de los tokens quedan en `storage/framework/cache/data` (CACHE_DRIVER=file): borrar las de la prueba.
+- 106 T4 hecha (2026-12-10): commit local `87ffa12` en `salud360-api` (sin push). `PerfilesAutomaticosService`
+  (carga inicial una vez por base + asignación automática solo sin fila, ambas con `insertOrIgnore`) llamado por el
+  middleware `salud360` solo con el pedido ya autorizado, también en rutas del admin (la carga corre en el primer pedido
+  de cualquiera). Error de base → log, el pedido sigue; sin carga no se asigna. Test `Salud360PerfilesAutomaticosTest` 22
+  con SQLite en memoria (primer test de A con base; no toca MySQL); Unit 531 / 929. Curl 27/27 + fase 2 con
+  `/tmp/odo-106-t4/{http.sh,http2.sh,restaurar.sh,foto.sh,my.cnf}` (se pierden). La copia local quedó **sin** la carga
+  (marca borrada): la hace el primer pedido autorizado de la prueba manual. `md/API_SALUD360_ODONTOLOGIA.md` con
+  «Perfiles HC». Ojo: los archivos de caché quedan en directorios de dos niveles; quedaron directorios vacíos (no se
+  sabe cuáles eran previos, inofensivos).
+- 106 T5 hecha (2026-12-10, sin commit): `PerfilesHcRepository` gana `codigoHc` y `nombreHc` (con valores por defecto de
+  clínica: nada cambia para ella) y el envoltorio `PerfilesHcRepos(porHc)` (mismo archivo), registrado en `DataModule`
+  solo con las HC con URL; el de clínica es la misma instancia del `single { PerfilesHcRepository }` (lo siguen pidiendo
+  `AdminViewModel` y `PerfilesHcViewModel`). `PerfilesHcReposTest` 6; `core:data` 3321 / 0; clínica 38 / 0.
+- 106 T6 hecha (2026-12-10, sin commit): `validarPerfil(..., reglas)` con `ReglasPerfilClinica` (por defecto) y
+  `ReglasPerfilOdontologia` (una pestaña «Consulta» que no se valida ni edita, secciones solo en Consulta, textos de la web;
+  `editaPestanias`, `eligeTipos`, `perfilVacio()` para el editor). `medicosParaAsignar(..., codigoHc)`. `hcgeneral/PanelPerfiles.kt`:
+  `historiasDelPanel`, `etiquetaDeHcDelPanel`, `reglasDePerfil`, `textoPerfilWeb`, `avisoDeAlta` (`AsignacionDelAlta`,
+  `AvisoDeAlta`; solo clínica = textos de siempre; el VM pasa «turnos no devolvió su número de médico» como `Fallida`).
+  Tests 13 + 14; `core:data` 3348 / 0 (la inestable de `OdontologiaEnvioTest` falló otra vez una vez y pasó al repetir);
+  clínica 38 / 0. Pendiente para T7: el motivo `medico_duplicado` de `config/asignaciones` no está en `AsignacionPerfil`.
+- 106 T7 hecha (2026-12-10, sin commit): panel por HC. `CatalogosHc` (core/model) en `AppDi.kt` con `catalogoHcOdontologia`
+  (5 secciones de la 101; las 4 de la 105 = «Requiere actualizar la app» hasta que se programen: la 105/107 las suman ahí).
+  `PerfilesHcViewModel` con `PerfilesDeHc` por HC (mensaje y sin conexión por HC), selector solo con más de una HC
+  configurada; sin ninguna, clínica sola como hoy. Alta y ficha: un selector por HC con perfiles del médico; sin URL de esa HC,
+  `PerfilesHcRepos.deHc` da uno sin cliente que lo dice. `AsignacionPerfil.motivo` (`medico_duplicado`) mostrado con el texto de la
+  102. `core:data` 3357 / 0, clínica 38 / 0, odontología 169 / 0; compilan jvm, wasmJs (dev), Android e iOS simulador.
+- 106 T8 hecha (2026-12-10, sin commit): **spec 106 implementada**. Batería `--rerun`: `core:data` 3357 / 0, clínica 38 / 0,
+  odontología 169 / 0, `core:ui` 18 / 0; Unit de A 531 / 929. Falta la prueba manual del usuario: lista en
+  `specs/106-hc-odontologia-perfiles/tasks.md`, T8, «Lista de prueba manual» (pasos 1 a 6; el 6 deja al médico de prueba con
+  «Ortodoncia»: reasignarle «Odontología general», R-2). Sin push (A: `14e1f81` a `87ffa12`, locales).
+- **Tests inestables conocidos** (fallan alguna vez en la suite completa, pasan al repetir; el usuario decidió no
+  bloquear por ellos): `OdontologiaEnvioTest.el_trabajo_recien_agregado…` (`UncaughtExceptionsBeforeTest`, excepción de
+  otro test con `runTest`) y `HcClinicaEnvioAdjuntosTest.un_5xx_deja_en_espera_y_sale_solo_al_volver_el_servidor` (servidor
+  HTTP real; el reintento a veces no sale a tiempo: llega un `adjunto` en vez de dos). Cualquier otro rojo, investigar.
+- Gradle 9: `--rerun` solo afecta a la tarea que lo precede. Con varias: `./gradlew :core:data:jvmTest --rerun
+  :especialidades:clinica:jvmTest --rerun …` (si no, las demás salen `UP-TO-DATE` sin correr).
+- 107 T1 hecha (2026-12-10, sin commit): `ConfigHcRepository` recibe `codigoHc` (por defecto clínica) y `nombreHc`
+  (`nombreDeHcEnMensajes`); la de odontología es la fila `odontologia` de `hc_config` (sin migración). Envoltorio
+  `ConfigsHc(db, porHc)` en `ConfigHcRepository.kt`, registrado en `DataModule`: clínica siempre (misma instancia del
+  `single`), odontología solo con URL; `deHc` sin URL = sin conexión nombrando la HC. Todavía nadie lo usa (T3:
+  `DefinicionesHc`). `ConfigHcRepositoryOdontologiaTest` 9; `core:data` 3366 / 0, clínica 38 / 0.
+- 107 T2 hecha (2026-12-10, sin commit): `odontologia/DefinicionOdontologia.kt` (puro): `armarDefinicionOdontologia(catalogo,
+  perfil)` → `DefinicionArmada` (tipo `consulta` de la base sin grupos, secciones del perfil tipo `control` en orden, sin
+  repetidas ni desconocidas; la definición solo con esas, RF-11) y `resolverDefinicionOdontologia(catalogo, estado)` →
+  `DefinicionResuelta` (`porPerfil = true`; sin perfil y primera vez, sin secciones). Ojo T3–T5: sin grupos, `tiposNuevos` y
+  `seccionesDelPerfil` dan vacío. `DefinicionOdontologiaTest` 9, `CatalogoOdontologiaTest` +1; `core:data` 3375 / 0, clínica
+  38 / 0, odontología 170 / 0.
+- 107 T3 hecha (2026-12-11, sin commit): `DefinicionesHc(registry, ConfigsHc)` resuelve por código con el armador de la
+  contribución (`EspecialidadContribution.armador`, por defecto el de clínica); odontología aporta `catalogoHcOdontologia`
+  (`muestraFueraDelPerfil = false`: `ConsultaViewModel` no lee lo de afuera) y `resolverDefinicionOdontologia`. **Sin URL de
+  odontología: la definición fija (la 101)**, decisión propia (el plan no lo decía; release hoy no tiene la URL).
+  `DefinicionResuelta.tiposSinGrupos` (odontología: «Nueva consulta» con perfil aunque no tenga grupos) y `seccionesDelPerfil` sin
+  grupos = secciones de los tipos. `DefinicionesHcOdontologiaTest` 7 (primer `jvmTest` del módulo), `DefinicionOdontologiaTest` +2.
+  `core:data` 3377 / 0, clínica 38 / 0, odontología 177 / 0; compilan features:hc jvm/wasm y composeApp wasm (dev). Para T4/T5:
+  aviso sin perfil con texto de clínica y la vista sin consulta de la 102 con las cinco secciones.
+- **Decisión del usuario (2026-12-11):** sin la URL de la HC de odontología en el entorno, la app sigue como hoy (definición fija
+  de la 101, las cinco secciones, sin perfiles). Confirma lo que la T3 había decidido por su cuenta.
+- 107 T4 hecha (2026-12-11, sin commit): `odontologia/PerfilEnLaConsulta.kt` (puro): `queHaceNuevaConsultaPorPerfil(resuelta)`
+  → `CREAR` (con perfil, aunque no tenga secciones editables ni conocidas, RF-13; o la definición fija) / `AVISO` (odontología sin
+  perfil o primera vez sin configuración: el botón está y no crea nada, RF-32) / `NO_SE_OFRECE` (clínica sin perfil, como hoy);
+  `textoSinPerfil(resuelta, LugarDelAviso, soloLectura)` (odontología dice «sin secciones»; clínica, textos de siempre) y
+  `seccionesDeLaVistaSinConsulta(resuelta)`. `DefinicionResuelta.muestraFueraDelPerfil` (al final, `true` por defecto; odontología
+  copia el del catálogo). `HistoriaClinicaViewModel.nuevaConsultaPropia` no llama a la escritura si no es `CREAR` (también al
+  llegar desde la agenda): abre la vista sin consulta. `VistaSinConsulta` recibe la `DefinicionResuelta` (cambio de firma, solo la
+  usa odontología): `VistaSoloLecturaOdontologia` muestra solo las secciones del perfil y, sin perfil o primera vez, el aviso.
+  Las ocultas por el médico todavía no se aplican en la vista (T5). `PerfilEnLaConsultaTest` 14, `DefinicionesHcOdontologiaTest` +3.
+  `core:data` 3391 / 0, clínica 38 / 0, odontología 180 / 0; compilan features:hc jvm/wasm, odontología jvm/wasm, composeApp wasm (dev).
+- 107 T5 hecha (2026-12-11, sin commit): ocultas dentro del perfil (RF-40 a RF-44). `PerfilEnLaConsulta.kt`: `seccionesParaElegir`
+  (Configuración y modal; vacío sin perfil/primera vez → aviso y sin modal) y `seccionesVisiblesDelPerfil`; la vista sin consulta
+  aplica las ocultas (`VistaSinConsulta` suma `ocultas`, `HistoriaClinicaViewModel.seccionesOcultas`; con la definición fija, como
+  hoy). `ConsultaScreen` elige el modal con `seccionesParaElegir` solo en odontología; `ConfigSeccionesHcViewModel.secciones` la usa
+  con perfil (clínica igual). `PerfilEnLaConsultaTest` 25. `core:data` 3402 / 0, clínica 38 / 0, odontología 180 / 0; compilan
+  features:hc y odontología jvm/wasm y composeApp wasm (dev).
+- 107 T6 hecha (2026-12-11, sin commit): `odontologia/EnviosQueNoSeVen.kt` (puro): `seccionDelEnvio` (acción → id `odo_*`;
+  completado de la ficha = alerta; alta de consulta/ficha, ninguna), `enviosParaElContador(envios, visibles)` (rechazados o en
+  conflicto que no se ven, uno por dato; alta de consulta/ficha si nada de lo que cuelga se ve), `descripcionDelEnvio` con
+  `DatoDelEnvio` (RF-22), `listaDelContador(...)` → `EnvioQueNoSeVe` (vacía en la vista sin consulta y con la definición fija;
+  sin perfil todo entra) y `abreLaListaDelContador`. `EnviosQueNoSeVenTest` 24. `core:data` 3426 / 0, clínica 38 / 0,
+  odontología 180 / 0. Para T7: `datoDe` busca la fila en el dispositivo; acciones con `clavesDeLaAccion(item.datoId, …)`.
+- 107 T7 hecha (2026-12-11, sin commit): lista del contador. Transversal (aditivo, las demás HC igual): `EscrituraDeLaHc` suma
+  `observarEnviosQueNoSeVen(pacienteId, resuelta, ocultas)` (por defecto vacía) y `@Composable ListaDelContador(...)` (por defecto
+  nada); `ConsultaScreen` hace clicable el chip de envíos solo si la lista tiene algo y la cierra al vaciarse. Odontología:
+  `ListaDelContador.kt` (`FilasDelPaciente`, `datoDelEnvio` busca la fila en plan/trabajos/radiografías/consultas del dispositivo,
+  `enviosQueNoSeVenDelPaciente`, diálogo `ListaDelContadorOdontologia`); `EscrituraDeLaHcOdontologia` recibe `hc: HcRepository`
+  (consultas) y hace las acciones con `AccionesDeEnvioOdontologia.hacer(accion, pacienteId, medicoId, datoId, envios)` (nuevo, el de
+  la fila delega ahí). `ListaDelContadorTest` 5. odontología 185 / 0, `core:data` 3426 / 0, clínica 38 / 0; compilan
+  `:features:hc` jvm/wasm, `:composeApp` wasm, `compileAndroidMain` y `compileKotlinIosSimulatorArm64` (dev).
+- 107 T8 hecha (2026-12-11, sin commit): **spec 107 implementada**. Batería `--rerun` (una corrida, sin fallas, tampoco los
+  inestables): `core:data` 3426 / 0, clínica 38 / 0, odontología 185 / 0, `core:ui` 18 / 0 (la 107 no toca A). Falta la prueba
+  manual del usuario: lista en `specs/107-hc-odontologia-perfil-del-medico/tasks.md`, T8 (pasos 1 a 8; el 7 pide comentar a mano
+  la línea dev de odontología en `gradle.properties` y restaurarla; al terminar, reasignar «Odontología general»).
+- 105 T1 hecha (2026-12-11): commit local `ce8e6b5` en `salud360-api` (sin push). `GET pacientes/{id}/historia` lista las
+  consultas tipo 1 y 5 del médico con `tipo` (número de la web) y trae `ortodoncia`: `historia_medica`, `examen_clinico`,
+  `examen_intrabucal` (columnas de la web tal cual: `check1`…`check8`, `tratamiento_medico` crudo, `comentario_historia_medica`
+  = medicación; las de los exámenes en `HistoriaReglas::EXAMEN_CLINICO`/`EXAMEN_INTRABUCAL`, 24 y 29; `sin_cargar` true/false)
+  y `plan_pagos` (lista; `valor` texto con dos decimales, `pagado` booleano). Para T4: servidor viejo = sin la clave
+  `ortodoncia` y consultas sin `tipo`. **Ojo T2:** `ConsultasReglas::seLista` sigue siendo la referencia de la escritura de la 104
+  (solo tipo 5); la historia usa `seListaEnLaHistoria`. Unit 553 / 999; curl 14/14 (`/tmp/odo-105-t1`, se pierde); base igual.
+- 105 T2 hecha (2026-12-11): commit local `4002549` en `salud360-api` (sin push). La referencia de la escritura se valida en un
+  solo lugar (`EscrituraController::consultaDeReferencia` → `EscrituraReglas::consultaDeReferencia`), usado por las seis
+  escrituras con `consulta_id`; ahora con `ConsultasReglas::seListaEnLaHistoria` (tipo 5 o 1, sin perfil). `seLista` se quitó.
+  `Salud360EscrituraReferenciaTest` revisa el código del controlador (si se agrega una escritura con `consulta_id`, sumarla a
+  `CON_REFERENCIA`). Alta de consulta sigue tipo 5. Unit 556 / 1033; curl 26/26 (`/tmp/odo-105-t2`, se pierde); base igual.
+- 105 T3 hecha (2026-12-11): commit local `cedae9a` en `salud360-api` (solo `md/API_SALUD360_ODONTOLOGIA.md`, sin push): bloque
+  `ortodoncia`, `tipo` de las consultas, referencia tipo 1, pendiente de despliegue. Pasada curl 106 + 105 44/44
+  (`/tmp/odo-105-t3`, se pierde; tokens de turnos con PHP 7.4 de MAMP, el 8.1 falla con TurnosImage); base igual. Lista de
+  despliegue: 13 archivos de `git diff 14e1f81 4002549 -- app routes database` con MD5 en `specs/105-…/plan.md` §8 (requisito:
+  producción con `salud360-api` hasta `14e1f81`). Unit 556 / 1033.
+- 105 T4 hecha (2026-12-11, sin commit, sin migración): `odontologia/LecturaOrtodoncia.kt` (puro) + DTOs (`tipo`, `ortodoncia`
+  con `OrtodonciaWebDto`/`CuotaWebDto`; las tres secciones de una fila como `JsonObject`) + `OdontologiaBackend.aplicar`. Guardado:
+  consulta tipo 1 con tipo `consulta` y marca `odo_ortodoncia_<odw-c…>` en `paciente_extra`; secciones en `registro_clinico` con
+  tipo = id del catálogo e ids `odw-historia_medica-<ficha>`, `odw-examen_clinico-<ficha>`, `odw-examen_intrabucal-<ficha>`,
+  `odw-q<id>` por cuota (campos `valor_c`, `valor_web`, `pagado`, `cuota`, `descripcion`, `extra`, `alta`); `odo_bloque_ortodoncia`
+  = ficha cuando llegó el bloque. Para T5/T8: estado de la tarjeta con `llegoElBloqueDeOrtodoncia` (RF-36 vs RF-36b) + fila +
+  `AusenciasOdontologia.fila(id)` (RF-38b); `tratamiento_medico` guardado crudo (RF-32b es de T5). Para T6: «Ortodoncia» con
+  `consultasDeOrtodoncia(extras)`. Sin bloque: `marcar(noTocar)` deja lo de ortodoncia como estaba. `core:data` 3451 / 0.
+- 105 T5 hecha (2026-12-11, sin commit): `odontologia/SeccionesOrtodoncia.kt` (puro). `respuestaTratamiento` (`si`/`no`
+  exactos), `AFECCIONES_HISTORIA_MEDICA`, `GRUPOS_EXAMEN_CLINICO` (9) y `GRUPOS_EXAMEN_INTRABUCAL` (10: laterales con
+  `subtitulo` Canina/Molar), `historiaMedicaParaMostrar`/`examenParaMostrar` (casilla marcada solo con «1»), `cuotasOrdenadas`
+  (fecha asc, sin fecha primero como la API, después id), `valorDeCuota` (`montoParaMostrar`), `planDePagosParaMostrar` (marca
+  por cuota), `estadoDeLaTarjeta(fila, llegoElBloque, ausencias)` / `estadoDelPlanDePagos` / `avisoDeLaTarjeta`; textos en
+  `TextosOrtodoncia` (los de la spec, no los de la blade: la web dice «Medicacion actual», «Enfermedades Sanguíneas»…).
+  La T8 tiene que pasarles solo las filas de la ficha vinculada (como `deLaFicha` del repositorio). `core:data` 3467 / 0.
+- 105 T6 hecha (2026-12-11, sin commit): `ETIQUETA_ORTODONCIA` («Ortodoncia») en `listaDeConsultasDeOdontologia`
+  (`MotivosOdontologia.kt`) con `consultasDeOrtodoncia(extras)`; orden de etiquetas: «Falta enviar», «Ortodoncia», «En curso»,
+  «Ya no figura en la web»; la lista de `HistoriaDeLaWeb` ya pinta las etiquetas. La lista nunca filtró por tipo ni por perfil: con
+  la T4 las tipo 1 ya entraban; Deudores (`ultimaConsultaDelDeudor`) usa esa lista, así que ya incluía las de ortodoncia (sus
+  tests nuevos nacieron verdes y fijan el cambio de la 103). Deudores no mira el perfil; la consulta abierta muestra las secciones
+  del perfil (107), sin Trabajo realizado si no está. `core:data` 3474 / 0.
+- 105 T7 hecha (2026-12-11, sin commit, sin cambios de código): la escritura de la 104 no filtra por tipo la consulta de
+  referencia (la de ortodoncia es `odw-c…` con tipo `consulta`), así que las cinco secciones salen con ella y se confirman como
+  siempre. Servidor sin la T2: 422 `validacion` «La consulta de referencia no es una consulta de odontología de este paciente.»
+  → «Rechazado» con ese motivo (Reintentar/Descartar de la 104). Tests nuevos nacieron verdes: `OdontologiaRepositoryEscrituraTest`
+  +2 (la web falsa trae una consulta tipo 1, `odw-c50`), `OdontologiaEnvioTest` +2 (`ApiFalsa.referencias`). El odontograma manda
+  52 casilleros. `core:data` 3478 / 0.
+- 105 T8 hecha (2026-12-11, sin commit, sin migración): `OdontologiaRepository.observarOrtodoncia` (solo lee, solo la ficha
+  vinculada vía `deLaFicha`; sin la lectura de la web, vacío) + reglas puras `tarjetaHistoriaMedica`/`tarjetaExamenClinico`/
+  `tarjetaExamenIntrabucal`/`tarjetaPlanDePagos` (`SeccionesOrtodoncia.kt`) + `SeccionesOrtodonciaUi.kt` (cuatro tarjetas, cerradas,
+  «Solo lectura» siempre). Las cuatro van en `catalogoHcOdontologia` y en los renderers, **no** en la definición fija `odontologia`
+  (sin URL, la 101 con sus cinco); el panel de la 106 ya no marca ninguna «Requiere actualizar la app». Cabecera: transversal aditivo
+  `ConsultaUi.deOrtodoncia` (de los extras que el VM ya leía) → `marcasDeConsultaDeOdontologia(consulta, deOrtodoncia)`. Ojo: la marca
+  `odo_bloque_ortodoncia` no se borra con un servidor viejo, así que tras haber llegado una vez el bloque una sección sin fila dice
+  «Sin datos cargados en la web». `core:data` 3488 / 0, odontología 186 / 0.
+- 105 T9 hecha (2026-12-11, sin commit): `HcOdontologiaE2ETest.leeLaOrtodonciaComoLaApp` y
+  `HcOdontologiaEscrituraE2ETest.escribeDesdeUnaConsultaDeOrtodoncia` (propiedades nuevas `.dni.ortodoncia`, `.dni.sin.ortodoncia`;
+  el de escritura pide además `.escritura=si`). Escenario y SQL de limpieza en el KDoc del de lectura (pacientes 990901/990902,
+  consultas 990911–990917, filas de ortodoncia 9909xx; claves `odo:e2e105%`). Cómo se corrió: foto (`foto.sh` de la 105 T3, disco,
+  md5 del `.env`, lista del caché) → `datos.sql` → token del user 73 con PHP 7.4 de MAMP en un archivo 600 → gradle con
+  `-P…token="$(cat archivo)"` → `restaurar.sh` (por paciente/id/clave, `AUTO_INCREMENT`, users 2/3 y licencia 1 desde un
+  `mysqldump --replace`, perfiles vaciados como estaban, token por nombre y sesiones nuevas del caché) → foto y `diff`. 2 / 2 en
+  verde al primer intento; todo igual salvo el `CHECKSUM` inestable de `odontogramas`. Scripts en `/tmp/odo-105-t9` (se pierden).
+- 105 T10 hecha (2026-12-11, sin commit en salud360, sin push): **specs 105, 106 y 107 implementadas**. Batería `--rerun`, una
+  corrida sin fallas: `core:data` 3490 / 0, `core:ui` 18 / 0, clínica 38 / 0, odontología 186 / 0; Unit de A 556 / 1033 (`cedae9a`,
+  árbol limpio); compilan web/Android/iOS (dev, al día desde la T9). Prueba manual conjunta (A panel 106, B médico 107, C ortodoncia
+  105) en `specs/105-…/tasks.md`, T10: reemplaza las listas de T8 de la 106 y la 107. Despliegue revisado en el plan §8 («Revisión
+  de T10»), sin ejecutar: MD5 iguales a `cedae9a`. **Trampa de despliegue:** `main` ya tiene la URL `release` de odontología
+  (`05828cd`), así que la API (106 + 105) va antes que la app sí o sí: con la 107 y una API sin `GET config` (404) el médico
+  de odontología, sin copia guardada, queda sin secciones y sin «Nueva consulta»; el rollback de la API solo vale antes de
+  publicar la app. Antes de publicar, revisar que todos los médicos de odontología tengan perfil (carga inicial + automática).
+- Siguiente: el usuario pasa la prueba manual conjunta (105 tasks.md, T10) y anota ✅/❌; con todo ✅, decide commit en salud360 y,
+  con aprobación aparte, el despliegue del plan §8 de la 105 (API de A primero, después push de la app a `main`).
+- 108 (escritura de Historia médica, Examen clínico, Examen intrabucal y Plan de pagos): spec, plan y tareas aprobados el
+  2026-12-12; tanda S (copia A, sobre `cedae9a`) antes que la tanda A (app).
+- 108 S1 hecha (2026-12-12): commit local `c93302c` en `salud360-api` (sin push): `app/Services/Salud360/Reglas/
+  OrtodonciaEscrituraReglas.php` (puro) + `tests/Unit/Salud360OrtodonciaEscrituraReglasTest.php` (39 / 89). `historiaMedica`
+  (`si`/`no` exactos, casillas ausentes = 0, medicación vacía = null), `examenClinico`/`examenIntrabucal` (columnas de
+  `HistoriaReglas`), `cuotaNueva`, `cambioDeCuota` (solo los enviados), `generar` (1 a 240, todo o nada, «Cuota N: …»). Fuera
+  del plan: valor de la cuota obligatorio (como la web) y un solo texto de error de monto (RF-21). Unit 595 / 1122. Siguiente:
+  S2 (rutas `PUT historia-medica`/`examen-clinico`/`examen-intrabucal`, usando estas reglas).
+- 108 S2 hecha (2026-12-12): commit local `61963de` en `salud360-api` (sin push). Tres `PUT pacientes/{id}/…` en
+  `EscrituraController` (tipos de envío = sección; regla de S1 antes que la referencia; `guardarSeccion` pisa la fila de menor id
+  con `lockForUpdate` o la crea; sin versión ni 409) + `OrtodonciaEscrituraReglas::TABLAS`/`filaDeSeccion`. Respuesta
+  `{ok, historia_medica|examen_clinico|examen_intrabucal}` con la forma de la lectura (medicación null → `""`). Para A2/A3: los
+  códigos de error son los de la 104 (422 `validacion` con el texto de la regla, 403 `no_corresponde`/`licencia_vencida`).
+  Unit 602 / 1180; curl 24/24 (`/tmp/odo-108-s2`: `foto.sh`, `datos.sql`, `http.sh`, `restaurar.sh`, se pierden; tokens con PHP
+  7.4; `filas.sql` = `mysqldump --replace` de users 2/3 y licencia 1); base, `.env`, caché y tokens iguales. Siguiente: S3.
+- 108 S3 hecha (2026-12-12): commit local `a71dfe7` en `salud360-api` (sin push). `POST pacientes/{id}/plan-pagos`
+  (`agregarCuotas`: una cuota → `cuota_alta`, 201 `{ok, cuota}`; con `cuotas: [...]` → `cuotas_generar`, todo o nada, 201
+  `{ok, cuotas}` en el orden recibido), `PUT plan-pagos/{id}` (`cambiarCuota`, `cuota_editar`, solo los campos enviados y la
+  referencia de esa cuota; 200 `{ok, cuota}`), `DELETE plan-pagos/{id}` (`borrarCuota`, `cuota_baja`, 200 `{ok, eliminado}`).
+  Cuota inexistente: 404 `no_encontrado` «Esa cuota ya no existe en la web» (salvo reintento de una clave aplicada). Para A2/A3:
+  el valor va con punto; `pagado` booleano o `1/0`. Unit 612 / 1244; curl 43/43 (`/tmp/odo-108-s3`, se pierde). Ojo al
+  restaurar: la asignación automática (106) crea perfiles/carga al entrar el médico; vaciarlos si antes estaban vacíos.
+  Base, `.env`, caché y tokens iguales. Siguiente: S4.
+- 108 S4 hecha (2026-12-12): commit local `6b1c512` en `salud360-api` (solo md, sin push). **Tanda S cerrada** (A: `c93302c`,
+  `61963de`, `a71dfe7`, `6b1c512`). Doc: sección «Escritura de ortodoncia (spec 108)» del md de la API. Curl de punta a punta
+  32/32 (`/tmp/odo-108-s4`: `foto.sh`, `datos.sql`, `http.sh`, `restaurar.sh`, `filas.sql`; se pierden); base, `.env`, caché y
+  tokens iguales. Unit 612 / 1244. Despliegue de la API en `specs/108-…/plan.md` §7.1 (no ejecutado): 3 archivos
+  (`OrtodonciaEscrituraReglas.php` nuevo, `EscrituraController.php` y `routes/api.php`) con MD5 en `cedae9a` = los «nuevos» de la
+  lista de la 105; sin migración; API antes que la app. Para A2/A3: un servidor sin la 108 da 404 **sin** `codigo` (ya lo toma
+  `clasificarErrorOdontologia` como «en espera»); `404 no_encontrado` = cuota que ya no existe. Siguiente: A1.
+- 108 A1 hecha (2026-12-12, sin commit): `core/data/.../odontologia/EscrituraOrtodoncia.kt` (puro) + `EscrituraOrtodonciaTest`
+  (28; rojo por no compilar → verde). `SeccionDeUnaFila` (tipo + casillas), `FormularioDeUnaFila`, `formularioVacio`,
+  `formularioDeLaFila` («Si» se abre sin opción), `historiaParaEnviar` → `Envio(datos)`/`Borrador(aviso)`, `examenParaEnviar`
+  (todas las casillas, orden de la web); cuotas: `CuotaEnPantalla` (valor como texto), `DatosDeCuota` (centavos) /
+  `datosDeCuota(fila)` / `formularioDeCuota`, `cuotaAdicional(hoy)`, `validarCuota(editada, original?)` (textos de la API;
+  al editar valida solo lo cambiado), `camposDeCuotaNueva` y `camposCambiados` (claves de la API, valor con punto, fecha ISO,
+  pagado «1»/«0»), `validarGenerar`/`cuotasGeneradas(…, hoy)`. `:core:data` 3518, clínica 38. **Para A2/A4/A5:** la app no
+  mira `secciones_escritura` del perfil (desde el 2026-12-01 `OdontologiaBackend.seccionesQueEscriben` = `SECCIONES_ESCRITURA`
+  fijo con API de escritura): las cuatro nuevas hay que sumarlas del lado de la app (no hace falta tocar el servidor).
+- 108 A2 hecha (2026-12-12, sin commit): `AccionOdontologia` suma al final `HISTORIA_MEDICA`, `EXAMEN_CLINICO`,
+  `EXAMEN_INTRABUCAL` (reemplazables, RF-15), `CUOTA_ALTA`, `CUOTAS_GENERAR` (esAlta), `CUOTA_EDITAR` (se junta con su alta
+  sin salir; si no, aparte: lleva solo sus campos), `CUOTA_BAJA` (esBaja); secciones `historia_medica`, `examen_clinico`,
+  `examen_intrabucal`, `plan_pagos` = `SECCIONES_ESCRITURA_ORTODONCIA`; `SECCIONES_QUE_ESCRIBEN` = las cinco + las cuatro.
+  `OdontologiaBackend.escribe()` mira `SECCIONES_QUE_ESCRIBEN`; **`seccionesQueEscriben` (flujo de la pantalla, «Solo
+  lectura») sigue con las cinco**: la A5 lo cambia junto con la etiqueta (y los asserts del E2E/BackendTest contra las cinco).
+  Generar = un envío con id `odp-g…` (`IdsOdontologiaPropios.generacion`) y `datos["cuotas"]` JSON de `CuotaDelEnvio(id
+  odp-q…, campos)` (`datosDeGenerar`/`cuotasDelEnvio`); `EnvioOdontologia.cubre(datoId)` hace que `estadoVisible`/`seDejaPisar`/
+  `clavesDeLaAccion` traten cada cuota generada como suya; el cambio/baja de una cuota generada sin salir se hace dentro del
+  generar (la última baja lo saca). API: `guardarSeccionDeUnaFila(clave, SeccionDeUnaFila, …)` → `JsonObject` (forma de la
+  lectura), `agregarCuota`, `generarCuotas`, `cambiarCuota` → `CuotaWebDto`, `borrarCuota` → id; cuerpo = campos de la A1 +
+  `consulta_id`. **Pendiente de A3:** `OdontologiaEnvio.mandar` tira `IllegalStateException` con las siete (nadie las encola
+  hasta la A4) y `ocultaAlDescartar` de un generar (sus cuotas). **A7:** `descripcionDelEnvio`/`datoDelEnvio` de las nuevas
+  son provisorios (nombre de la sección / null). `:core:data` 3531, clínica 38, odontología 186; wasmJs compila.
+- 108 A3 hecha (2026-12-12, sin commit): motor (`OdontologiaEnvio`) con las siete acciones: sección entera → `odw-<sección>-<ficha>`
+  con lo devuelto (`filaDeSeccionWeb`); cuota alta/generar → `odw-q…` por orden, `PREFIJO_REEMPLAZO` por cuota y cola repuntada
+  (`reemplazar(…, vieja)`); cambio = solo sus campos; baja confirmada = fila borrada sin marca. `filaDeCuotaWeb`/`filaDeSeccionWeb`
+  en `OdontologiaBackend.kt`, compartidas con la lectura. Fuera del plan: con otro envío vigente del mismo dato, la fila confirmada
+  lleva lo del dispositivo encima (RF-30); confirmar quita «Ya no figura»; descartar un alta de cuotas (o un «Generar») oculta sus
+  cuotas y descarta sus cambios. `:core:data` 3540, clínica 38, odontología 186; wasmJs compila. **Para A4:** la lectura
+  (`guardar` con RF-57) conserva un texto anterior si la web manda vacío: una medicación borrada en la web no se borraría en la
+  app (revisar al escribir la lectura de la historia médica). **Latente (104 y 108):** un cambio de una fila `odp-` cuya alta
+  quedó rechazada sale igual y falla en `fila()` → «En espera: la web no responde» con reintentos. Siguiente: A4.
+- 108 A4 hecha (2026-12-12, sin commit): `OdontologiaRepository` escribe las cuatro (`guardarHistoriaMedica` → `HistoriaParaEnviar`,
+  `guardarExamen`, `agregarCuota`, `generarCuotas`, `editarCuota`, `marcarCuotaPagada`, `eliminarCuota`; lo inválido →
+  `IllegalArgumentException` con el aviso de la A1). Borrador de la historia médica: `odo_borrador_historia_<paciente>` en
+  `paciente_extra` (`dirty = 0`, JSON de casillas + medicación), `borradorHistoriaMedica`/`descartarBorradorHistoriaMedica` y
+  `OrtodonciaDelPaciente.borradorHistoria` (para la A5). Sección sin cambios respecto de lo que figura → no escribe ni manda (marcada
+  «Ya no figura» sí manda). Con la ficha en camino: `IdsFichaPendiente.seccion` (`odp-<sección>-<paciente>`). Lectura: la fila que la
+  web rechazó por inexistente pierde la marca «Ya no figura» (RF-28; también filas de la 104). `:core:data` 3555, clínica 38,
+  odontología 186; wasmJs compila. **Para la A5/A6:** la pantalla tiene que pasar la consulta abierta como referencia; las tres
+  secciones por `seccionesQueEscriben` (sigue con las cinco) y la etiqueta.
+  **Decisión pendiente del usuario (vacíos de la web):** la lectura no borra un texto que la web vació (medicación de la historia
+  médica, descripción/extra de una cuota) porque la 105 RF-39 lo pide (= 102 RF-57, constitución #3) y lo fija
+  `OdontologiaBackendTest.un_valor_distinto_reemplaza_y_un_vacio_no_pisa_en_las_secciones_nuevas`; la 108 no la reemplaza (tabla F)
+  pero dice «gana lo último» y «lo que la web cambie después se ve en la próxima lectura» (RF-16). Efecto: la app sigue mostrando la
+  medicación vieja y, como la historia médica sale entera, la vuelve a escribir en la web si el médico guarda (en cuotas solo se ve
+  vieja: viajan solo los campos cambiados). Lo que la app vacía sí queda (la confirmación escribe la fila entera). Opciones: (A)
+  dejar todo como está y anotar el riesgo; (B, recomendada) `/sdd-change` de 105 RF-39 + 108: en las secciones de una fila y las
+  cuotas, una fila **completa y correcta** del bloque reemplaza los textos aunque vengan vacíos (RF-57 sigue para error, fila que no
+  se entiende, servidor sin bloque y claves que no vinieron); (C) solo en la historia médica (la única que se reenvía entera).
+  Siguiente: decisión del usuario sobre lo anterior y A5.
+- 108 A4b hecha (2026-12-14, sin commit; resuelve la «decisión pendiente» de arriba: el usuario eligió B, RF-16b): `OdontologiaBackend.guardar`
+  con `laWebManda = true` en las tres secciones de una fila y las cuotas del bloque `ortodoncia`: los campos que vinieron reemplazan
+  todo, también `""`; solo quedan las claves que no vinieron (y fecha/referencia que no vinieron). Lo pendiente o rechazado sigue
+  sin pisarse (`seDejaPisar`, RF-30). Alerta, odontograma, plan, trabajo, radiografías y clínica siguen con RF-57. Fuera del plan:
+  `CuotaWebDto.descripcion`/`extra` pasan a `String? = null` (null = la clave no vino) y `cuotaDeLaWeb` no pone el campo si es null;
+  en las secciones, un texto JSON `null` también cuenta como «no vino» (antes daba `""`; la web nunca manda null: `HistoriaReglas::texto`).
+  Tests: `OdontologiaBackendTest` reemplaza `un_valor_distinto_reemplaza_y_un_vacio_no_pisa_en_las_secciones_nuevas` por tres
+  (vacíos que vacían, con envío no, clave ausente/fila mal formada no) y ajusta el de JSON (`descripcion: null` → null);
+  `OdontologiaRepositoryEscrituraTest.guardar_despues_de_releer_no_manda_un_texto_que_la_web_vacio`; dos puros en
+  `LecturaOrtodonciaTest`. `:core:data` 3560, clínica 38, odontología 186; wasmJs compila. Siguiente: A5.
+- 108 A5 hecha (2026-12-14, sin commit): pantallas editables de Historia médica, Examen clínico y Examen intrabucal
+  (`EstadoSeccionDeUnaFila` en `especialidades/odontologia/EstadoOrtodoncia.kt`; `SeccionDeUnaFilaTarjeta` en `SeccionesOrtodonciaUi.kt`).
+  `OdontologiaBackend.seccionesQueEscriben` = `SECCIONES_QUE_ESCRIBEN` (también `plan_pagos`, sin efecto visible hasta la A6: su tarjeta
+  sigue con el chip fijo). «Cargar» solo con el bloque de la web y sin guardar hasta el primer cambio o el «Guardar» de la consulta;
+  borrador oculto en la vista sin consulta; `Autoguardado.descartarPendiente`. `:core:data` 3560, odontología 207, clínica 38;
+  web/Android/iOS compilan (dev). **Para la A6:** reemplazar `TarjetaSoloLectura` del plan de pagos por la editable con
+  `rememberEntorno(ctx, "plan_pagos")` y `etiquetaDeOrtodoncia` (chip solo en la vista sin consulta). Siguiente: A6.
+- 108 A6 hecha (2026-12-14, sin commit): plan de pagos editable (`EstadoPlanDePagos` + `DatosPlanDePagos` en `EstadoOrtodoncia.kt`;
+  `PlanPagosSeccion(s, EntornoDeSeccion, enLaVistaSinConsulta)` en `SeccionesOrtodonciaUi.kt`). Lo que se ve sale del flujo
+  `observarOrtodoncia` (no hay lista local que actualizar tras cada acción). «Agregar cuota» = diálogo con la «Cuota adicional»
+  de hoy (valor obligatorio); «Generar cuotas» = diálogo (cantidades solo dígitos); «Pagado» en la fila; lápiz sin «Pagado»;
+  borrar con `ConfirmDialog`. Agregar/generar solo con el bloque o cuotas traídas. `PlanDePagosPantallaTest` 33. Odontología 240,
+  clínica 38, `core:data` 3560; web/Android/iOS compilan (dev). Siguiente: A7 (descripción de los envíos nuevos en el contador).
+
+- 108 A7 hecha (2026-12-14, sin commit): lista del contador con los envíos de ortodoncia (RF-33). `DatoDelEnvio.Cuota`;
+  `descripcionDelEnvio`: secciones de una fila por su nombre, cuota «dd/mm/aaaa · texto · Valor monto» (fila del dispositivo o datos
+  del envío; baja sin fila → «Plan de pagos»), «Generar» «N cuotas · del … al …». `FilasDelPaciente.cuotas` sale de
+  `observarOrtodoncia`. Reintentar/Descartar de un «Generar» desde la lista: id `odp-g…` + `clavesDeLaAccion` (ya andaba; fijado en
+  test). `:core:data` 3567, odontología 242, clínica 38; web/Android/iOS compilan (dev). Siguiente: A8 (E2E contra la copia local).
+- 108 A8 hecha (2026-12-14, sin commit): `HcOdontologiaEscrituraE2ETest.escribeLasSeccionesDeOrtodonciaComoLaApp` (propiedad nueva
+  `.dni.ortodoncia.escritura` + `.escritura=si`; escenario y SQL en su KDoc: paciente 990801, claves `odo:e2e108%`). Verde una vez
+  contra la copia local (4.ª corrida; las anteriores: escenario con la consulta en `activo = 1` —«en curso» es `activo = 2`—, el
+  hallazgo de abajo y un `single()` del test; todas restauradas). Cómo se corrió (`/tmp/odo-108-a8`, se pierde): `foto.sh` (de la
+  105 T9) + disco + md5 del `.env` + caché → `mysqldump --replace` de users 2/3 y `medico_licencias` 1 → `datos.sql` → token del
+  user 73 con PHP 7.4 de MAMP en un archivo 600 → gradle con `-P…token="$(cat archivo)"` → `restaurar.sh` (por paciente/id/clave,
+  `AUTO_INCREMENT`, users/licencia, perfiles vaciados, token por nombre, sesiones nuevas del caché) → foto y `diff`: todo igual salvo
+  el `CHECKSUM` inestable de `odontogramas`. `:core:data` 3568, odontología 242, clínica 38.
+  **Hallazgo sin corregir (decide el usuario):** una cuota con «Esa cuota ya no existe en la web» descartada y **después** releída
+  queda inactiva pero con la marca «Ya no figura» en `paciente_extra` (`OdontologiaBackend.marcar` solo la evita si el envío sigue
+  rechazado al releer). No se ve (la fila inactiva no se dibuja), pero no cumple la letra de RF-28; lo mismo pasa con el trabajo de
+  la 104 (RF-41). Siguiente: A9 (cierre).
+- 108 A9 hecha (2026-12-14, sin commit en salud360, sin push): **spec 108 implementada**. Batería `--rerun`, una corrida sin
+  fallas (tampoco los inestables): `core:data` 3568 / 0, `core:ui` 18 / 0, clínica 38 / 0, odontología 242 / 0; Unit de A
+  612 / 1244 (`6b1c512`, árbol limpio); compilan web/Android/iOS (dev). Lista de producción del plan §7.1 revisada («Revisión
+  de A9»): MD5 iguales a la tabla, mismos 3 archivos; **no ejecutada**. Prueba manual (plan §6 + A5–A7) en `specs/108-…/tasks.md`,
+  A9. **Pendientes conocidos, sin corregir (decide el usuario):** (1) RF-28: cuota rechazada «Esa cuota ya no existe en la web»
+  descartada y después releída → inactiva con la marca «Ya no figura» en `paciente_extra` (invisible; también el trabajo de la
+  104); (2) heredado de la 104: el cambio de una fila `odp-` cuya alta quedó rechazada queda «En espera» para siempre.
+  Siguiente: el usuario pasa la prueba manual de la 105 (T10) y la de la 108 (A9); decide sobre los dos pendientes; commit en
+  salud360 y, con aprobación aparte, despliegue: API (105 §8, después 108 §7.1) → app (push a `main`).
+- 108 corrección (vuelta 1 de la validación, 2026-12-14, sin commit; decisión del usuario: corregir el código): **pendiente (1)
+  resuelto.** `OdontologiaBackend.marcar` trata la fila `odw-` que no vino, inactiva y con un envío `Descartado` como «descartada
+  por inexistente»: no la marca y le quita la marca de una lectura anterior. Se puede deducir sin guardar nada porque el descarte
+  solo oculta una fila de la web cuando la web respondió que ya no existe (`ocultaAlDescartar`); una fila con un envío
+  descartado que sigue activa se marca como siempre (RF-28c). Vale para cuotas (RF-28) y para el trabajo de la 104 (RF-41).
+  `OdontologiaBackendTest` +4; E2E de la A8 con el assert de la marca también en «descartar → releer» (no corrido).
+  `:core:data` 3572, odontología 242, clínica 38; wasmJs (release) compila. Queda solo el pendiente (2) (heredado de la 104).
+- 108 A10 hecha (2026-12-15, sin commit; cambio de requisitos del usuario: «no quiero que aparezca cargar»): sin «Cargar». Una
+  sección de una fila sin cargar (bloque presente, consulta que escribe) muestra directamente el formulario vacío con «Sin datos
+  cargados en la web» arriba (RF-17); la fila se crea solo con el primer cambio (RF-17b): regla pura `queGuardarDeUnaFila` →
+  `GuardadoDeUnaFila` en `EscrituraOrtodoncia.kt`; `EstadoSeccionDeUnaFila` corta el autoguardado si el cambio vuelve a lo que se
+  ve sin cambios y `volcarYa` ya no guarda el vacío. Sin bloque y vista sin consulta, sin formulario (RF-17c). Repositorio y plan
+  de pagos sin cambios. `:core:data` 3576, odontología 246, clínica 38; wasmJs (release), Android e iOS compilan. **Límite
+  anotado en tasks.md (A10):** deshacer un cambio ya guardado en el dispositivo pero no enviado (~4 s) manda un segundo envío
+  (en una sin cargar, crea la fila en «no»). Prueba manual en tasks.md, A10 (reemplaza el paso 3 de la A9).
+- 108 A10 corrección (vuelta 1, 2026-12-15, sin commit; el usuario eligió corregir): **límite resuelto.** Los envíos de las secciones
+  de una fila llevan la foto de la fila de antes (`EnvioOdontologia.anterior`, en el JSON con valor por defecto); volver a eso con el
+  envío pendiente o en espera lo saca de la cola y restaura la fila (sin cargar: la provisoria queda `deleted`); enviándose o ya
+  resuelto, se manda como antes. Borrador de la historia igual a lo que se ve sin él: no se guarda. La pantalla compara contra lo
+  guardado (`enElDispositivo`). `core:data` 3583, odontología 247, clínica 38; wasmJs/Android/iOS compilan.

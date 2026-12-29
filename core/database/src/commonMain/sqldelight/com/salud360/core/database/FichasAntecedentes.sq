@@ -1,0 +1,58 @@
+-- Antecedentes de pediatría como en la web (spec 011, plan §2.1). Las tablas nacen en la migración 12.sqm (esquema v13);
+-- columnas nuevas siempre al final: `upsertFichaAntecedente` es `INSERT OR REPLACE ... VALUES ?` posicional.
+
+-- Ítems de personales (`categoria = 'personales'`, uno por consulta, con `numero`) y fichas de familiares
+-- (`categoria = 'familiares'`, `rol` 'vigente' | 'propia'). `origen` 'web' (leído, `dirty = 0`) | 'app' (creado acá).
+-- `campos_json` con el formato de la API; `tocados_json` las claves cambiadas y sin enviar.
+CREATE TABLE ficha_antecedente (
+    id TEXT NOT NULL PRIMARY KEY,
+    paciente_id TEXT NOT NULL,
+    especialidad TEXT NOT NULL,
+    categoria TEXT NOT NULL,
+    consulta_id TEXT,
+    consulta_remota TEXT NOT NULL DEFAULT '',
+    remoto_id TEXT NOT NULL DEFAULT '',
+    numero INTEGER NOT NULL DEFAULT 0,
+    provisorio INTEGER NOT NULL DEFAULT 0,
+    fecha TEXT,
+    origen TEXT NOT NULL,
+    rol TEXT NOT NULL DEFAULT '',
+    campos_json TEXT NOT NULL DEFAULT '{}',
+    tocados_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    dirty INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX ficha_antecedente_paciente ON ficha_antecedente(paciente_id, especialidad, categoria);
+
+-- Textos que no llegaron a la web, para copiar a mano hasta «Ya lo copié» (RF-44, RF-52, RF-53). `origen`
+-- 'nota_no_llegada' | 'pendiente_anterior' | 'detalle_de_no'. Con `comparar_con_vigente = 1`, solo si difiere de la nota vigente.
+CREATE TABLE aviso_para_copiar (
+    id TEXT NOT NULL PRIMARY KEY,
+    paciente_id TEXT NOT NULL,
+    especialidad TEXT NOT NULL,
+    origen TEXT NOT NULL,
+    texto TEXT NOT NULL,
+    comparar_con_vigente INTEGER NOT NULL DEFAULT 0,
+    creado_en INTEGER NOT NULL
+);
+CREATE INDEX aviso_para_copiar_paciente ON aviso_para_copiar(paciente_id, especialidad);
+
+upsertFichaAntecedente: INSERT OR REPLACE INTO ficha_antecedente VALUES ?;
+fichaPorId: SELECT * FROM ficha_antecedente WHERE id = ?;
+fichasDePaciente: SELECT * FROM ficha_antecedente WHERE paciente_id = ? AND especialidad = ? AND deleted = 0 ORDER BY categoria, numero, id;
+fichasDeCategoria: SELECT * FROM ficha_antecedente WHERE paciente_id = ? AND especialidad = ? AND categoria = ? AND deleted = 0 ORDER BY numero, id;
+fichaPorRemotoId: SELECT * FROM ficha_antecedente WHERE especialidad = ? AND categoria = ? AND remoto_id = ? AND remoto_id <> '' LIMIT 1;
+fichasDeConsulta: SELECT * FROM ficha_antecedente WHERE consulta_id = ? AND deleted = 0 ORDER BY categoria, id;
+fichasDirty: SELECT * FROM ficha_antecedente WHERE dirty = 1 AND deleted = 0;
+limpiarFicha: UPDATE ficha_antecedente SET dirty = 0, tocados_json = '[]' WHERE id = ?;
+eliminarFicha: DELETE FROM ficha_antecedente WHERE id = ?;
+
+insertarAviso: INSERT OR REPLACE INTO aviso_para_copiar VALUES ?;
+avisosDePaciente: SELECT * FROM aviso_para_copiar WHERE paciente_id = ? AND especialidad = ? ORDER BY creado_en, id;
+borrarAviso: DELETE FROM aviso_para_copiar WHERE id = ?;
+
+-- Unión de pacientes (spec 009; corrección de la 011, RF-44, RF-59): los antecedentes como en la web siguen al que queda.
+fichasDelPacienteTodas: SELECT * FROM ficha_antecedente WHERE paciente_id = ?;
+repuntarFichasDePaciente: UPDATE ficha_antecedente SET paciente_id = :nuevo WHERE paciente_id = :viejo;
+repuntarAvisosDePaciente: UPDATE aviso_para_copiar SET paciente_id = :nuevo WHERE paciente_id = :viejo;

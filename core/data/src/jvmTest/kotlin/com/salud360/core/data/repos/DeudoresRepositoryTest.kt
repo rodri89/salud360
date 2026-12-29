@@ -21,6 +21,7 @@ import com.salud360.core.data.odontologia.Deudor
 import com.salud360.core.data.odontologia.DeudoresGuardados
 import com.salud360.core.data.odontologia.EnvioOdontologia
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
+import com.salud360.core.data.odontologia.claveDeConsultaDeOrtodoncia
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
@@ -75,6 +76,8 @@ class DeudoresRepositoryTest {
         val repo: DeudoresRepository,
         val reloj: LongArray,
         val traidas: MutableList<Id>,
+        /** Lo que deja en la base la lectura de las consultas de un paciente sin ninguna (por defecto, nada). */
+        val alTraer: Array<(suspend (Id) -> Unit)?>,
     )
 
     private fun conRepo(bloque: suspend Contexto.() -> Unit) {
@@ -93,11 +96,12 @@ class DeudoresRepositoryTest {
                     val cola = ColaOdontologia(db)
                     val reloj = longArrayOf(1_796_159_100_000L)
                     val traidas = mutableListOf<Id>()
+                    val alTraer = arrayOfNulls<suspend (Id) -> Unit>(1)
                     val repo = DeudoresRepository(
                         db, web, pacientes, DeudoresGuardados(almacen, "http://localhost:8888/odontologia"), cola,
-                        ahora = { reloj[0] }, traerConsultas = { p, _ -> traidas += p },
+                        ahora = { reloj[0] }, traerConsultas = { p, _ -> traidas += p; alTraer[0]?.invoke(p) },
                     )
-                    Contexto(db, web, almacen, cola, repo, reloj, traidas).bloque()
+                    Contexto(db, web, almacen, cola, repo, reloj, traidas, alTraer).bloque()
                 } finally {
                     driver.close()
                 }
@@ -235,6 +239,49 @@ class DeudoresRepositoryTest {
         // Otra vez: el mismo paciente, sin crear otro.
         repo.abrir(Deudor(4, "PRUEBA B", "UNO", "99000601", "", 70000, null), medico)
         assertEquals(1, db.pacientesQueries.pacientes().lista { it.id }.size)
+        nadaDirty()
+    }
+
+    // ---------- Spec 105 (RF-41, RF-42): la última consulta incluye las de ortodoncia ----------
+
+    private suspend fun Contexto.deOrtodoncia(consultaId: Id, pacienteId: Id) =
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(pacienteId, ODO, claveDeConsultaDeOrtodoncia(consultaId), "1").toRow(0, dirty = false))
+
+    @Test
+    fun abrir_un_deudor_va_a_la_mas_reciente_aunque_sea_de_ortodoncia() = conRepo {
+        paciente("p-1", "99000602", ficha = 5)
+        consulta("odw-c40", "p-1", "2026-10-01")
+        consulta("odw-c90", "p-1", "2026-11-20")
+        deOrtodoncia("odw-c90", "p-1")
+        consulta("odw-c95", "p-1", "2026-11-25", medicoId = "tobb-m99")
+        deOrtodoncia("odw-c95", "p-1")
+        assertEquals(DestinoDeudor.Consulta("p-1", "odw-c90"), repo.abrir(deudor(5, "99000602"), medico), "la de ortodoncia del médico, no la de otro")
+        assertTrue(traidas.isEmpty())
+        assertEquals(0, web.pedidos)
+        nadaDirty()
+    }
+
+    @Test
+    fun un_deudor_con_consultas_solo_de_ortodoncia_abre_la_mas_reciente_y_no_la_hc() = conRepo {
+        // El caso límite de la 103 («filas solo en ortodoncia → HC») pasa a abrir la consulta de ortodoncia (105).
+        alTraer[0] = { p ->
+            consulta("odw-c90", p, "2026-09-01"); deOrtodoncia("odw-c90", p)
+            consulta("odw-c91", p, "2026-11-02"); deOrtodoncia("odw-c91", p)
+        }
+        val d = repo.abrir(Deudor(4, "PRUEBA B", "UNO", "99000601", "", 70000, null), medico)
+        assertEquals(DestinoDeudor.Consulta("hc-odontologia-p4", "odw-c91"), d)
+        assertEquals(listOf("hc-odontologia-p4"), traidas, "se leen sus consultas una vez")
+        nadaDirty()
+    }
+
+    @Test
+    fun sin_consultas_del_medico_de_ningun_tipo_sigue_la_103_y_abre_la_hc() = conRepo {
+        paciente("p-1", "99000602", ficha = 5)
+        consulta("odw-c95", "p-1", "2026-11-25", medicoId = "tobb-m99")
+        deOrtodoncia("odw-c95", "p-1")
+        assertEquals(DestinoDeudor.Hc("p-1"), repo.abrir(deudor(5, "99000602"), medico))
+        assertEquals(listOf("p-1"), traidas)
+        assertEquals(1, db.historiaClinicaQueries.consultasDePaciente("p-1", ODO).lista { it.id }.size, "no crea ninguna consulta")
         nadaDirty()
     }
 

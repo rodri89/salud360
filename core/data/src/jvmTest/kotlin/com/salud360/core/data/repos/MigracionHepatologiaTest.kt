@@ -253,12 +253,14 @@ class MigracionHepatologiaTest {
                     ejecutar(this, "ALTER TABLE laboratorio DROP COLUMN remoto_id")
                     ejecutar(this, "ALTER TABLE pendiente DROP COLUMN remoto_id")
                     quitarColumnasDeLaV12(this)
+                    ejecutar(this, "DROP TABLE ficha_antecedente")
+                    ejecutar(this, "DROP TABLE aviso_para_copiar")
                     ejecutar(this, "PRAGMA user_version = 8")
                     close()
                 }
                 val driver = DriverFactory(archivo.absolutePath).createDriver()
                 try {
-                    assertEquals(12L, numero(driver, "PRAGMA user_version"))
+                    assertEquals(13L, numero(driver, "PRAGMA user_version"))
                     for (tabla in listOf("consulta", "registro_clinico", "laboratorio", "antecedente")) {
                         assertEquals(0L, numero(driver, "SELECT COUNT(*) FROM $tabla WHERE especialidad = 'hepatologia'"), "tabla $tabla")
                     }
@@ -277,9 +279,9 @@ class MigracionHepatologiaTest {
     }
 
     @Test
-    fun la_version_del_esquema_es_la_12() {
-        // La `9.sqm` (marca de consulta propia, spec 005) la subió de 9 a 10 y la `10.sqm` (T80) de 10 a 11 y la `11.sqm` (spec 010) de 11 a 12; acá se prueba la `8.sqm`.
-        assertEquals(12L, Salud360Db.Schema.version)
+    fun la_version_del_esquema_es_la_13() {
+        // La `9.sqm` (marca de consulta propia, spec 005) la subió de 9 a 10 y la `10.sqm` (T80) de 10 a 11; acá se prueba la `8.sqm`.
+        assertEquals(13L, Salud360Db.Schema.version)
     }
 
     // ---------------------------------------------------------------------------------------------------------------

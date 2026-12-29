@@ -1,6 +1,7 @@
 package com.salud360.core.data.hcgeneral
 
 import com.salud360.core.model.especialidad.PerfilHc
+import com.salud360.core.model.especialidad.PestaniaPerfil
 import com.salud360.core.model.especialidad.SeccionCatalogoRemota
 import com.salud360.core.model.especialidad.SeccionPerfil
 import com.salud360.core.model.especialidad.TipoConsultaHc
@@ -25,11 +26,13 @@ data class ErrorPerfil(val campo: String, val mensaje: String)
  *
  * [otrosNombres]: los de los demás perfiles (al editar, sin el propio). [catalogoIds]: los del catálogo **remoto**
  * (`config/catalogo`), no los de la app: una sección que la app no sabe mostrar sigue siendo válida (RF-16).
+ * [reglas]: las de la historia clínica del perfil (spec 106); por defecto, las de clínica.
  */
 fun validarPerfil(
     perfil: PerfilHc,
     otrosNombres: Collection<String>,
     catalogoIds: Collection<String>,
+    reglas: ReglasPerfil = ReglasPerfilClinica,
 ): List<ErrorPerfil> {
     val errores = mutableListOf<ErrorPerfil>()
     fun agregar(campo: String, mensaje: String) {
@@ -47,15 +50,22 @@ fun validarPerfil(
         }
     }
 
+    // Odontología (spec 106, RF-13): una sola pestaña, como `PerfilesReglas::validar` de la web, que corta ahí.
+    if (!reglas.editaPestanias && perfil.pestanias.size > 1) {
+        agregar("pestanias", "Los perfiles de odontología tienen una sola pestaña, «${reglas.pestaniaUnica}».")
+        return errores
+    }
+
     val nombresPestanias = mutableSetOf<String>()
     val seccionesVistas = mutableSetOf<String>()
     var cantidadSecciones = 0
     perfil.pestanias.forEachIndexed { i, pestania ->
+        // La pestaña única no se edita ni la mira la web: su nombre no se valida.
         val nombrePestania = pestania.nombre.trim()
-        val errorPestania = errorDeNombre(nombrePestania, "El nombre de la pestaña")
+        val errorPestania = if (reglas.editaPestanias) errorDeNombre(nombrePestania, "El nombre de la pestaña") else null
         if (errorPestania != null) {
             agregar("pestanias.$i.nombre", errorPestania)
-        } else if (!nombresPestanias.add(claveDeNombre(nombrePestania))) {
+        } else if (reglas.editaPestanias && !nombresPestanias.add(claveDeNombre(nombrePestania))) {
             agregar(
                 "pestanias.$i.nombre",
                 "Ya hay otra pestaña llamada \"$nombrePestania\" en este perfil: cambiá el nombre de una.",
@@ -75,20 +85,54 @@ fun validarPerfil(
                 // El servidor nombra la sección con el nombre del catálogo; acá solo están los ids, así que va el
                 // nombre que le puso el administrador (el que ve en pantalla).
                 val cual = nombreSeccion.ifEmpty { seccion.seccion }
-                agregar("$lugar.seccion", "La sección \"$cual\" está dos veces en el perfil: dejala en una sola pestaña.")
+                val como = if (reglas.editaPestanias) "dejala en una sola pestaña." else "dejala una sola vez."
+                agregar("$lugar.seccion", "La sección \"$cual\" está dos veces en el perfil: $como")
             }
 
-            if (seccion.tipos.isEmpty()) {
+            if (!reglas.eligeTipos) {
+                if (seccion.tipos != reglas.tipos) {
+                    agregar(lugar, "La sección va solo en Consulta: las de odontología no tienen telemedicina.")
+                }
+            } else if (seccion.tipos.isEmpty()) {
                 agregar(lugar, "La sección no está marcada para ningún tipo: marcá Consulta, Telemedicina o las dos.")
             }
         }
     }
 
     if (cantidadSecciones == 0) {
-        agregar("pestanias", "El perfil no tiene secciones: agregá al menos una en alguna pestaña.")
+        val donde = if (reglas.editaPestanias) " en alguna pestaña" else ""
+        agregar("pestanias", "El perfil no tiene secciones: agregá al menos una$donde.")
     }
     return errores
 }
+
+/**
+ * Lo que cambia entre los perfiles de cada historia clínica (spec 106). Clínica: pestañas libres y secciones en Consulta,
+ * Telemedicina o las dos. Odontología (RF-10, RF-13): una sola pestaña fija, «Consulta», y todas las secciones solo en
+ * Consulta; el editor no ofrece pestañas ni tipos.
+ */
+sealed class ReglasPerfil(
+    /** Null = pestañas libres; si no, el nombre de la única pestaña, que no se edita. */
+    val pestaniaUnica: String?,
+    /** Tipos de consulta que puede tener una sección. */
+    val tipos: Set<TipoConsultaHc>,
+) {
+    /** Si el editor deja agregar, renombrar, mover y quitar pestañas. */
+    val editaPestanias: Boolean get() = pestaniaUnica == null
+
+    /** Si el editor deja marcar Consulta/Telemedicina en cada sección. */
+    val eligeTipos: Boolean get() = tipos.size > 1
+
+    /** El borrador de un perfil nuevo: clínica con una «Pestaña 1» vacía (como siempre); odontología con «Consulta». */
+    fun perfilVacio(): PerfilHc {
+        val vacio = PerfilHc(nombre = "", pestanias = emptyList())
+        return pestaniaUnica?.let { vacio.copy(pestanias = listOf(PestaniaPerfil(it, emptyList()))) } ?: vacio.agregarPestania()
+    }
+}
+
+data object ReglasPerfilClinica : ReglasPerfil(null, setOf(TipoConsultaHc.CONSULTA, TipoConsultaHc.TELEMEDICINA))
+
+data object ReglasPerfilOdontologia : ReglasPerfil("Consulta", setOf(TipoConsultaHc.CONSULTA))
 
 /**
  * Sección del catálogo recién agregada a un perfil (RF-8): con el nombre por defecto (el del catálogo de hclinica,

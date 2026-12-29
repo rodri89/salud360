@@ -8,6 +8,37 @@ registros de personas): el repo es público.
   la versión y los que simulan bases viejas a la versión 14). `main` ya trae la v13 con `12.sqm` (spec 011, antecedentes
   de pediatría): una base v13 no correría una `11.sqm` nunca (SQLDelight corre solo las migraciones con número ≥ la versión
   guardada). Después de renumerar, mergear `main` y volver a correr la suite antes de publicar.
+- **Spec 012 (desarrollo madurativo de pediatría como en la web; worktree `salud360-desarrollo`, rama `fix/desarrollo-madurativo`;
+  API en pediatría, rama `salud360-desarrollo`, sin upstream):** la app mostraba menos hitos que la web porque solo veía las
+  consultas abiertas en el dispositivo (la web junta los de todas). **T1 hecha** (2026-12-29, sin commit): en
+  `database/salud360_t011/` de pediatría, `catalogo_t012.sh` (copia solo la tabla de catálogo `desarrollo_madurativos` a
+  `hc_pediatrica_t011`; `armar.sh` la deja vacía), `verificar_t012.sh` (meses = tramos de la app, exactos: 0–7, 9, 12, 15,
+  18, 24; 176 hitos iguales) y `cargar_t012.sql` (pacientes 900020/900021, consultas 900801–900812, filas 900830–900844, con el
+  resultado esperado del bloque en su encabezado; requiere antes `cargar.sql` y `cargar_http.sql`). La FK de
+  `desarrollo_madurativo_pacientes.consulta_id` obliga a cargar con FK apagadas las filas con `consulta_id = 0` o de una
+  consulta inexistente. **T2 hecha** (2026-12-29, sin commit): `DesarrolloReglas::valoresDelPaciente` y
+  `tramosPorConsulta` (pediatría, `app/Services/Salud360/`), 12 tests; suite Unit 103 en verde. **T3 hecha** (2026-12-29, sin commit):
+  `GET consultas/{id}` suma siempre `desarrollo_paciente` = `{version: 1, valores: {dm_<hito>: {valor, consulta_id, fecha}},
+  tramos: {<consulta>: mes}}` (objetos aunque estén vacíos; 2 consultas SQL sin importar cuántas consultas tenga la
+  ficha; si falla se omite el bloque). Doc y verificación en producción en `md/API_SALUD360_PEDIATRIA.md`.
+  `probar_t012.php` 14/14 (compara con las respuestas de antes guardadas en `T012_ANTES`); regresión 011 y cartera
+  verde; Unit 106. **Tanda 1 (API) cerrada**, sin commit ni push; se publica antes que la app. **T4 hecha** (2026-12-29, sin commit):
+  `pediatria/DesarrolloGuardado.kt` (bloque por servidor y ficha en `Settings`, índice tope 200, `numeroDePedido` por reloj
+  recordado entre sesiones, escrituras `suspend` con `Mutex`, `borrarTodo` al cerrar sesión desde `DataModule`), DTOs
+  `HcDesarrolloPaciente`/`HcValorDesarrollo` y `HcConsulta.edadMeses`; `core:data` 3951. **T5 hecha** (2026-12-29, sin commit): reglas puras
+  `pediatria/DesarrolloDelPaciente.kt` (valores con bloque/pendientes/propios o, sin bloque, previos; marca, leyenda, tocar,
+  tramo inicial y visible, omitir en solo lectura), 20 tests; `core:data` 3971. **T6 hecha** (2026-12-29, sin commit): `HcPediatriaBackend`
+  guarda edades y el bloque en `DesarrolloGuardado` (pedido numerado antes del GET), `errorDeDesarrollo` por la interfaz
+  `LecturaDeDesarrollo`, bajas RF-19 solo con bloque leído bien y nunca sobre lo pendiente; consultas nuevas en
+  `HistoriaClinica.sq` sin cambio de esquema; `tramoWebDe`. `core:data` 3980. **T7 hecha** (2026-12-29, sin commit): `armarDesarrolloDeLaConsulta`
+  (pura), `HcRepository.observarEntradaDesarrollo`/`guardarTramoPrimerToque`/`errorDeDesarrollo`, `ConsultaViewModel.
+  desarrolloDelPaciente(seccion, tramos)` y `tocarHito`; `core:data` 3991. **T8 hecha** (2026-12-29, sin commit): `TablaDesarrollo.kt`
+  (pura) y `DesarrolloMadurativoSeccion` con marca de heredado, tabla completa en solo lectura, tramo elegido a mano que no
+  se mueve y aviso de error; lista M ampliada (M7–M9). **T9 hecha** (2026-12-29, sin commit): regresión completa en verde
+  (`core:data` 3991, odontología 247, clínica 39, pediatría 11, `core:ui` 18, crecimiento 6; Unit API 106; web dev/release,
+  Android e iOS) y E2E `HcPediatriaE2ETest.elDesarrolloDelPacienteLlegaComoEnLaWeb` (guardia `.pediatria.t012=1`) verde
+  contra la descartable. **Spec 012 implementada (T1–T9), sin commit ni push; falta la prueba manual M1–M9 y la validación
+  del reviewer.** Publicación: API de pediatría (`salud360-desarrollo` → `main`) antes que la app. Correcciones del reviewer (C1–C3, 2026-12-29): heredado sin fecha atenuado sin leyenda (`leyendaDe`), `cerrarSesionDeDatos` con `try/finally`, KDoc de `valoresPrevios`; `core:data` 3994. Trampa: tinker 1.0.10 no tiene `--execute` (usar `php -r` con el autoload).
 
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
@@ -74,7 +105,94 @@ registros de personas): el repo es público.
   de Xcode/simulador de T10 pasaron a T13 (P1 a P3). `core:data` 3668 en verde. El fondo del login queda tematizado (decisión
   del usuario; lo anota el planner en la spec). Android de `composeApp` compila con `:composeApp:compileAndroidMain`.
   Los commits los decide el usuario.
+- Barra de desplazamiento en la web (2026-12-28, sin spec, rama `fix/scroll-hc-web`, sin commit): en la web el navegador no dibuja
+  barra (todo es un lienzo de Compose, `body { overflow: hidden }`) y `verticalScroll` tampoco. `core/ui` suma
+  `BarraDeDesplazamientoVertical(estado)` (expect/actual: `VerticalScrollbar` en wasmJs, nada en Android, iOS y jvm). Se usa en
+  `ConsultaScreen` (todas las secciones de cualquier HC) y `HistoriaClinicaScreen`; las demás pantallas siguen sin barra. La rueda ya
+  funcionaba sobre la columna; no se toca. Sin probar a mano todavía.
+- Antecedentes de pediatría (2026-12-28, análisis, **sin cambios: frenado porque hace falta tocar la API**): (1) en la web los
+  personales son una lista por paciente (una fila por consulta, `numero`, botones ant/sig); la API (`SeccionesService::FORMULARIOS`,
+  `por => consulta`) devuelve solo la fila de la consulta pedida y la tabla local `antecedente` guarda un valor por clave y paciente:
+  queda lo último leído, mezclado con claves de ítems anteriores que el último no trae. (2) La API no mapea `nota` en
+  `antecedentes_familiares` (ni la lee ni la escribe); la app muestra «Nota» vacía y lo que se escriba ahí se descarta en el servidor
+  sin aviso. Riesgo de escritura: editar una casilla en una consulta nueva crea en pediatría una fila nueva solo con esa casilla, y la
+  web muestra la última fila del paciente (la nota y lo demás «desaparecen» de la vista web; las filas viejas no se pisan).
+  → Se resuelve en la **spec 011** (aprobada, 16 tareas: T1–T8 API de pediatría rama `salud360-api` solo copia local, T9–T16 app).
+  T1 hecha (2026-12-28, sin commit): tablas InnoDB; columnas de texto `text` en la copia local, no `varchar(191)` como decía el plan
+  (tope en bytes; pendiente la consulta de solo lectura en producción, en `md/SALUD360_011_VERIFICACIONES.md` de pediatría). Base
+  descartable `hc_pediatrica_t011` con `database/salud360_t011/` (ids 900000–900999). phpunit: `php vendor/phpunit/phpunit/phpunit
+  --testsuite Unit`; las reglas puras extienden `PHPUnit\Framework\TestCase` (el `TestCase` de Laravel usa la base local real).
+  T2 hecha: `AntecedentesReglas` (formato nuevo, tres estados, vaciados, copia de la vigente, `no_guardados`, topes). Producción es
+  MariaDB 12.3.4 **sin modo estricto** con las mismas columnas `text`: tope 16383 (bytes/4), la API valida siempre y nunca recorta
+  (plan §1.8 y spec RF-8/D8 corregidas). T3 hecha: numeración como el «Nuevo» de la web y planes puros de los dos scripts con su
+  reversión (suite Unit 52 tests en verde). T4 hecha: `PUT consultas/{id}/antecedentes` (`AntecedentesService`, bloqueo
+  `salud360_ant_<paciente>`, `503 antecedentes_ocupados` si no lo obtiene). Ojo: los middleware globales de Laravel convierten `""` en
+  null y recortan textos: el endpoint lee el cuerpo crudo. `php artisan serve` atiende de a un pedido: la carrera se prueba con
+  `concurrencia_t4.php`. Pruebas HTTP con `DB_DATABASE=hc_pediatrica_t011 php artisan serve` (sin tocar `.env`). T5 hecha: bloque
+  `antecedentes` + `version_antecedentes` + `item_id` de internaciones en `GET consultas/{id}`, solo con `VersionAntecedentes`; sin él la
+  respuesta es idéntica byte a byte a la de antes. T6 hecha: el formato viejo (app instalada) escribe con `AntecedentesService` y
+  ahora lee/escribe la nota de familiares; internaciones colgadas del ítem de su consulta. Al probar: limpiar con `limpiar.sh` (no
+  `limpiar.sql`), esperar ~3 s tras tocar código (OPcache en `cli-server`) y 1 min entre tandas (`throttle:60,1`). T7 hecha:
+  `VersionAntecedentes.php` queda en el repo de pediatría, así que **la copia local (MAMP) ya es un servidor actualizado**; para
+  probar «servidor viejo» se aparta el archivo a mano. En producción se sube **último** (orden y lista de archivos en
+  `md/API_SALUD360_PEDIATRIA.md`). T8 hecha: comandos `salud360:reparar-numeracion-antecedentes` y
+  `salud360:completar-familiares-parciales --hasta=` (simulan por defecto, reversión por pantalla). **Tanda 1 (API, T1–T8)
+  terminada en la copia local, sin commit ni subida**: suite Unit 78 tests en verde; pruebas HTTP en `database/salud360_t011/`
+  (`probar_t4` a `probar_t8`). Pendiente de la tanda: commit y push de `salud360-api` (pedido del usuario), subida por FTP en el
+  orden documentado y, con aprobación, los dos scripts en producción.
+  **2026-12-29, caída en producción tras subir T1–T8:** el merge `d102004` (salud360-api → main, con la fase 3 de fotos) dejó en
+  `ConsultaController` copias `private` de `consultaVisible`, `consultaPropia`, `atiende` y `marcarActualizada`, que main ya había
+  movido a `Salud360Controller` como `protected` → fatal de PHP al cargar la clase (500 en toda la API de consultas). Arreglado en
+  la copia local borrando las copias (cuerpos idénticos); sin commit. Hay que volver a subir `ConsultaController.php`. Ojo: main
+  tiene CI que despliega a producción en cada push (todo junto, marca incluida).
+  **2026-12-29, producción rota tras el deploy automático (rsync de git encima de lo subido por FTP):** en `main` local de pediatría
+  (sin push) quedaron `59d153a` (cartera `GET pacientes`, reescrita: `CarteraReglas` + `PacienteController@index`, prueba
+  `database/salud360_t011/probar_cartera.php`), `633d457` (md sin el nombre de la base) y `33b3329` (merge de `licencia-vencida`,
+  sin conflictos). Sigue faltando en producción y en `main`: la licencia de la API (`7e9cb27`, solo en `origin/salud360-api`; su
+  regla choca con la de la 008, decisión del usuario) y el bloque `licencia` de `auth/perfil` (spec 004), que no está en ningún
+  commit. Producción corre con `APP_DEBUG` encendido (las respuestas de error traen la traza).
+  **Tanda 2 (app):** T9 hecha (2026-12-29, sin commit): `12.sqm` (esquema v13) con `ficha_antecedente` y `aviso_para_copiar`,
+  `FichasAntecedentes.sq`, modelo y mapeos; `core:data` 3535 tests en verde. No hay `11.sqm` en esta rama (es de la 010, sin
+  commit en su worktree): SQLDelight 2.3.2 no exige números seguidos. Avisos de merge y de dispositivos de prueba en la sección
+  «Publicación» del `tasks.md` de la 011. T10 hecha: reglas puras en `core/data/.../pediatria/AntecedentesPediatria.kt` (28 tests).
+  `core:data:jvmTest` tiene dos tests inestables con tiempos reales que fallan de a uno bajo carga y pasan solos:
+  `OdontologiaEnvioTest` (`UncaughtExceptionsBeforeTest`) y `HcClinicaEnvioAdjuntosTest.un_5xx_deja_en_espera...`. T11 hecha:
+  reglas de envío, reemplazo al leer, transición de la versión anterior, avisos y versión del servidor (`pediatria/`, 23 tests).
+  T12 hecha: la lectura de pediatría ya **no vuelca** `antecedentes_*` en `antecedente` (con servidor viejo guarda lo de esa
+  consulta aparte, rol `leida_servidor_viejo`); la versión y los topes se recuerdan en `AlmacenDeTexto` por servidor; las
+  internaciones llevan `_item`/`_item_remoto`. Ojo T14/T15: `fichasDePaciente` incluye esas filas «leídas de servidor viejo»
+  (filtrar por rol al mostrar la copia). T13 hecha: pediatría manda antecedentes por `PUT consultas/{id}/antecedentes` desde
+  `HcApiSync` (interfaz `EnvioDeFichasAntecedentes`); ya **no** manda `antecedentes_*` en secciones; el cierre espera a los
+  antecedentes salvo con servidor viejo; avisos en `HcApiSync.avisosDeAntecedentes` (para T14). T14 hecha (2026-12-29): `HcRepository` (crearItem idempotente, guardarCampoItem/Familiares solo locales con tope que rechaza sin recortar, descarte del ítem vacío en cerrar/anular, avisos y «Ya lo copié», vista en `AlmacenDeTexto` `hc.antecedentes.vista`, copia sin el rol `leida_servidor_viejo`), regla pura `pediatria/AntecedentesPediatriaVista.kt` (`armarAntecedentesPediatria`) y `ConsultaViewModel.antecedentesPediatria` (null en las demás HC) con `nuevoItem`, `cambiarCampoItem/Familiares`, `elegirVistaDeItems`, `yaLoCopie`. La versión/topes/error se releen con `refrescoAntecedentes` tras cada lectura. T15 hecha (2026-12-29): `especialidades/pediatria/AntecedentesPediatriaSecciones.kt` (`RENDER_ANTECEDENTES_PERSONALES/FAMILIARES`, registrados en `pediatriaContribution`; sin la subsección `internaciones`); `RenderSeccionSola` usa el `renderKey` de una sección ANTECEDENTES y si no la compartida; sin API de pediatría cae en `AntecedentesSeccion` (`ConsultaViewModel.antecedentesComoLaWeb`). Reglas puras nuevas: `agruparInternaciones`, `estadosPermitidos` (RF-39); el error del bloque (RF-43) deja todo solo para leer en `armarAntecedentesPediatria`. Avisos para copiar: `nota_no_llegada` en familiares, los demás en personales. Agregar una internación pone «Internaciones: Sí» en el ítem. T16 hecha (2026-12-29): `AntecedentesOtrasHcSinCambiosTest`, `AntecedentesSinPantallaPropiaTest` (clinica) y `HcPediatriaE2ETest.losAntecedentesLleganComoEnLaWeb` (solo contra la copia local con `hc_pediatrica_t011`, pide `-Psalud360.test.hc.pediatria.t011=1`; filtrar por el método: el E2E viejo no corre en la descartable). Descartable vacía y base real idéntica. **Tanda 2 implementada (T9–T16), sin commit; falta la prueba manual M1–M10 y la validación del reviewer.** Correcciones vuelta 1 (2026-12-29, C1–C6 en tasks.md): internaciones por la consulta de su ítem y solo con `item_id` (`pediatria/InternacionesPediatria.kt`), unión de pacientes con fichas y avisos, cierre solo por lo de su consulta, «Nuevo ítem» despierta el envío, ítem vacío descartado al leer si su consulta ya no se envía. El nombre de la base de producción ya no está en los `md/` de esta spec en pediatría (sigue en el historial de git y en `md/DEPLOY.md`, que es de antes); falta que el usuario commitee esos dos `md/`. Correcciones vuelta 2 (C7–C9): la internación vieja colgada pone el ítem en «Internaciones: Sí» y tocado; la unión junta los tocados de dos copias pendientes (gana el que queda); la vieja que pasó al aviso se marca `_no_enviada` y se ve «No se envió a la web». Antes de publicar: la 010 (`11.sqm`) va primero a `main` (ver «Publicación» del tasks.md).
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+  Spec 108 (escritura de las cuatro secciones de ortodoncia) aprobada con plan y tareas el 2026-12-12; en curso: S1 hecha
+  (A `c93302c` sin push, reglas puras), S2 (A `61963de`, PUT de las tres secciones de una fila), S3 (A `a71dfe7`, plan de pagos)
+  y S4 (A `6b1c512`, doc; curl 32/32; lista de producción en plan §7.1, sin ejecutar): **tanda S cerrada**; A1 hecha (`odontologia/EscrituraOrtodoncia.kt`, reglas puras); A2 hecha (acciones en la cola y API); A3 hecha (motor de envío); A4 hecha (repositorio y lectura); A4b hecha («la web manda» en la lectura de las cuatro secciones, RF-16b); A5 hecha (pantallas editables de las tres secciones de una fila; `seccionesQueEscriben` ya con las nueve); A6 hecha (plan de pagos editable, `EstadoPlanDePagos`); A7 hecha (descripción de los envíos de ortodoncia en el contador); A8 hecha (E2E contra la copia local, verde); A9 hecha (2026-12-14): **108 implementada** (`core:data` 3572, `core:ui` 18,
+  clínica 38, odontología 242, Unit de A 612; sin commit en salud360, sin push). Falta la prueba manual del usuario (108 tasks.md,
+  A9) y el despliegue (plan §7.1, sin ejecutar; API antes que la app). Corregida (2026-12-14, vuelta 1 de la validación) la marca
+  invisible de RF-28; queda un pendiente sin corregir (cambio de una fila cuya alta quedó rechazada) en memoria/odontologia.md.
+  A10 hecha (2026-12-15, cambio de requisitos): sin «Cargar»; formulario vacío directo con «Sin datos cargados en la web» y la
+  fila se crea solo con el primer cambio (`queGuardarDeUnaFila`); corregido (vuelta 1) el límite de RF-15: volver a lo de antes
+  con el envío sin salir lo saca de la cola y restaura la fila (`EnvioOdontologia.anterior`); `core:data` 3583, odontología 247,
+  clínica 38; prueba manual en 108 tasks.md, A10.
+  Specs 106 → 107 → 105 (perfiles HC de odontología) aprobadas el 2026-12-10; 106 implementada (T1–T8, 2026-12-10, sin commit en salud360; A con commits locales sin push): panel por HC con `CatalogosHc` en Koin,
+  `PerfilesHcRepos`, reglas en `hcgeneral/PanelPerfiles.kt` y `ReglasPerfil`; falta la prueba manual del usuario (106 tasks.md, T8). 107 T1 hecha (`ConfigsHc`, config por HC en `hc_config`), T2 (`armarDefinicionOdontologia`, puro) y T3 (`DefinicionesHc` por código con `EspecialidadContribution.armador`, `CatalogoHc.muestraFueraDelPerfil`; sin URL de odontología, la definición fija, confirmado por el usuario el 2026-12-11) y T4 («Nueva consulta» y médico sin perfil, `odontologia/PerfilEnLaConsulta.kt`; transversal: `VistaSinConsulta` de features/hc recibe la `DefinicionResuelta` y `DefinicionResuelta.muestraFueraDelPerfil`) y T5 (ocultas dentro del perfil; transversal: `VistaSinConsulta` recibe también las `ocultas`) y T6 (reglas puras de la lista del contador, `odontologia/EnviosQueNoSeVen.kt`) y T7 (lista del contador; transversal aditivo:
+  `EscrituraDeLaHc.observarEnviosQueNoSeVen` y `@Composable ListaDelContador` con implementación por defecto vacía) y T8 (cierre, 2026-12-11):
+  **107 implementada**, falta la prueba manual del usuario (107 tasks.md, T8). 105 en curso: T1 hecha (2026-12-11, A `ce8e6b5`
+  sin push: historia con consultas tipo 1 y bloque `ortodoncia`) y T2 hecha (A `4002549` sin push: escritura con referencia
+  tipo 1, regla única `seListaEnLaHistoria`) y T3 hecha (A `cedae9a` sin push: doc de la API, curl 106 + 105 44/44, lista de
+  despliegue con MD5 en el plan §8) y T4 hecha (app, sin commit: DTOs y lectura, `odontologia/LecturaOrtodoncia.kt`; marcas
+  `odo_ortodoncia_<id>` y `odo_bloque_ortodoncia` en `paciente_extra`, secciones en `registro_clinico`, sin migración) y T5 hecha
+  (reglas puras de las secciones nuevas, `odontologia/SeccionesOrtodoncia.kt`) y T6 hecha (marca «Ortodoncia» en
+  `listaDeConsultasDeOdontologia`; Deudores ya abría la más reciente de los dos tipos) y T7 hecha (escritura desde una
+  consulta de ortodoncia y rechazo 422 de un servidor sin la T2: ya funcionaba, solo tests) y T8 hecha (pantallas de las cuatro
+  secciones en solo lectura, en el catálogo de odontología y no en la definición fija; transversal aditivo `ConsultaUi.deOrtodoncia`
+  para «Ortodoncia» en la cabecera) y T9 hecha (E2E de lectura de ortodoncia y escritura desde una consulta de ortodoncia,
+  `.dni.ortodoncia`/`.dni.sin.ortodoncia`, verdes una vez contra la copia local, base restaurada) y T10 hecha (2026-12-11):
+  **105, 106 y 107 implementadas**, batería en verde (`core:data` 3490, `core:ui` 18, clínica 38, odontología 186, Unit de A 556).
+  Falta la prueba manual conjunta del usuario (105 tasks.md, T10, reemplaza las de la 106/107) y el despliegue del plan §8 de la
+  105 (sin ejecutar, aprobación aparte). **Orden obligatorio: API de odontología antes que la app** (`main` ya apunta a la API
+  de producción; sin `GET config` el médico de odontología queda sin secciones).
 - Spec 009 (pacientes únicos por DNI, transversal; rama `improve-search-patient`, sin commit): T1 a T10 y T5b hechas el
   2026-12-07; validación del reviewer con 3 correcciones hechas (C1 «Datos» de la consulta con RF-26b, C2 cola de
   odontología al absorber, C3 DNI con puntos al dar turno; ver «Validación» en su `tasks.md`); **falta la re-validación y
@@ -93,6 +211,8 @@ registros de personas): el repo es público.
     antes de abrir la lista muestra «varias fichas» con gemelas unibles (M9); el selector al dar turno ahora suma pacientes
     del dispositivo sin número de turnos (T3 e, revisar en M7); flaky ocasional de `OdontologiaEnvioTest`
     (`UncaughtExceptionsBeforeTest`) sin origen encontrado.
+- Gradle 9: `--rerun` solo vale para la tarea que lo precede (repetirlo tras cada tarea). Tests inestables conocidos (no bloquean):
+  `OdontologiaEnvioTest.el_trabajo_recien_agregado…` y `HcClinicaEnvioAdjuntosTest.un_5xx_deja_en_espera…` (detalle en memoria/odontologia.md).
 - Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
   (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de
   cada HC (`HcApiSync.enviarYa`, `HcRepository.enviarYa`, `EscrituraDeLaHc.enviarYa`); el snackbar sale de `repos/GuardarConsulta.kt`.

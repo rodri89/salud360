@@ -30,7 +30,7 @@ tasks.withType<Test>().configureEach {
     listOf(
         "salud360.test.hc.pediatria", "salud360.test.hc.token", "salud360.test.hc.paciente",
         "salud360.test.hc.dni", "salud360.test.hc.nombre", "salud360.test.hc.apellido",
-        "salud360.test.hc.token.admin",
+        "salud360.test.hc.token.admin", "salud360.test.hc.pediatria.t011", "salud360.test.hc.pediatria.t012",
         "salud360.test.hc.clinica", "salud360.test.hc.clinica.token", "salud360.test.hc.clinica.token.admin",
         "salud360.test.hc.clinica.ficha", "salud360.test.hc.clinica.ficha.ajena", "salud360.test.hc.clinica.consultas.ocultas",
         "salud360.test.hc.clinica.consulta.ajena",
@@ -43,6 +43,10 @@ tasks.withType<Test>().configureEach {
         "salud360.test.hc.odontologia.licencia",
         // Spec 104 (T23): `HcOdontologiaEscrituraE2ETest` escribe en la web; solo con `.escritura=si` y contra la copia local.
         "salud360.test.hc.odontologia.escritura", "salud360.test.hc.odontologia.dni.nuevo", "salud360.test.hc.odontologia.dni.completar",
+        // Spec 105 (T9): ortodoncia en `HcOdontologiaE2ETest` y `HcOdontologiaEscrituraE2ETest`.
+        "salud360.test.hc.odontologia.dni.ortodoncia", "salud360.test.hc.odontologia.dni.sin.ortodoncia",
+        // Spec 108 (A8): escritura de las cuatro secciones de ortodoncia en `HcOdontologiaEscrituraE2ETest`.
+        "salud360.test.hc.odontologia.dni.ortodoncia.escritura",
         // Spec 010 (T13): `EstiloConsultorioE2ETest`, solo contra la copia local de turnos y sobre un consultorio inventado.
         "salud360.test.turnos.estilo", "salud360.test.turnos.estilo.token", "salud360.test.turnos.estilo.consultorio",
     ).forEach { clave -> providers.gradleProperty(clave).orNull?.let { systemProperty(clave, it) } }

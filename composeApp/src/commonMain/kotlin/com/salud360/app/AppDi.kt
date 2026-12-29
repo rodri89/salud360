@@ -3,7 +3,10 @@ package com.salud360.app
 import com.salud360.core.data.AppConfig
 import com.salud360.core.data.dataModule
 import com.salud360.core.database.Salud360Db
+import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.model.especialidad.CatalogoHc
+import com.salud360.core.model.especialidad.CatalogosHc
+import com.salud360.core.model.especialidad.CodigosHc
 import com.salud360.especialidades.cardiologia.cardiologiaContribution
 import com.salud360.especialidades.clinica.catalogoHcGeneral
 import com.salud360.especialidades.clinica.hcGeneralContribution
@@ -11,6 +14,7 @@ import com.salud360.especialidades.desarrolloinfantil.desarrolloInfantilContribu
 import com.salud360.especialidades.endocrinologia.endocrinologiaContribution
 import com.salud360.especialidades.gineco.ginecoContribution
 import com.salud360.especialidades.hematologia.hematologiaContribution
+import com.salud360.especialidades.odontologia.catalogoHcOdontologia
 import com.salud360.especialidades.odontologia.odontologiaContribution
 import com.salud360.especialidades.pediatria.pediatriaContribution
 import com.salud360.features.admin.adminFeatureModule
@@ -47,8 +51,14 @@ fun configEntorno(hostLocal: String): AppConfig {
     )
 }
 
-/** Catálogo de la HC general, para el administrador de perfiles (y la HC del médico). */
-private val catalogoModule = module { single<CatalogoHc> { catalogoHcGeneral } }
+/**
+ * Catálogo de la HC general, para la HC del médico; y el de cada HC con perfiles, para el administrador de perfiles (spec 106:
+ * envuelto, Koin borra los genéricos).
+ */
+private val catalogoModule = module {
+    single<CatalogoHc> { catalogoHcGeneral }
+    single { CatalogosHc(mapOf(CodigosHc.GENERAL to catalogoHcGeneral, OdontologiaRepository.ESPECIALIDAD to catalogoHcOdontologia)) }
+}
 
 fun iniciarKoin(db: Salud360Db, modulosPlataforma: List<Module>, config: AppConfig): KoinApplication = startKoin {
     // Código de HC → nombre visible: para el administrador y para nombrar la HC en los motivos de la cartera.

@@ -83,6 +83,28 @@ WHERE c.paciente_id = ? AND c.especialidad = ? AND sv.seccion = ? AND sv.campo =
 upsertSeccionValor: INSERT OR REPLACE INTO seccion_valor VALUES ?;
 seccionValoresDirty: SELECT * FROM seccion_valor WHERE dirty = 1;
 limpiarSeccionValor: UPDATE seccion_valor SET dirty = 0 WHERE consulta_id = ? AND seccion = ? AND campo = ?;
+-- Spec 012 (sin cambio de esquema). Los valores de una sección cargados en otras consultas del paciente y todavía sin enviar,
+-- con la fecha y el id de la web de su consulta, del más nuevo al más viejo como «más reciente» de la spec (D8): por día y, a
+-- igual día, primero la que todavía no está en la web y después por id de la web mayor.
+pendientesDeSeccionDePaciente:
+SELECT sv.consulta_id, sv.campo, sv.valor, c.remoto_id, c.fecha FROM seccion_valor sv
+JOIN consulta c ON c.id = sv.consulta_id
+WHERE c.paciente_id = ? AND c.especialidad = ? AND sv.seccion = ? AND sv.consulta_id != ?
+  AND sv.dirty = 1 AND sv.deleted = 0 AND c.deleted = 0 AND c.estado != 'ANULADA'
+ORDER BY c.fecha DESC, (c.remoto_id = '') DESC, CAST(c.remoto_id AS INTEGER) DESC, c.updated_at DESC;
+-- Como `ultimosValoresDeSeccion`, con la fecha y la consulta de cada valor (la marca de heredado sin bloque).
+ultimosValoresDeSeccionConFecha:
+SELECT sv.consulta_id, sv.campo, sv.valor, c.fecha FROM seccion_valor sv
+JOIN consulta c ON c.id = sv.consulta_id
+WHERE c.paciente_id = ? AND c.especialidad = ? AND sv.seccion = ? AND sv.consulta_id != ?
+  AND sv.deleted = 0 AND c.deleted = 0 AND c.estado != 'ANULADA'
+ORDER BY c.fecha DESC, c.updated_at DESC;
+-- Los campos de una sección de una consulta, con su `dirty` (las bajas de la lectura no tocan lo pendiente).
+camposDeSeccionDeConsulta:
+SELECT campo, dirty FROM seccion_valor WHERE consulta_id = ? AND seccion = ? AND deleted = 0;
+-- Da de baja un valor que la web ya no tiene, solo si no está pendiente de envío (y sin dejarlo pendiente).
+borrarSeccionValorSinPendiente:
+UPDATE seccion_valor SET deleted = 1, updated_at = ? WHERE consulta_id = ? AND seccion = ? AND campo = ? AND dirty = 0;
 
 CREATE TABLE examen_fisico (
     consulta_id TEXT NOT NULL PRIMARY KEY,

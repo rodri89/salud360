@@ -58,6 +58,22 @@ class DataModuleLicenciaTest {
     private val vencida = """{"ok":false,"mensaje":"rechazo de prueba","codigo":"licencia_vencida","licencia":{"vence":"$ayer","vencida":true}}"""
 
     @Test
+    fun cerrar_sesion_borra_los_bloques_guardados_del_desarrollo_madurativo() = runBlocking {
+        // Spec 012 (T4, RF-16): `alCerrarSesion` del módulo real borra también lo guardado por `DesarrolloGuardado`.
+        escena { e ->
+            val app = e.koin()
+            val guardado = app.get<com.salud360.core.data.pediatria.DesarrolloGuardado>()
+            val bloque = com.salud360.core.data.network.hc.HcDesarrolloPaciente(
+                1, mapOf("dm_93" to com.salud360.core.data.network.hc.HcValorDesarrollo("1", "88", "2026-03-20")), mapOf("88" to 9),
+            )
+            guardado.guardarBloque(55, guardado.numeroDePedido(), bloque)
+            assertNotNull(guardado.leer(55))
+            app.get<AuthRepository>().logout()
+            assertNull(guardado.leer(55), "al cerrar sesión no queda ningún bloque")
+        }
+    }
+
+    @Test
     fun el_modulo_registra_pediatria_con_licencia_y_clinica_de_solo_lectura_y_no_pide_nada_al_armarse() = runBlocking {
         escena { e ->
             val app = e.koin()

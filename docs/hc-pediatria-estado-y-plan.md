@@ -390,6 +390,25 @@ a cada corrida (fila 1 de `antecedentes_perinatales` y de `antecedentes_neonatal
   la API hace lo mismo en `cerrar`. Sin esa vuelta, la web no los vuelve a mostrar nunca.
 - **La internación cuelga de la ficha de antecedentes personales por clave foránea.** Si no existe, la
   API la crea vacía: insertar con `antecedentes_personales_id = 0` falla.
+- **Desarrollo madurativo de todo el paciente (spec 012).** La web muestra en cada consulta los hitos del tramo de
+  **todas** las consultas del paciente (gana la última); la sección `desarrollo` de `GET consultas/{id}` trae solo los
+  de esa consulta. Por eso `GET consultas/{id}` suma el bloque `desarrollo_paciente` (valor de cada hito según la
+  consulta más reciente —por día y, a igual día, id mayor— y el tramo del primer hito de cada consulta), que la app
+  guarda por ficha de pediatría en `Settings` (`DesarrolloGuardado`, nunca `dirty`, sin migración; se borra al cerrar
+  sesión y al cambiar de entorno). La tabla muestra lo heredado con el tilde atenuado y «de la consulta del
+  dd/mm/aaaa»; tocar un heredado lo guarda como propio en la consulta abierta (la escritura no cambia). Sin el bloque
+  (servidor viejo) la app sigue como antes. Detalle en `specs/012-pediatria-desarrollo-madurativo-como-la-web/` y el
+  contrato en `md/API_SALUD360_PEDIATRIA.md` del repo de pediatría.
+- **Antecedentes de pediatría como en la web (spec 011).** Personales es una **lista de ítems, uno por
+  consulta**, con número (el «Nuevo» de la web: ítems `activo = 1` con consulta `activo = 1`, + 1) y las
+  internaciones dentro de cada ítem; familiares es la **ficha vigente** (mayor id con `activo = 1`) con su
+  nota. La app ya **no** manda `antecedentes_*` como secciones: usa `PUT consultas/{id}/antecedentes`
+  (solo lo tocado, tres estados `si`/`no`/`sin_cargar`) y lee el bloque `antecedentes` de
+  `GET consultas/{id}`, que solo sale con la marca `VersionAntecedentes.php` (se sube **última** por FTP).
+  Sin marca la app trata al servidor como viejo: antecedentes solo para leer y pendientes con aviso, y el
+  cierre sale igual. En el dispositivo viven en `ficha_antecedente` y `aviso_para_copiar` (`12.sqm`), no
+  en `antecedente`, que siguen usando las demás HC. Detalle en `specs/011-pediatria-antecedentes-como-la-web/`
+  y el contrato en `md/API_SALUD360_PEDIATRIA.md` del repo de pediatría.
 - **`medicos.castigo_automatico` no castiga nada: decide si el médico se muestra para sacar turno.**
   Es el "Mostrar Medico" del administrador, y las vistas del paciente saltean al que tiene 0. Nada en
   el código lo usa para penalizar. Sirve para el médico que solo usa historia clínica (ver el paso 2).
@@ -737,8 +756,10 @@ Las de columnas fijas están declaradas en `SeccionesService::FORMULARIOS` y las
 
 **Lo que hubo que tocar en la app** (las secciones ya viajaban solas; esto no):
 
-- Los **antecedentes** no son una sección: viven en la tabla `antecedente`. Viajan como si lo fueran,
-  una sección por categoría, con el valor `"<tilde>|<detalle>"`.
+- Los **antecedentes** no son una sección: viven en la tabla `antecedente`. Viajaban como si lo fueran,
+  una sección por categoría, con el valor `"<tilde>|<detalle>"`. **Desde la spec 011 ya no**: van por
+  `PUT consultas/{id}/antecedentes` (ver «Cosas que hay que saber»); el formato viejo sigue en la API solo
+  para la app instalada hasta que se actualice.
 - Las **listas** necesitaron `registro_clinico.remoto_id` (migración `4.sqm`), porque la fila se crea
   en el dispositivo sin señal y hay que saber con qué id quedó del otro lado: sin eso, el segundo
   envío la duplica. La API devuelve `ids: {id local => id de pediatría}` y la app lo anota.
@@ -883,6 +904,20 @@ Punta a punta contra el MAMP (`HcPediatriaE2ETest` y `HcLicenciasE2ETest`, ver a
 automática de "cargar algo y verlo del otro lado", sin la pantalla. Desde la fase 3 también manda dos
 adjuntos —uno de la consulta y otro colgado de un examen complementario—, los busca en la galería y
 los vuelve a bajar. Los da de baja al terminar, como a las listas.
+
+Desarrollo madurativo (spec 012): `HcPediatriaE2ETest.elDesarrolloDelPacienteLlegaComoEnLaWeb`, igual que el de
+antecedentes pero con `-Psalud360.test.hc.pediatria.t012=1` y, en la descartable, `catalogo_t012.sh` (copia solo el
+catálogo de hitos) y `cargar_t012.sql` encima de `cargar.sql` y `cargar_http.sql`. Lee la lista y la consulta 900807,
+comprueba el bloque, toca un heredado, lo envía y vuelve a leer. Filtrar por el método, como el de la 011. Por HTTP sin la
+app: `database/salud360_t011/probar_t012.php`.
+
+Antecedentes (spec 011): `HcPediatriaE2ETest.losAntecedentesLleganComoEnLaWeb` corre **solo** contra la copia
+local apuntada a la base descartable `hc_pediatrica_t011` (se niega con otra URL y pide
+`-Psalud360.test.hc.pediatria.t011=1`). Pasos: `armar.sh`/`cargar.sql`/`cargar_http.sql` de
+`database/salud360_t011/` con un token generado en el momento, `DB_DATABASE=hc_pediatrica_t011 php artisan serve
+--host=127.0.0.1 --port=8765` y `--tests '*HcPediatriaE2ETest.losAntecedentes*'` (no el filtro de la clase entera: el
+E2E viejo no corre en la descartable, que no tiene los catálogos). Limpieza con `limpiar.sh` y foto de la base real
+(`CHECKSUM` de sus 55 tablas) antes y después.
 
 Backend: `php -l` sobre los archivos tocados, y las pruebas con curl del contrato, que están en
 `md/API_SALUD360_PEDIATRIA.md` del repo de pediatría.

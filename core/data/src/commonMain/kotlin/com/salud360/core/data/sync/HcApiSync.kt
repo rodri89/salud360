@@ -4,7 +4,23 @@ import co.touchlab.kermit.Logger
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.lista
 import com.salud360.core.data.mappers.toModel
+import com.salud360.core.data.pediatria.AVISO_SERVIDOR_VIEJO
+import com.salud360.core.data.pediatria.VersionServidor
+import com.salud360.core.data.pediatria.claveDeNoGuardado
+import com.salud360.core.data.pediatria.consultaDeLaInternacion
+import com.salud360.core.data.pediatria.hayInternacionesDeLaConsulta
+import com.salud360.core.data.pediatria.internacionesQueSalenCon
+import com.salud360.core.data.pediatria.cuerpoAEnviar
+import com.salud360.core.data.pediatria.decisionDeEnvio
+import com.salud360.core.data.pediatria.etiquetaDeCampo
+import com.salud360.core.data.pediatria.hayQueAveriguar
+import com.salud360.core.data.pediatria.tocadosDespuesDeConfirmar
+import com.salud360.core.data.mappers.toRow
+import com.salud360.core.data.repos.EnvioDeFichasAntecedentes
 import com.salud360.core.data.repos.HcBackend
+import com.salud360.core.model.hc.EstadoConsulta
+import com.salud360.core.model.hc.FichaAntecedente
+import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.repos.HcPediatriaBackend
 import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.uno
@@ -69,6 +85,15 @@ class HcApiSync(
 
     /** Cuántas consultas tienen cambios sin enviar, para avisarlo en la pantalla. */
     val pendientes: StateFlow<Int> = _pendientes.asStateFlow()
+
+    private val fq get() = db.fichasAntecedentesQueries
+    private val _avisosDeAntecedentes = MutableStateFlow<Map<Id, String>>(emptyMap())
+
+    /**
+     * Spec 011: por consulta, el aviso de que sus antecedentes quedaron pendientes después de un envío: lo que la web no guardó
+     * (RF-42) o el servidor viejo (RF-46, RF-56). Se borra cuando un envío los deja confirmados.
+     */
+    val avisosDeAntecedentes: StateFlow<Map<Id, String>> = _avisosDeAntecedentes.asStateFlow()
 
     /** true si esta especialidad tiene API configurada. */
     fun activo(especialidad: String): Boolean = backends.containsKey(especialidad)
@@ -169,10 +194,13 @@ class HcApiSync(
 
             val secciones = hq.seccionValoresDirty().lista { it }
                 .filter { it.consulta_id == consultaId && it.deleted == 0L }
+            // Spec 011: un backend con el formato nuevo manda los antecedentes aparte (abajo); lo pendiente de la versión
+            // anterior pasa a sus fichas al leer con el servidor actualizado, y nunca viaja como sección.
+            val conFichas = backend as? EnvioDeFichasAntecedentes
             // Los antecedentes del paciente no son una sección sino casillas de su propia tabla, pero
             // viajan como si lo fueran: una sección por categoría, con el valor "<tilde>|<detalle>".
             // Van en el mismo pedido que las secciones, con la consulta en la que se los cargó.
-            val antecedentes = hq.antecedentesDirty().lista { it }
+            val antecedentes = if (conFichas != null) emptyList() else hq.antecedentesDirty().lista { it }
                 .filter { it.paciente_id == fila.pacienteId && it.especialidad == fila.especialidad && it.deleted == 0L }
             if (secciones.isNotEmpty() || antecedentes.isNotEmpty()) {
                 val cuerpo = secciones.groupBy { it.seccion }
@@ -184,17 +212,42 @@ class HcApiSync(
                 antecedentes.forEach { hq.limpiarAntecedente(it.id) }
             }
 
+            // Spec 011: los antecedentes de esta consulta, con el formato nuevo, antes que las listas y que el estado. Primero se
+            // averigua la versión si no se conoce o no se verificó en la sesión (RF-57, RF-58).
+            var version: VersionServidor? = null
+            var noGuardados = emptyList<String>()
+            if (conFichas != null) {
+                val paraMandar = antecedentesConContenido(consultaId) || internacionesPendientes(fila.pacienteId, fila.especialidad).isNotEmpty() ||
+                    hq.antecedentesDirty().lista { it }.any { it.paciente_id == fila.pacienteId && it.especialidad == fila.especialidad && it.deleted == 0L }
+                version = conFichas.versionDelServidor()
+                if (hayQueAveriguar(version, conFichas.versionVerificadaEnLaSesion(), paraMandar)) {
+                    version = conFichas.averiguarVersion(consultaId, remotoId)
+                }
+                if (version == VersionServidor.ACTUALIZADO) {
+                    conFichas.transicionarPendientesViejos(fila.pacienteId)
+                    noGuardados = enviarFichas(conFichas, consultaId, remotoId)
+                }
+            }
+
             // Las listas: como los antecedentes, son del paciente, y se mandan con la consulta en la
             // que se las cargó. La API devuelve con qué id quedó cada una; sin guardarlo, el próximo
-            // envío las duplicaría del otro lado.
-            val registros = hq.registrosDirty().lista { it.toModel() }
+            // envío las duplicaría del otro lado. Spec 011: con el formato nuevo, una internación sale solo con el servidor
+            // actualizado, solo con la consulta de su ítem y cuando el ítem ya tiene id en la web, así viaja siempre con su
+            // `item_id` (RF-37, RF-56); las que la web no guardó siguen pendientes (RF-42).
+            val sucios = hq.registrosDirty().lista { it.toModel() }
                 .filter { it.pacienteId == fila.pacienteId && it.especialidad == fila.especialidad }
+            val fichasDelPaciente = if (conFichas == null) emptyMap() else fichasPorId(fila.pacienteId, fila.especialidad)
+            val internacionesQueSalen = if (conFichas == null || version != VersionServidor.ACTUALIZADO) emptySet() else
+                internacionesQueSalenCon(consultaId, sucios.filter { it.tipo == TIPO_INTERNACION }, fichasDelPaciente).map { it.id }.toSet()
+            val registros = sucios.filter { conFichas == null || it.tipo != TIPO_INTERNACION || it.id in internacionesQueSalen }
             if (registros.isNotEmpty()) {
-                val ids = backend.enviarRegistros(remotoId, registros)
+                val resultado = conFichas?.enviarRegistrosConRechazos(remotoId, registros)
+                val ids = resultado?.ids ?: backend.enviarRegistros(remotoId, registros)
                 registros.forEach { r ->
                     ids[r.id]?.let { hq.guardarRemotoIdRegistro(it, r.id) }
-                    hq.limpiarRegistro(r.id)
+                    if (resultado == null || r.id !in resultado.noGuardados) hq.limpiarRegistro(r.id)
                 }
+                resultado?.noGuardados?.takeIf { it.isNotEmpty() }?.let { noGuardados = noGuardados + it.map { id -> "internacion.$id" } }
             }
 
             // Los adjuntos van después de las listas: la foto de un examen complementario cuelga de
@@ -223,7 +276,15 @@ class HcApiSync(
                 hq.limpiarExamenFisico(consultaId)
             }
 
-            if (hq.consultasDirty().lista { it.id }.contains(consultaId)) {
+            // Spec 011 (RF-46, D18): con el servidor actualizado o sin conocer la versión, el cierre espera a los antecedentes de esta
+            // consulta; con el viejo sale igual y lo pendiente queda con aviso.
+            // Solo lo de ESTA consulta: su ítem, su ficha y las internaciones de su ítem (no las de otras consultas del paciente).
+            val pendientesDeAntecedentes = conFichas != null && (antecedentesConContenido(consultaId) ||
+                hayInternacionesDeLaConsulta(consultaId, internacionesPendientes(fila.pacienteId, fila.especialidad), fichasPorId(fila.pacienteId, fila.especialidad)))
+            val decision = conFichas?.let { decisionDeEnvio(version ?: it.versionDelServidor(), pendientesDeAntecedentes) }
+            if (conFichas != null) anotarAviso(consultaId, decision?.aviso, noGuardados)
+            val esperaPorAntecedentes = fila.estado == EstadoConsulta.CERRADA && decision != null && !decision.cierreSale
+            if (hq.consultasDirty().lista { it.id }.contains(consultaId) && !esperaPorAntecedentes) {
                 backend.enviarEstado(fila, remotoId)
                 hq.limpiarConsulta(consultaId)
             }
@@ -248,6 +309,66 @@ class HcApiSync(
         }
     }
 
+    /**
+     * Spec 011: manda el ítem de personales y la ficha propia de familiares de esta consulta (solo lo tocado) y, con la confirmación,
+     * limpia `tocados` y `dirty` juntos de lo que la web guardó: el número y el id definitivos, la ficha que no es la vigente
+     * (RF-13: pasa a mostrarse como la de la web, con el aviso). Devuelve lo que la web no guardó, que sigue pendiente (RF-42).
+     */
+    private suspend fun enviarFichas(backend: EnvioDeFichasAntecedentes, consultaId: Id, remotoId: String): List<String> {
+        val (item, propia) = fichasPendientes(consultaId)
+        val cuerpo = cuerpoAEnviar(item, propia) ?: return emptyList()
+        val r = backend.enviarAntecedentes(remotoId, cuerpo)
+        val ahora = ahoraMillis()
+        cuerpo.personales?.let { parte ->
+            val actual = item?.let { fq.fichaPorId(it.id).uno { f -> f.toModel() } } ?: return@let
+            val confirmada = if (r.personalesId != null) actual.copy(remotoId = r.personalesId, numero = r.numero ?: actual.numero, provisorio = false) else actual
+            guardarConfirmada(confirmada, tocadosDespuesDeConfirmar(actual, FichaAntecedente.PERSONALES, parte, r.noGuardados), ahora)
+        }
+        cuerpo.familiares?.let { parte ->
+            val actual = propia?.let { fq.fichaPorId(it.id).uno { f -> f.toModel() } } ?: return@let
+            val confirmada = actual.copy(
+                remotoId = r.familiaresId ?: actual.remotoId,
+                origen = if (r.familiaresVigente == false) FichaAntecedente.ORIGEN_WEB else actual.origen,
+            )
+            guardarConfirmada(confirmada, tocadosDespuesDeConfirmar(actual, FichaAntecedente.FAMILIARES, parte, r.noGuardados), ahora)
+        }
+        return r.noGuardados
+    }
+
+    private suspend fun guardarConfirmada(ficha: FichaAntecedente, tocados: Set<String>, ahora: Long) {
+        fq.upsertFichaAntecedente(ficha.copy(tocados = tocados).toRow(ahora, dirty = tocados.isNotEmpty()))
+    }
+
+    /** El ítem de personales y la ficha propia de familiares de esta consulta con cambios sin enviar. */
+    private suspend fun fichasPendientes(consultaId: Id): Pair<FichaAntecedente?, FichaAntecedente?> {
+        val sucias = fq.fichasDirty().lista { it.toModel() }.filter { it.consultaId == consultaId }
+        return sucias.firstOrNull { it.categoria == FichaAntecedente.PERSONALES } to
+            sucias.firstOrNull { it.categoria == FichaAntecedente.FAMILIARES && it.rol == FichaAntecedente.ROL_PROPIA }
+    }
+
+    /** Si esta consulta tiene antecedentes con algo para mandar (el ítem vacío nunca enviado no cuenta, RF-33). */
+    private suspend fun antecedentesConContenido(consultaId: Id): Boolean {
+        val (item, propia) = fichasPendientes(consultaId)
+        return cuerpoAEnviar(item, propia) != null
+    }
+
+    private suspend fun fichasPorId(pacienteId: Id, especialidad: String): Map<Id, FichaAntecedente> =
+        fq.fichasDePaciente(pacienteId, especialidad).lista { it.toModel() }.associateBy { it.id }
+
+    private suspend fun internacionesPendientes(pacienteId: Id, especialidad: String) =
+        hq.registrosDirty().lista { it.toModel() }.filter { it.pacienteId == pacienteId && it.especialidad == especialidad && it.tipo == TIPO_INTERNACION }
+
+    private fun anotarAviso(consultaId: Id, avisoDeVersion: String?, noGuardados: List<String>) {
+        val texto = avisoDeVersion ?: noGuardados.takeIf { it.isNotEmpty() }?.let { lista ->
+            val nombres = lista.joinToString(", ") { clave ->
+                val categoria = clave.substringBefore(".")
+                if (categoria == TIPO_INTERNACION) "una internación" else etiquetaDeCampo(categoria, claveDeNoGuardado(clave))
+            }
+            "Algunos antecedentes no se guardaron en la web ($nombres): quedan pendientes en este dispositivo."
+        }
+        _avisosDeAntecedentes.value = if (texto == null) _avisosDeAntecedentes.value - consultaId else _avisosDeAntecedentes.value + (consultaId to texto)
+    }
+
     private suspend fun recontar() {
         val ids = mutableSetOf<Id>()
         ids += hq.consultasDirty().lista { it.id }
@@ -266,9 +387,19 @@ class HcApiSync(
      */
     private suspend fun consultasDeAntecedentesPendientes(): Set<Id> {
         val ids = mutableSetOf<Id>()
+        val fichasDe = mutableMapOf<Pair<Id, String>, Map<Id, FichaAntecedente>>()
         val pendientes = hq.antecedentesDirty().lista { Triple(it.paciente_id, it.especialidad, it.consulta_id) }
             .filter { it.first.isNotBlank() } +
-            hq.registrosDirty().lista { Triple(it.paciente_id, it.especialidad, it.consulta_id) }
+            // Spec 011: una internación de pediatría se manda con la consulta de su ítem, no con la que se haya anotado.
+            hq.registrosDirty().lista { it.toModel() }.map { r ->
+                val consulta = if (r.tipo != TIPO_INTERNACION || backends[r.especialidad] !is EnvioDeFichasAntecedentes) r.consultaId
+                else consultaDeLaInternacion(r, fichasDe.getOrPut(r.pacienteId to r.especialidad) { fichasPorId(r.pacienteId, r.especialidad) })
+                Triple(r.pacienteId, r.especialidad, consulta)
+            } +
+            // Spec 011: las fichas de antecedentes con algo para mandar (el ítem vacío nunca enviado no cuenta).
+            fq.fichasDirty().lista { it.toModel() }
+                .filter { f -> cuerpoAEnviar(f.takeIf { it.categoria == FichaAntecedente.PERSONALES }, f.takeIf { it.categoria == FichaAntecedente.FAMILIARES }) != null }
+                .map { Triple(it.pacienteId, it.especialidad, it.consultaId) }
         for ((pacienteId, especialidad, consultaId) in pendientes) {
             // Lo de un backend de solo lectura no se resuelve a una consulta: igual que sin backend, ni se envía ni se cuenta.
             // (y lo de uno de envío propio, que tampoco se cuenta acá).
@@ -287,5 +418,7 @@ class HcApiSync(
 
         /** Esperas de los reintentos cuando el envío falla. */
         val ESPERAS = listOf(15_000L, 60_000L, 300_000L)
+
+        private const val TIPO_INTERNACION = "internacion"
     }
 }

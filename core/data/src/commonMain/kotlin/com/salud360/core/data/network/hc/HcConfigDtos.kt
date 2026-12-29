@@ -61,6 +61,8 @@ data class HcAsignacionDto(
     val activo: Boolean? = null,
     @SerialName("perfil_id") val perfilId: Long? = null,
     @SerialName("perfil_web") val perfilWeb: Int? = null,
+    /** Solo odontología (spec 106): `medico_duplicado` si dos usuarios de la web tienen ese número. */
+    val motivo: String? = null,
 )
 
 /** Cuerpo de `PUT config/asignaciones/{medicoIdTobb}`: `perfil_id` tiene que ir siempre, null quita el perfil. */
@@ -97,4 +99,4 @@ fun HcSeccionCatalogoDto.toModel() = SeccionCatalogoRemota(id, nombre, descripci
 
 fun HcResumenPerfilDto.toModel() = ResumenPerfil(id, nombre, medicos)
 
-fun HcAsignacionDto.toModel() = AsignacionPerfil(medicoIdTobb, nombre, vinculado, activo, perfilId, perfilWeb)
+fun HcAsignacionDto.toModel() = AsignacionPerfil(medicoIdTobb, nombre, vinculado, activo, perfilId, perfilWeb, motivo)

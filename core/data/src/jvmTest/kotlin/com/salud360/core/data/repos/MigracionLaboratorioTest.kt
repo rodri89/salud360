@@ -94,6 +94,8 @@ class MigracionLaboratorioTest {
         ejecutar(driver, "ALTER TABLE laboratorio DROP COLUMN remoto_id")
         ejecutar(driver, "ALTER TABLE pendiente DROP COLUMN remoto_id")
         quitarColumnasDeLaV12(driver)
+        ejecutar(driver, "DROP TABLE ficha_antecedente")
+        ejecutar(driver, "DROP TABLE aviso_para_copiar")
         ejecutar(driver, "PRAGMA user_version = 10")
 
         ejecutar(
@@ -285,7 +287,7 @@ class MigracionLaboratorioTest {
                 crearV10(archivo).close()
                 val primera = DriverFactory(archivo.absolutePath).createDriver()
                 val despues = try {
-                    assertEquals(12L, numero(primera, "PRAGMA user_version"))
+                    assertEquals(13L, numero(primera, "PRAGMA user_version"))
                     Triple(
                         volcado(primera, "laboratorio"),
                         columnas(primera, "pendiente"),
@@ -296,7 +298,7 @@ class MigracionLaboratorioTest {
                 }
                 val segunda = DriverFactory(archivo.absolutePath).createDriver()
                 try {
-                    assertEquals(12L, numero(segunda, "PRAGMA user_version"))
+                    assertEquals(13L, numero(segunda, "PRAGMA user_version"))
                     assertEquals(despues.first, volcado(segunda, "laboratorio"))
                     assertEquals(despues.second, columnas(segunda, "pendiente"))
                     assertEquals(despues.third, volcado(segunda, "pendiente"))
@@ -336,7 +338,7 @@ class MigracionLaboratorioTest {
     }
 
     @Test
-    fun la_version_del_esquema_es_la_12() {
-        assertEquals(12L, Salud360Db.Schema.version)
+    fun la_version_del_esquema_es_la_13() {
+        assertEquals(13L, Salud360Db.Schema.version)
     }
 }

@@ -79,6 +79,8 @@ class MigracionMarcaTest {
         ejecutar(driver, "ALTER TABLE laboratorio DROP COLUMN remoto_id")
         ejecutar(driver, "ALTER TABLE pendiente DROP COLUMN remoto_id")
         quitarColumnasDeLaV12(driver)
+        ejecutar(driver, "DROP TABLE ficha_antecedente")
+        ejecutar(driver, "DROP TABLE aviso_para_copiar")
         ejecutar(driver, "PRAGMA user_version = 9")
 
         // De clínica, sucias (abierta con cambios sin enviar) y limpias.
@@ -275,7 +277,7 @@ class MigracionMarcaTest {
     }
 
     @Test
-    fun la_version_del_esquema_es_la_12() {
-        assertEquals(12L, Salud360Db.Schema.version)
+    fun la_version_del_esquema_es_la_13() {
+        assertEquals(13L, Salud360Db.Schema.version)
     }
 }

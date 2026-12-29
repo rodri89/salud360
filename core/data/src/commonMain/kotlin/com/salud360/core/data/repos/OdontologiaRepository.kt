@@ -21,10 +21,45 @@ import com.salud360.core.data.mappers.toModel
 import com.salud360.core.data.mappers.toRow
 import com.salud360.core.data.odontologia.AccionOdontologia
 import com.salud360.core.data.odontologia.AusenciasOdontologia
+import com.salud360.core.data.odontologia.OrtodonciaDelPaciente
+import com.salud360.core.data.odontologia.TIPO_CUOTA
+import com.salud360.core.data.odontologia.TIPO_EXAMEN_CLINICO
+import com.salud360.core.data.odontologia.TIPO_EXAMEN_INTRABUCAL
+import com.salud360.core.data.odontologia.TIPO_HISTORIA_MEDICA
+import com.salud360.core.data.odontologia.llegoElBloqueDeOrtodoncia
+import com.salud360.core.data.odontologia.CAMPO_ALTA_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_DESCRIPCION_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_EXTRA
+import com.salud360.core.data.odontologia.CAMPO_PAGADO
+import com.salud360.core.data.odontologia.CAMPO_VALOR_CENTAVOS
+import com.salud360.core.data.odontologia.CAMPO_VALOR_WEB
+import com.salud360.core.data.odontologia.CuotaDelEnvio
+import com.salud360.core.data.odontologia.CuotaEnPantalla
+import com.salud360.core.data.odontologia.FormularioDeUnaFila
+import com.salud360.core.data.odontologia.HistoriaParaEnviar
+import com.salud360.core.data.odontologia.SeccionDeUnaFila
+import com.salud360.core.data.odontologia.FilaAnterior
+import com.salud360.core.data.odontologia.FotoDeFila
+import com.salud360.core.data.odontologia.formularioDeLaFila
+import com.salud360.core.data.odontologia.formularioVacio
+import com.salud360.core.data.odontologia.borradorDeHistoria
+import com.salud360.core.data.odontologia.camposCambiados
+import com.salud360.core.data.odontologia.camposDeCuotaNueva
+import com.salud360.core.data.odontologia.centavosDeEntrada
+import com.salud360.core.data.odontologia.claveDelBorradorDeHistoria
+import com.salud360.core.data.odontologia.cuotasGeneradas
+import com.salud360.core.data.odontologia.datosDeCuota
+import com.salud360.core.data.odontologia.datosDeGenerar
+import com.salud360.core.data.odontologia.examenParaEnviar
+import com.salud360.core.data.odontologia.formularioDeCuota
+import com.salud360.core.data.odontologia.historiaParaEnviar
+import com.salud360.core.data.odontologia.validarCuota
+import com.salud360.core.data.odontologia.valorDelBorradorDeHistoria
 import com.salud360.core.data.odontologia.ColaOdontologia
 import com.salud360.core.data.odontologia.EnvioOdontologia
 import com.salud360.core.data.odontologia.IdsOdontologiaPropios
-import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
+import com.salud360.core.data.odontologia.SECCIONES_QUE_ESCRIBEN
 import com.salud360.core.data.odontologia.centavosDeLaWeb
 import com.salud360.core.data.odontologia.claveDeEnvio
 import com.salud360.core.data.odontologia.datosDeAlerta
@@ -514,7 +549,7 @@ class OdontologiaRepository(
      * la consulta depende de ella.
      */
     suspend fun nuevaConsulta(pacienteId: Id, medicoId: Id, fecha: LocalDate, crearFicha: Boolean = false): Consulta {
-        check(soloDeLaWeb && SECCIONES_ESCRITURA.any { escribeEnLaWeb(it) }) { TextosOdontologia.NO_SE_CARGA_EN_LA_APP }
+        check(soloDeLaWeb && SECCIONES_QUE_ESCRIBEN.any { escribeEnLaWeb(it) }) { TextosOdontologia.NO_SE_CARGA_EN_LA_APP }
         val fichaClave = if (crearFicha) fichaEnLaCola(pacienteId) else null
         // RF-75b (2026-12-01): la primera vez de un paciente vinculado, antes va el completado de su ficha (la consulta no lo espera).
         if (!crearFicha) completarFichaSiHaceFalta(pacienteId)
@@ -588,6 +623,225 @@ class OdontologiaRepository(
         return ArchivoTraido.Listo(bytes, guardado)
     }
 
+    // ---------- Secciones nuevas de ortodoncia (spec 105, solo lectura) ----------
+
+    /**
+     * Spec 105 (T8; RF-31, RF-36 a RF-38b, RF-40): lo de ortodoncia del paciente para las tarjetas, solo de la ficha vinculada
+     * (como lo demás de la web): las tres secciones de una fila, las cuotas, si llegó el bloque para esa ficha y las marcas. Solo
+     * lee; sin la lectura de la web (sin URL de odontología) las secciones no existen y no hay nada.
+     */
+    fun observarOrtodoncia(pacienteId: Id): Flow<OrtodonciaDelPaciente> {
+        if (!soloDeLaWeb) return flowOf(OrtodonciaDelPaciente())
+        val filas = combine(
+            observarRegistros(pacienteId, TIPO_HISTORIA_MEDICA),
+            observarRegistros(pacienteId, TIPO_EXAMEN_CLINICO),
+            observarRegistros(pacienteId, TIPO_EXAMEN_INTRABUCAL),
+            observarRegistros(pacienteId, TIPO_CUOTA),
+        ) { historia, clinico, intrabucal, cuotas -> OrtodonciaDelPaciente(historia.firstOrNull(), clinico.firstOrNull(), intrabucal.firstOrNull(), cuotas) }
+        val extras = pq.extrasDePaciente(pacienteId, ESPECIALIDAD).flujoLista { it.toModel() }
+        return combine(filas, extras) { o, e ->
+            o.copy(llegoElBloque = llegoElBloqueDeOrtodoncia(e), ausencias = ausenciasDe(e), borradorHistoria = borradorDeHistoria(e, pacienteId))
+        }.distinctUntilChanged()
+    }
+
+    // ---------- Escritura de ortodoncia (spec 108): secciones de una fila y plan de pagos ----------
+
+    /**
+     * RF-10, RF-11, RF-11b: con SI o NO, la historia médica entera va a la cola desde [consultaId] y el borrador se borra; sin
+     * elegir, queda como **borrador** en `paciente_extra` (`dirty = 0`): no es un envío, no suma al contador y no tapa la lectura
+     * de la web (D3). Devuelve cuál de las dos cosas corresponde a [form].
+     *
+     * A10 (RF-15, RF-17b): si [form] vuelve a como estaba antes de un envío que no salió, se deshace ([deshacerSiVuelve]) y no
+     * queda borrador; un borrador igual a lo que se ve sin él (la fila, o nada en una sin cargar) tampoco se guarda.
+     */
+    suspend fun guardarHistoriaMedica(pacienteId: Id, consultaId: Id, form: FormularioDeUnaFila): HistoriaParaEnviar {
+        soloConLaWeb(SECCION_HISTORIA_MEDICA)
+        val resultado = historiaParaEnviar(form)
+        if (deshacerSiVuelve(pacienteId, SeccionDeUnaFila.HISTORIA_MEDICA, form)) {
+            descartarBorradorHistoriaMedica(pacienteId)
+            return resultado
+        }
+        when (resultado) {
+            is HistoriaParaEnviar.Borrador -> if (form == historiaSinBorrador(pacienteId)) descartarBorradorHistoriaMedica(pacienteId)
+            else pq.upsertPacienteExtra(
+                PacienteExtra(pacienteId, ESPECIALIDAD, claveDelBorradorDeHistoria(pacienteId), valorDelBorradorDeHistoria(form)).toRow(ahoraMillis(), dirty = false),
+            )
+            is HistoriaParaEnviar.Envio -> {
+                guardarSeccionDeUnaFila(pacienteId, consultaId, SeccionDeUnaFila.HISTORIA_MEDICA, resultado.datos)
+                descartarBorradorHistoriaMedica(pacienteId)
+            }
+        }
+        return resultado
+    }
+
+    /** A10: la historia médica como se ve sin el borrador: la fila activa, o el formulario vacío. */
+    private suspend fun historiaSinBorrador(pacienteId: Id): FormularioDeUnaFila {
+        val id = fichaParaEscribir(pacienteId).seccion(SeccionDeUnaFila.HISTORIA_MEDICA, pacienteId)
+        val fila = q.registroPorId(id).uno { it.toModel() }?.takeIf { it.pacienteId == pacienteId && it.activo }
+        return fila?.let { formularioDeLaFila(SeccionDeUnaFila.HISTORIA_MEDICA, it.campos) } ?: formularioVacio(SeccionDeUnaFila.HISTORIA_MEDICA)
+    }
+
+    /** RF-11b: lo cargado sin SI ni NO, o `null`. */
+    suspend fun borradorHistoriaMedica(pacienteId: Id): FormularioDeUnaFila? =
+        borradorDeHistoria(pq.extrasDePaciente(pacienteId, ESPECIALIDAD).lista { it.toModel() }, pacienteId)
+
+    /** RF-11b: «Descartar» el borrador: vuelve a verse lo de la web (que la lectura siguió guardando). */
+    suspend fun descartarBorradorHistoriaMedica(pacienteId: Id) {
+        val clave = claveDelBorradorDeHistoria(pacienteId)
+        pq.extrasDePaciente(pacienteId, ESPECIALIDAD).lista { it.toModel() }.filter { it.clave == clave }
+            .forEach { pq.upsertPacienteExtra(it.toRow(ahoraMillis(), deleted = true, dirty = false)) }
+    }
+
+    /** RF-12, RF-17: el examen clínico o el intrabucal, entero (lo no marcado en «no»), desde [consultaId]. */
+    suspend fun guardarExamen(pacienteId: Id, consultaId: Id, seccion: SeccionDeUnaFila, form: FormularioDeUnaFila) {
+        require(seccion != SeccionDeUnaFila.HISTORIA_MEDICA) { "la historia médica se guarda con guardarHistoriaMedica" }
+        soloConLaWeb(seccion.accion().seccion!!)
+        if (deshacerSiVuelve(pacienteId, seccion, form)) return
+        guardarSeccionDeUnaFila(pacienteId, consultaId, seccion, examenParaEnviar(seccion, form))
+    }
+
+    /**
+     * RF-10, RF-12 a RF-15: la sección en su fila visible (una por ficha; sin cargar, se crea) con [datos] y la referencia en
+     * [consultaId], y su envío entero (los que no salieron se juntan, `sumarALaCola`). Si no cambia nada de lo que ya figura en
+     * la web, no se escribe ni se manda.
+     */
+    private suspend fun guardarSeccionDeUnaFila(pacienteId: Id, consultaId: Id, seccion: SeccionDeUnaFila, datos: Map<String, String>) {
+        val ficha = fichaParaEscribir(pacienteId)
+        val id = ficha.seccion(seccion, pacienteId)
+        val previa = q.registroPorId(id).uno { it.toModel() }?.takeIf { it.pacienteId == pacienteId }
+        val actual = previa?.takeIf { it.activo }
+        val yaNoFigura = pq.extrasDePaciente(pacienteId, ESPECIALIDAD).lista { it.toModel() }.any { it.clave == OdontologiaBackend.PREFIJO_MARCA + id }
+        if (actual != null && !yaNoFigura && datos.all { (k, v) -> actual.campos[k] == v }) return
+        val campos = actual?.campos.orEmpty() + datos + (CAMPO_FICHA to ficha.campo)
+        guardar(RegistroClinico(id, pacienteId, consultaId, ESPECIALIDAD, seccion.tipo, campos = campos, remotoId = actual?.remotoId.orEmpty()))
+        encolar(pacienteId, seccion.accion(), id, consultaId, datos, FilaAnterior(previa?.let { FotoDeFila(it.consultaId, it.fecha?.toString(), it.campos, it.activo, it.remotoId) }))
+    }
+
+    /**
+     * A10 (RF-15, RF-17b): si [form] vuelve a como estaba la sección antes de un envío que todavía no salió (pendiente o en
+     * espera; no si se está enviando o la web ya lo resolvió), saca ese envío y los que siguen de la cola y deja la fila como
+     * estaba: con fila, la de la web con su consulta de referencia; sin cargar, sin la fila provisoria. Nada queda `dirty`.
+     * `false` si no hay nada que deshacer (entonces se guarda como siempre y, si ya salió, se manda el nuevo estado).
+     */
+    private suspend fun deshacerSiVuelve(pacienteId: Id, seccion: SeccionDeUnaFila, form: FormularioDeUnaFila): Boolean {
+        val e = escritura ?: return false
+        val id = fichaParaEscribir(pacienteId).seccion(seccion, pacienteId)
+        var deshecho = false
+        db.transaction {
+            val deshacibles = e.cola.envios(pacienteId).filter { it.datoId == id && it.accion == seccion.accion() }.takeLastWhile { it.deshacible }
+            val desde = deshacibles.indexOfLast { formularioDeLaFoto(seccion, it.anterior!!.fila) == form }
+            if (desde < 0) return@transaction
+            deshacibles.drop(desde).forEach { e.cola.quitar(pacienteId, it.clave) }
+            val foto = deshacibles[desde].anterior!!.fila
+            val actual = q.registroPorId(id).uno { it.toModel() }
+            if (foto != null) {
+                guardar(RegistroClinico(id, pacienteId, foto.consultaId, ESPECIALIDAD, seccion.tipo, foto.fecha?.let(LocalDate::parse), foto.campos, foto.activo, foto.remotoId))
+            } else if (actual != null) {
+                q.upsertRegistro(actual.toRow(ahoraMillis(), deleted = true, dirty = false))
+            }
+            deshecho = true
+        }
+        return deshecho
+    }
+
+    /** Lo que la pantalla mostraba de la fila de la foto: sin fila (o inactiva), el formulario vacío. */
+    private fun formularioDeLaFoto(seccion: SeccionDeUnaFila, foto: FotoDeFila?): FormularioDeUnaFila =
+        foto?.takeIf { it.activo }?.let { formularioDeLaFila(seccion, it.campos) } ?: formularioVacio(seccion)
+
+    private fun SeccionDeUnaFila.accion(): AccionOdontologia = when (this) {
+        SeccionDeUnaFila.HISTORIA_MEDICA -> AccionOdontologia.HISTORIA_MEDICA
+        SeccionDeUnaFila.EXAMEN_CLINICO -> AccionOdontologia.EXAMEN_CLINICO
+        SeccionDeUnaFila.EXAMEN_INTRABUCAL -> AccionOdontologia.EXAMEN_INTRABUCAL
+    }
+
+    /** RF-20, RF-21, RF-26: una cuota ya validada ([camposDeCuotaNueva]), con id `odp-` hasta que la web la confirme. */
+    suspend fun agregarCuota(pacienteId: Id, consultaId: Id, cuota: CuotaEnPantalla, alta: Long = ahoraMillis()): Id {
+        soloConLaWeb(SECCION_PLAN_PAGOS)
+        val datos = camposDeCuotaNueva(cuota)
+        val ficha = fichaParaEscribir(pacienteId)
+        val id = IdsOdontologiaPropios.cuota(newId())
+        guardar(filaDeCuotaNueva(id, pacienteId, consultaId, cuota, ficha, alta))
+        encolar(pacienteId, AccionOdontologia.CUOTA_ALTA, id, consultaId, datos)
+        return id
+    }
+
+    /**
+     * RF-22, RF-22b, RF-23, D2: las cuotas de [cuotasGeneradas] (si algo no vale, ninguna: `IllegalArgumentException`), cada una
+     * con su id `odp-`, al final del plan y en un solo envío; las que ya hay no se tocan. Devuelve sus ids, en orden.
+     */
+    suspend fun generarCuotas(
+        pacienteId: Id, consultaId: Id, iniciales: String, valorIniciales: String, mensuales: String, valorMensuales: String, hoy: LocalDate,
+        alta: Long = ahoraMillis(),
+    ): List<Id> {
+        soloConLaWeb(SECCION_PLAN_PAGOS)
+        val nuevas = cuotasGeneradas(iniciales, valorIniciales, mensuales, valorMensuales, hoy).map { IdsOdontologiaPropios.cuota(newId()) to it }
+        val ficha = fichaParaEscribir(pacienteId)
+        db.transaction {
+            nuevas.forEachIndexed { i, (id, c) -> guardar(filaDeCuotaNueva(id, pacienteId, consultaId, c, ficha, alta + i)) }
+        }
+        val cuotas = nuevas.map { (id, c) -> CuotaDelEnvio(id, camposDeCuotaNueva(c)) }
+        encolar(pacienteId, AccionOdontologia.CUOTAS_GENERAR, IdsOdontologiaPropios.generacion(newId()), consultaId, datosDeGenerar(cuotas))
+        return nuevas.map { it.first }
+    }
+
+    /**
+     * RF-21b, RF-24, RF-25: la cuota [id] (también la `odp-` ya confirmada, C3) con lo editado; manda **solo los campos cambiados**
+     * y su referencia pasa a [consultaId]. Lo inválido falla con el aviso (`IllegalArgumentException`) sin tocar nada.
+     */
+    suspend fun editarCuota(id: Id, editada: CuotaEnPantalla, consultaId: Id): ResultadoEdicion {
+        soloConLaWeb(SECCION_PLAN_PAGOS)
+        val fila = filaActiva(id, TIPO_CUOTA)?.takeIf { visibleEnLectura(it.id) } ?: return ResultadoEdicion.YA_NO_EXISTE
+        val original = datosDeCuota(fila) ?: return ResultadoEdicion.YA_NO_EXISTE
+        validarCuota(editada, original)?.let { throw IllegalArgumentException(it) }
+        val cambios = camposCambiados(original, editada)
+        if (cambios.isEmpty()) return ResultadoEdicion.SIN_CAMBIOS
+        val campos = fila.campos + buildMap {
+            cambios["cuota"]?.let { put(CAMPO_CUOTA, it) }
+            if ("valor" in cambios) centavosDeEntrada(editada.valor).let {
+                put(CAMPO_VALOR_CENTAVOS, it.toString())
+                put(CAMPO_VALOR_WEB, montoParaLaWeb(it))
+            }
+            cambios["descripcion"]?.let { put(CAMPO_DESCRIPCION_CUOTA, it) }
+            cambios["extra"]?.let { put(CAMPO_EXTRA, it) }
+            cambios["pagado"]?.let { put(CAMPO_PAGADO, it) }
+        }
+        guardar(fila.copy(campos = campos, fecha = if ("fecha" in cambios) editada.fecha else fila.fecha, consultaId = consultaId))
+        encolar(fila.pacienteId, AccionOdontologia.CUOTA_EDITAR, fila.id, consultaId, cambios)
+        return ResultadoEdicion.ACTUALIZADO
+    }
+
+    /** RF-20, RF-25: marcar o desmarcar «Pagado» es un cambio de la cuota (solo ese campo). */
+    suspend fun marcarCuotaPagada(id: Id, pagado: Boolean, consultaId: Id): ResultadoEdicion {
+        soloConLaWeb(SECCION_PLAN_PAGOS)
+        val original = filaActiva(id, TIPO_CUOTA)?.takeIf { visibleEnLectura(it.id) }?.let(::datosDeCuota) ?: return ResultadoEdicion.YA_NO_EXISTE
+        return editarCuota(id, formularioDeCuota(original).copy(pagado = pagado), consultaId)
+    }
+
+    /**
+     * RF-27: baja de la cuota (la confirmación la pide la pantalla); deja de verse enseguida. La que todavía no salió (sola o
+     * dentro de un «Generar cuotas») sale de la cola sin mandar nada. `false` si no existe.
+     */
+    suspend fun eliminarCuota(id: Id): Boolean {
+        soloConLaWeb(SECCION_PLAN_PAGOS)
+        return cambiar(id, TIPO_CUOTA, SECCION_PLAN_PAGOS, AccionOdontologia.CUOTA_BAJA, emptyMap()) { it.copy(activo = false) }
+    }
+
+    /** Una cuota cargada en el dispositivo, como las de la web; [alta] la ordena después de las de la web de su fecha (RF-29). */
+    private fun filaDeCuotaNueva(id: Id, pacienteId: Id, consultaId: Id, c: CuotaEnPantalla, ficha: FichaDeEscritura, alta: Long): RegistroClinico {
+        val centavos = centavosDeEntrada(c.valor)
+        val campos = mapOf(
+            CAMPO_CUOTA to c.cuota, CAMPO_VALOR_CENTAVOS to centavos.toString(), CAMPO_VALOR_WEB to montoParaLaWeb(centavos),
+            CAMPO_DESCRIPCION_CUOTA to c.descripcion, CAMPO_EXTRA to c.extra, CAMPO_PAGADO to if (c.pagado) "1" else "0",
+            CAMPO_ALTA_CUOTA to alta.toString(), CAMPO_FICHA to ficha.campo,
+        )
+        return RegistroClinico(id, pacienteId, consultaId, ESPECIALIDAD, TIPO_CUOTA, c.fecha, campos)
+    }
+
+    /** Las secciones de ortodoncia no existen fuera de la lectura de la web: solo se escriben si escriben en la web. */
+    private fun soloConLaWeb(seccion: String) {
+        check(escribeEnLaWeb(seccion)) { TextosOdontologia.NO_SE_CARGA_EN_LA_APP }
+    }
+
     // ---------- Común ----------
 
     private suspend fun registros(pacienteId: Id, tipo: String): List<RegistroClinico> {
@@ -630,6 +884,15 @@ class OdontologiaRepository(
         val campo: String get() = numero?.toString() ?: ""
         fun alerta(pacienteId: Id): Id = numero?.let(IdsOdontologiaWeb::alerta) ?: IdsFichaPendiente.alerta(pacienteId)
         fun odontograma(pacienteId: Id): Id = numero?.let(IdsOdontologiaWeb::odontograma) ?: IdsFichaPendiente.odontograma(pacienteId)
+
+        /** Spec 108: la fila de una sección de una fila (la que muestra la app, DW-105-1). */
+        fun seccion(seccion: SeccionDeUnaFila, pacienteId: Id): Id = numero?.let {
+            when (seccion) {
+                SeccionDeUnaFila.HISTORIA_MEDICA -> IdsOdontologiaWeb.historiaMedica(it)
+                SeccionDeUnaFila.EXAMEN_CLINICO -> IdsOdontologiaWeb.examenClinico(it)
+                SeccionDeUnaFila.EXAMEN_INTRABUCAL -> IdsOdontologiaWeb.examenIntrabucal(it)
+            }
+        } ?: IdsFichaPendiente.seccion(seccion, pacienteId)
     }
 
     /** Spec 104 (RF-77): la ficha del paciente nuevo está en la cola (no descartada). */
@@ -639,12 +902,19 @@ class OdontologiaRepository(
         escritura?.cola?.observar(pacienteId)?.map { fichaVigente(it) != null }?.distinctUntilChanged() ?: flowOf(false)
 
     /** Spec 104 (RF-2): el envío de este cambio a la cola (juntando lo que no salió) y el aviso al motor. */
-    private suspend fun encolar(pacienteId: Id, accion: AccionOdontologia, datoId: Id, consultaIdPedida: Id?, datos: Map<String, String>) {
+    private suspend fun encolar(
+        pacienteId: Id, accion: AccionOdontologia, datoId: Id, consultaIdPedida: Id?, datos: Map<String, String>, anterior: FilaAnterior? = null,
+    ) {
         val e = escritura ?: return
         // C3: la consulta `odp-c…` que la pantalla sigue teniendo abierta ya puede estar confirmada: va la de la web.
         val consultaId = consultaIdPedida?.let { idVigente(it) }
         val n = e.secuencia()
-        e.cola.sumar(EnvioOdontologia(claveDeEnvio(e.dispositivo, datoId, accion, n), accion, pacienteId, datoId, consultaId, datos, orden = n, medicoId = e.medicoDeLaSesion()))
+        e.cola.sumar(
+            EnvioOdontologia(
+                claveDeEnvio(e.dispositivo, datoId, accion, n), accion, pacienteId, datoId, consultaId, datos, orden = n,
+                medicoId = e.medicoDeLaSesion(), anterior = anterior,
+            ),
+        )
         e.avisar(pacienteId)
     }
 
@@ -779,6 +1049,10 @@ class OdontologiaRepository(
         const val SECCION_TRABAJO = "trabajo_realizado"
         const val SECCION_ODONTOGRAMA = "odontograma"
         const val SECCION_RADIOGRAFIAS_WEB = "radiografias"
+
+        /** Spec 108: las de ortodoncia (`SECCIONES_ESCRITURA_ORTODONCIA`). */
+        const val SECCION_HISTORIA_MEDICA = "historia_medica"
+        const val SECCION_PLAN_PAGOS = "plan_pagos"
         private const val SIN_VINCULO = "El paciente no está vinculado con la web de odontología"
         private const val PREFIJO_ARCHIVO_PROPIO = "odp-f"
         private val EXTENSIONES_IMAGEN = setOf("jpg", "jpeg", "png")

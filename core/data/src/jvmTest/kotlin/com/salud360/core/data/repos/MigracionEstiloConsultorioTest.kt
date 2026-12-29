@@ -55,6 +55,9 @@ class MigracionEstiloConsultorioTest {
     private suspend fun crearV11(archivo: File): SqlDriver {
         val driver = DriverFactory(archivo.absolutePath).createDriver()
         quitarColumnasDeLaV12(driver)
+        // Ni las tablas de la `12.sqm` (spec 011), que corre después.
+        ejecutar(driver, "DROP TABLE ficha_antecedente")
+        ejecutar(driver, "DROP TABLE aviso_para_copiar")
         ejecutar(driver, "PRAGMA user_version = 11")
         val insertar = "INSERT INTO consultorio (id, nombre, direccion, telefono, foto, color_primario, color_secundario, activo, updated_at, deleted, dirty) VALUES "
         ejecutar(driver, insertar + "('tobb-c3', 'Dique Inventado 433', 'Bulevar Inventado 505', '0000001', 'f.png', '#123456', '#abcdef', 1, 1000, 0, 0)")
@@ -93,12 +96,12 @@ class MigracionEstiloConsultorioTest {
 
     @Test
     fun la_version_del_esquema_es_la_12() {
-        assertEquals(12L, Salud360Db.Schema.version)
+        assertEquals(13L, Salud360Db.Schema.version)
     }
 
     @Test
     fun las_columnas_van_al_final_y_quedan_igual_que_en_una_base_nueva() = conBaseMigrada { driver, antes ->
-        assertEquals(12L, numero(driver, "PRAGMA user_version"))
+        assertEquals(13L, numero(driver, "PRAGMA user_version"))
         assertEquals(antes.columnas + COLUMNAS_DE_LA_V12, columnas(driver, "consultorio"))
         assertEquals(
             listOf(

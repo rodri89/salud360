@@ -86,6 +86,28 @@ data class HcConsulta(
     val estado: String = "ABIERTA",
     @SerialName("edad_mostrar") val edadMostrar: String = "",
     val propia: Boolean = true,
+    /** Spec 012: la edad guardada en la consulta (`consultas.edad_paciente`; `-2` o `0` = sin edad); null si no la informa. */
+    @SerialName("edad_meses") val edadMeses: Int? = null,
+)
+
+/**
+ * Spec 012: el bloque `desarrollo_paciente` de `GET consultas/{id}`: el desarrollo madurativo de todo el paciente como lo
+ * junta la web. `valores`: por hito (`dm_<id>`), el valor de la consulta más reciente que lo tiene; `tramos`: por consulta
+ * remota, el `mes` del catálogo de su primer hito. El mismo para cualquier consulta del paciente (incluye la pedida).
+ */
+@Serializable
+data class HcDesarrolloPaciente(
+    val version: Int = 0,
+    val valores: Map<String, HcValorDesarrollo> = emptyMap(),
+    val tramos: Map<String, Int> = emptyMap(),
+)
+
+/** Un hito del bloque: `"1"` logrado o `"0"` no logrado, de qué consulta remota viene y su fecha (`AAAA-MM-DD`). */
+@Serializable
+data class HcValorDesarrollo(
+    val valor: String,
+    @SerialName("consulta_id") val consultaId: String,
+    val fecha: String,
 )
 
 /** Cuerpo de `POST consultas/abrir`. */
@@ -116,6 +138,8 @@ data class HcRegistro(
     val fecha: String? = null,
     val campos: Map<String, String> = emptyMap(),
     val borrado: Boolean = false,
+    /** Spec 011 (RF-37): en una internación, el id en la web del ítem de antecedentes personales del que cuelga. */
+    @SerialName("item_id") val itemId: String? = null,
 )
 
 /** Cuerpo de `PUT consultas/{id}/registros`. */
@@ -135,6 +159,8 @@ data class HcRegistroRemoto(
      * Vacío en las listas que no llevan consulta (los screenings).
      */
     @SerialName("consulta_id") val consultaId: String = "",
+    /** Spec 011 (RF-35): con el servidor actualizado, el id en la web del ítem de antecedentes personales del que cuelga una internación. */
+    @SerialName("item_id") val itemId: String = "",
     /** Consulta donde se cargó el resultado, o "0" mientras no hay. */
     @SerialName("consulta_respuesta") val consultaRespuesta: String = "",
 )
