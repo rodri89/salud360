@@ -37,6 +37,8 @@ import com.salud360.core.data.repos.OdontologiaBackend
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.EleccionDeFicha
+import com.salud360.core.data.repos.EstiloDeConsultorios
+import com.salud360.core.data.repos.TemaDelConsultorio
 import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.PerfilesHcRepository
@@ -260,8 +262,16 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             )
         }
     }
-    // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen.
-    single { AgendaTurnosOnline(get(), get(), get(), config.turnosUrl) }
+    // Spec 010: el estilo y el ícono de los consultorios (copia de lo que informa turnos), con los íconos en el `ArchivoStore`
+    // que aporta cada plataforma y el turnos actual como origen (si cambia, se borra todo).
+    single { EstiloDeConsultorios(get(), get(), get<ArchivoStore>(), get<Settings>().comoAlmacenDeTexto(), config.turnosUrl) }
+    // Spec 010 (T9, RF-15): el guardián de cambios sin guardar del editor de estilo, que consulta el menú antes de salir.
+    single { com.salud360.core.data.admin.CambiosSinGuardar() }
+    // Spec 010 (T8): el tema de la sesión (consultorio del tema y último aplicado por usuario, en Settings).
+    single { TemaDelConsultorio(get(), get<Settings>().comoAlmacenDeTexto(), get<AuthRepository>().sesion) }
+    // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen. Spec 010: los catálogos
+    // aplican el estilo y la versión del ícono; sin `ArchivoStore` (tests que no lo registran) quedan como antes.
+    single { AgendaTurnosOnline(get(), get(), get(), config.turnosUrl, estilos = getOrNull<ArchivoStore>()?.let { get<EstiloDeConsultorios>() }) }
     single { TurnosRepository(get(), get()) }
     // Spec 007: especialidades y consultorios contra turnos, con la vigencia de sus catálogos y el turnos actual.
     single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad, agenda = get(), vigencia = get(), turnosActual = config.turnosUrl) }

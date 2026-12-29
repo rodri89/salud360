@@ -1,6 +1,10 @@
 package com.salud360.features.admin
 
 import com.salud360.core.data.admin.PanelConsultorios
+import com.salud360.core.data.admin.CambiosSinGuardar
+import com.salud360.core.data.admin.PanelEstiloConsultorio
+import com.salud360.core.data.network.TobbException
+import com.salud360.core.data.repos.EstiloDeConsultorios
 import com.salud360.core.data.admin.PanelEspecialidades
 import com.salud360.core.data.admin.FilaDelCatalogo
 import com.salud360.core.data.admin.avisoAlCambiarEspecialidad
@@ -92,6 +96,10 @@ class AdminViewModel(
     private val perfilesHc: PerfilesHcRepository,
     /** Códigos y nombres de las historias clínicas disponibles en la app. */
     val especialidadesHc: List<Pair<String, String>>,
+    /** Spec 010: el estilo y el ícono de los consultorios; sin él (sin `ArchivoStore`) no hay editor. */
+    private val estilos: EstiloDeConsultorios? = null,
+    /** Spec 010 (RF-15): el guardián que consulta el menú de `MainShell` antes de salir de «Administración». */
+    private val cambiosSinGuardar: CambiosSinGuardar? = null,
 ) : ViewModel() {
     val usuarios: StateFlow<List<Usuario>> = admin.observarUsuarios().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val medicos: StateFlow<List<Medico>> = admin.observarMedicos().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -117,14 +125,28 @@ class AdminViewModel(
     /** «Actualizar» en curso (RF-8): el botón queda quieto. */
     val actualizandoCatalogos: StateFlow<Boolean> = _actualizandoCatalogos
 
-    /** Los dos catálogos del administrador; cada uno que falla avisa su motivo (RF-6, RF-20) y no cambia nada. */
+    /**
+     * Los dos catálogos del administrador; cada uno que falla avisa su motivo (RF-6, RF-20) y no cambia nada. Spec 010: el de
+     * consultorios dice si hay conexión con turnos (RF-5) y, con él, se bajan los íconos que cambiaron (RF-4c).
+     */
     private suspend fun traerCatalogosDelAdministrador() {
         runCatching { admin.traerEspecialidades() }.onFailure { avisarError(motivoDeTurnos(it, AccionDeCatalogo.TRAER_CATALOGO, null)) }
-        runCatching { admin.traerConsultorios() }.onFailure { avisarError(motivoDeTurnosConsultorio(it, AccionDeCatalogo.TRAER_CATALOGO, null)) }
+        runCatching { admin.traerConsultorios() }
+            .onSuccess { _conexionConTurnos.value = true }
+            .onFailure {
+                if (esSinConexionConTurnos(it)) _conexionConTurnos.value = false
+                avisarError(motivoDeTurnosConsultorio(it, AccionDeCatalogo.TRAER_CATALOGO, null))
+            }
+        estilos?.let { e -> runCatching { e.refrescarIconosDelPanel(admin.observarConsultoriosDeLaPestania().first().map { it.id }) } }
     }
 
-    /** RF-8: «Actualizar» en «Especialidades» o «Consultorios»: el catálogo común y los dos del administrador. */
+    /** RF-8: «Actualizar» en «Especialidades» o «Consultorios»: el catálogo común y los dos del administrador. Spec 010 (RF-15, RF-47): con cambios sin guardar en el editor de estilo, pregunta antes. */
     fun actualizarCatalogos() {
+        val panel = panelEstilo
+        if (panel != null) panel.antesDe(::hacerActualizarCatalogos) else hacerActualizarCatalogos()
+    }
+
+    private fun hacerActualizarCatalogos() {
         if (_actualizandoCatalogos.value) return
         _actualizandoCatalogos.value = true
         viewModelScope.launch {
@@ -168,6 +190,55 @@ class AdminViewModel(
         actualizar = ::traerCatalogosDelAdministrador,
         avisar = { texto, esError -> if (esError) avisarError(texto) else avisar(texto) },
     )
+
+    private val _conexionConTurnos = MutableStateFlow(true)
+
+    /**
+     * Spec 010 (RF-5): si la última lectura del catálogo de consultorios llegó a turnos. Sin conexión, el editor de estilo queda
+     * en solo lectura hasta que una lectura («Actualizar») vuelva a llegar. No usa `ObservadorDeConexion`: su único aviso lo
+     * ocupa la cola de la HC general (`iniciar` reemplaza al anterior).
+     */
+    val conexionConTurnos: StateFlow<Boolean> = _conexionConTurnos
+
+    /**
+     * Spec 010 (T9): el editor de estilo e ícono de la pestaña «Consultorios». Los pedidos van por [estilos] (su scope: salir
+     * no los corta) y los resultados se muestran en el snackbar del panel (RF-15b). Null sin [estilos].
+     */
+    val panelEstilo: PanelEstiloConsultorio? = estilos?.let { e ->
+        PanelEstiloConsultorio(
+            scope = viewModelScope,
+            filas = consultoriosDeLaPestania,
+            conexion = conexionConTurnos,
+            avisos = e.avisos,
+            guardarEstilo = e::guardarEstilo,
+            subirIcono = e::subirIcono,
+            quitarIcono = e::quitarIcono,
+            avisar = { texto, esError ->
+                if (esError && texto.startsWith("Sin conexión")) _conexionConTurnos.value = false
+                if (esError) avisarError(texto) else avisar(texto)
+            },
+            cambiosSinGuardar = cambiosSinGuardar,
+        )
+    }
+
+    override fun onCleared() {
+        panelEstilo?.soltar()
+        super.onCleared()
+    }
+
+    /** Spec 010 (T11, RF-15b): `AdminScreen` avisa si está en pantalla; si no, los avisos del estilo los muestra `App`. */
+    fun panelEnPantalla(visible: Boolean) {
+        cambiosSinGuardar?.panelEnPantalla?.value = visible
+    }
+
+    /** Spec 010 (RF-4c): al abrir la solapa «Consultorios», los íconos que cambiaron o no están guardados. */
+    fun refrescarIconosDelPanel() {
+        val e = estilos ?: return
+        viewModelScope.launch { runCatching { e.refrescarIconosDelPanel(admin.observarConsultoriosDeLaPestania().first().map { it.id }) } }
+    }
+
+    /** Spec 010: los bytes del ícono guardado de [c] (o su copia), o null: va «Sin ícono» o el logo. */
+    suspend fun bytesDelIcono(c: Consultorio): ByteArray? = estilos?.bytesDelIcono(c)
 
     /** Nombre de cada especialidad y consultorio del dispositivo (también lo no vigente), para los avisos y la tarjeta (RF-7). */
     private suspend fun nombresDelCatalogo(): Map<Id, String> =
@@ -601,3 +672,6 @@ private const val PAUSA_DEL_IMPORTE_MS = 800L
 
 /** Aviso del panel de administración: [esError] lo muestra con el color de error en lugar del de éxito. */
 data class Aviso(val texto: String, val esError: Boolean = false)
+
+/** Spec 010 (RF-5): la lectura no llegó a turnos (sin red). */
+private fun esSinConexionConTurnos(e: Throwable): Boolean = e is TobbException && (e.codigo == "red" || e.status == 0)

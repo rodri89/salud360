@@ -226,9 +226,14 @@ fun MedicoPreferencia.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Bo
 
 // ---------- turnos ----------
 
-fun ConsultorioRow.toModel() = Consultorio(id, nombre, direccion, telefono, foto, color_primario, color_secundario, activo.b())
-fun Consultorio.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Boolean = true) =
-    ConsultorioRow(id, nombre, direccion, telefono, foto, colorPrimario, colorSecundario, activo.l(), updatedAt, deleted.l(), dirty.l())
+fun ConsultorioRow.toModel() = Consultorio(
+    id, nombre, direccion, telefono, foto, color_primario, color_secundario, activo.b(),
+    color_terciario, color_titulo, color_subtitulo, tipo_letra, estilo_estado.toInt(), icono_version, icono_estado.toInt(), icono_ruta,
+)
+fun Consultorio.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Boolean = true) = ConsultorioRow(
+    id, nombre, direccion, telefono, foto, colorPrimario, colorSecundario, activo.l(), updatedAt, deleted.l(), dirty.l(),
+    colorTerciario, colorTitulo, colorSubtitulo, tipoLetra, estiloEstado.toLong(), iconoVersion, iconoEstado.toLong(), iconoRuta,
+)
 
 fun HorarioRow.toModel() = HorarioMedico(
     id, medico_id, consultorio_id, dia.toDayOfWeek(), horario.toLocalTime(), doble.b(), TipoTurno.porCodigo(tipo_turno.toInt()),

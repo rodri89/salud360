@@ -24,7 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.salud360.core.ui.theme.LocalMarca
 import com.salud360.core.ui.theme.Salud360Colors
+import com.salud360.core.ui.theme.colorSobreMarca
 
 /**
  * Botón primario "píldora" con el degradado de marca (equivalente a `.rodri_button`).
@@ -41,18 +43,20 @@ fun PillButton(
         modifier = modifier
             .height(40.dp)
             .clip(CircleShape)
-            .background(if (enabled) Salud360Colors.BrandGradient else androidx.compose.ui.graphics.SolidColor(Salud360Colors.Grey))
+            .background(if (enabled) LocalMarca.current else androidx.compose.ui.graphics.SolidColor(Salud360Colors.Grey))
             .border(1.dp, if (enabled) Salud360Colors.NeonGreen.copy(alpha = 0.7f) else Color.Transparent, CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // Spec 010 (RF-22): sobre el primario del consultorio, blanco o negro según el contraste.
+        val texto = if (enabled) colorSobreMarca() else Color.White
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Color.White)
+                Icon(icon, contentDescription = null, tint = texto)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, color = Color.White, style = MaterialTheme.typography.labelLarge)
+            Text(text, color = texto, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

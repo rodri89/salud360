@@ -431,7 +431,7 @@ class CopiaEnfermedadesTest {
     @Test
     fun el_esquema_es_de_la_version_8_y_migrate_7_a_8_crea_la_tabla() {
         // El esquema actual es el de la versión 10 (8.sqm solo mueve datos y 9.sqm agrega la marca de consulta propia); acá se prueba la 7.sqm.
-        assertEquals(11L, Salud360Db.Schema.version)
+        assertEquals(12L, Salud360Db.Schema.version)
         val archivo = File.createTempFile("salud360-migracion", ".db").also { it.delete() }
         try {
             runBlocking {
@@ -466,6 +466,7 @@ class CopiaEnfermedadesTest {
                     // Ídem las de la `10.sqm` (T80).
                     execute(null, "ALTER TABLE laboratorio DROP COLUMN remoto_id", 0)
                     execute(null, "ALTER TABLE pendiente DROP COLUMN remoto_id", 0)
+                    quitarColumnasDeLaV12(this)
                     execute(null, "PRAGMA user_version = 7", 0)
                     execute(null, "INSERT INTO hc_config(medico_id, hc_codigo, config_json, recibida_en) VALUES ('$medico', 'general', 'null', 5)", 0)
                     execute(null, "INSERT INTO sync_estado(tabla, ultima_version, ultima_sync) VALUES ('paciente', 3, 0)", 0)
@@ -473,7 +474,7 @@ class CopiaEnfermedadesTest {
                 }
                 val driver = DriverFactory(archivo.absolutePath).createDriver()
                 val db = Salud360Db(driver)
-                assertEquals(11L, consultar(driver, "PRAGMA user_version"))
+                assertEquals(12L, consultar(driver, "PRAGMA user_version"))
                 // Lo que ya había en la base sigue ahí.
                 assertEquals(1L, consultar(driver, "SELECT count(*) FROM hc_config WHERE medico_id = '$medico' AND recibida_en = 5"))
                 assertEquals(3L, consultar(driver, "SELECT ultima_version FROM sync_estado WHERE tabla = 'paciente'"))

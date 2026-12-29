@@ -1,0 +1,15 @@
+-- v11 -> v12: estilo e ícono del consultorio (spec 010, RF-32, plan §4.2). Copia de lo que informa turnos (su dueño): los tres
+-- colores que faltaban (`color_primario` y `color_secundario` ya existían y se reusan), el tipo de letra (el valor CSS de la
+-- web), si el estilo vino nulo o ni vino (`estilo_estado`: 0 sin dato, 1 sin estilo propio, 2 con estilo), la versión del
+-- ícono (el nombre del archivo en turnos), su estado (0 desconocido, 1 sin ícono, 2 guardado, 3 no dibujable, 4 no se pudo
+-- descargar) y la clave de la imagen en `ArchivoStore`. Nada de esto queda `dirty` (RF-46). Lo que ya había queda en 0, sin
+-- dato. Van últimas porque `upsertConsultorio` es posicional (ver 3.sqm, 6.sqm y 10.sqm). Una sentencia por columna.
+-- Sin vuelta atrás en un dispositivo migrado.
+ALTER TABLE consultorio ADD COLUMN color_terciario TEXT;
+ALTER TABLE consultorio ADD COLUMN color_titulo TEXT;
+ALTER TABLE consultorio ADD COLUMN color_subtitulo TEXT;
+ALTER TABLE consultorio ADD COLUMN tipo_letra TEXT;
+ALTER TABLE consultorio ADD COLUMN estilo_estado INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE consultorio ADD COLUMN icono_version TEXT;
+ALTER TABLE consultorio ADD COLUMN icono_estado INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE consultorio ADD COLUMN icono_ruta TEXT;

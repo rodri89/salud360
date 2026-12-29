@@ -1,5 +1,11 @@
 package com.salud360.features.auth
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import com.salud360.core.ui.theme.CabeceraDelConsultorio
+import com.salud360.core.ui.theme.LocalIsDarkTheme
+import com.salud360.core.ui.theme.LocalMarca
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,12 +62,14 @@ import org.koin.compose.viewmodel.koinViewModel
  * Mantiene la estética original (fondo con degradado teal, botón píldora) sobre una tarjeta centrada.
  */
 @Composable
-fun LoginScreen(onLogin: (Sesion) -> Unit, vm: LoginViewModel = koinViewModel()) {
+fun LoginScreen(onLogin: (Sesion) -> Unit, vm: LoginViewModel = koinViewModel(), consultorio: CabeceraDelConsultorio? = null) {
     val state by vm.state.collectAsState()
     var verPassword by remember { mutableStateOf(false) }
 
+    // Spec 010 (RF-37): con el consultorio recordado (solo web), el fondo y la cabecera van con su pincel de marca (el primario en
+    // modo claro; en oscuro, el degradado de siempre) y el botón «Iniciar sesión» con su color (`PillButton` usa `LocalMarca`).
     Box(
-        modifier = Modifier.fillMaxSize().background(Salud360Colors.BrandGradient),
+        modifier = Modifier.fillMaxSize().background(LocalMarca.current),
         contentAlignment = Alignment.Center,
     ) {
         Card(
@@ -74,11 +82,15 @@ fun LoginScreen(onLogin: (Sesion) -> Unit, vm: LoginViewModel = koinViewModel())
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Box(
-                    modifier = Modifier.size(72.dp).clip(CircleShape).background(Salud360Colors.BrandGradient),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+                if (consultorio != null) {
+                    CabeceraDelLogin(consultorio)
+                } else {
+                    Box(
+                        modifier = Modifier.size(72.dp).clip(CircleShape).background(Salud360Colors.BrandGradient),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+                    }
                 }
                 Text("Salud 360", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 Text("Historia clínica digital y turnos", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -159,5 +171,27 @@ fun LoginScreen(onLogin: (Sesion) -> Unit, vm: LoginViewModel = koinViewModel())
                 }
             }
         }
+    }
+}
+
+/**
+ * Spec 010 (RF-37, RF-43b): el ícono del consultorio (o el logo) y su nombre (si turnos lo informa) sobre el pincel de marca;
+ * el nombre en el color del título en modo claro, en blanco en modo oscuro.
+ */
+@Composable
+private fun CabeceraDelLogin(c: CabeceraDelConsultorio) {
+    val colorTitulo = c.colorTitulo?.takeIf { !LocalIsDarkTheme.current } ?: Color.White
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LocalMarca.current).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val icono = c.icono
+        if (icono != null) {
+            Image(icono, contentDescription = c.titulo, contentScale = ContentScale.Fit, modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)))
+        } else {
+            Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = colorTitulo, modifier = Modifier.size(48.dp))
+        }
+        c.titulo?.let { Text(it, color = colorTitulo, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center) }
     }
 }

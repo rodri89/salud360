@@ -1,5 +1,6 @@
 package com.salud360.app
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -58,7 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
@@ -68,6 +74,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.salud360.core.data.admin.CambiosSinGuardar
 import com.salud360.core.data.odontologia.puedeVerDeudores
 import com.salud360.core.data.repos.DestinoDeudor
 import com.salud360.core.data.repos.EleccionDeFicha
@@ -91,6 +98,10 @@ import com.salud360.core.model.auth.Sesion
 import com.salud360.core.ui.components.InitialsAvatar
 import com.salud360.core.ui.components.LoadingIndicator
 import com.salud360.core.ui.components.toDisplay
+import com.salud360.core.ui.theme.LocalCabeceraDelConsultorio
+import com.salud360.core.ui.theme.LocalIsDarkTheme
+import com.salud360.core.ui.theme.LocalMarca
+import com.salud360.core.ui.theme.LocalTemaDeColores
 import com.salud360.core.ui.theme.Salud360Colors
 import com.salud360.especialidades.odontologia.DeudoresScreen
 import com.salud360.features.admin.AdminScreen
@@ -341,16 +352,33 @@ fun MainShell(sesion: Sesion, onLogout: () -> Unit, anchoMaximoContenido: Dp? = 
         }
     }
 
+    // Spec 010 (RF-15): al salir de «Administración» (otra opción del menú o «Salir») con cambios sin guardar en el editor de
+    // estilo del consultorio, se pregunta antes. Sin editor (`CambiosSinGuardar` sin guardián), sigue directo.
+    val cambiosSinGuardar = remember { koin.getOrNull<CambiosSinGuardar>() }
+    val salirDeAdmin: (() -> Unit) -> Unit = { seguir ->
+        if (cambiosSinGuardar != null && esRutaDeAdmin(rutaActual)) cambiosSinGuardar.antesDeSalir(seguir) else seguir()
+    }
+    val navegar: (String) -> Unit = { ruta ->
+        if (esRutaDeAdmin(ruta)) nav.navigate(ruta) { launchSingleTop = true } else salirDeAdmin { nav.navigate(ruta) { launchSingleTop = true } }
+    }
+    val salir: () -> Unit = { salirDeAdmin(onLogout) }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val ancho = maxWidth >= 840.dp
         Row(Modifier.fillMaxSize()) {
-            if (ancho) BarraLateral(items, rutaActual, sesion, contexto, estadoSync.online, estadoSync.pendientes, onNavegar = { nav.navigate(it) { launchSingleTop = true } }, onLogout = onLogout)
+            if (ancho) BarraLateral(items, rutaActual, sesion, contexto, estadoSync.online, estadoSync.pendientes, onNavegar = navegar, onLogout = salir)
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 bottomBar = {
                     if (!ancho) NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        items.forEach { it -> NavigationBarItem(selected = rutaActual?.startsWith(it.ruta) == true, onClick = { nav.navigate(it.ruta) { launchSingleTop = true } }, icon = { Icon(it.icono, contentDescription = it.titulo) }, label = { Text(it.titulo) }) }
-                        NavigationBarItem(selected = false, onClick = onLogout, icon = { Icon(Icons.Default.Logout, contentDescription = "Salir") }, label = { Text("Salir") })
+                        // Spec 010 (RF-22, RF-24): en teléfonos, sin ícono ni textos del consultorio; en modo claro con estilo propio,
+                        // la opción elegida en el color primario y el indicador en el primario al 16 %. Sin tema, como siempre.
+                        val primarioDelTema = LocalTemaDeColores.current?.primario
+                        val coloresItem = if (primarioDelTema != null) {
+                            NavigationBarItemDefaults.colors(selectedIconColor = primarioDelTema, selectedTextColor = primarioDelTema, indicatorColor = primarioDelTema.copy(alpha = 0.16f))
+                        } else NavigationBarItemDefaults.colors()
+                        items.forEach { it -> NavigationBarItem(selected = rutaActual?.startsWith(it.ruta) == true, onClick = { navegar(it.ruta) }, icon = { Icon(it.icono, contentDescription = it.titulo) }, label = { Text(it.titulo) }, colors = coloresItem) }
+                        NavigationBarItem(selected = false, onClick = salir, icon = { Icon(Icons.Default.Logout, contentDescription = "Salir") }, label = { Text("Salir") }, colors = coloresItem)
                     }
                 },
             ) { padding ->
@@ -577,26 +605,60 @@ private fun BarraLateral(
     items: List<ItemNav>, rutaActual: String?, sesion: Sesion, contexto: ContextoMedico?, online: Boolean, pendientes: Int,
     onNavegar: (String) -> Unit, onLogout: () -> Unit,
 ) {
+    // Spec 010 (RF-22 a RF-25): con consultorio del tema, la cabecera muestra su ícono, su nombre y «nombre · rol». En modo claro
+    // con estilo propio, el fondo es el color primario y los textos, las opciones y los botones van en el color del título
+    // (el subtítulo en el suyo); en modo oscuro o sin estilo propio, en blanco sobre el degradado, como siempre.
+    val cabecera = LocalCabeceraDelConsultorio.current
+    val claro = !LocalIsDarkTheme.current
+    val colorTitulo = cabecera?.colorTitulo?.takeIf { claro } ?: Color.White
+    val colorSubtitulo = cabecera?.colorSubtitulo?.takeIf { claro } ?: Color.White.copy(alpha = 0.9f)
+    val conPrimario = LocalTemaDeColores.current?.primario != null
     NavigationRail(
-        modifier = Modifier.fillMaxHeight().width(112.dp).background(Salud360Colors.BrandGradient),
-        containerColor = Color.Transparent, contentColor = Color.White,
+        modifier = Modifier.fillMaxHeight().width(112.dp).background(LocalMarca.current),
+        containerColor = Color.Transparent, contentColor = colorTitulo,
         header = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 12.dp)) {
-                Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = Color.White, modifier = Modifier.height(32.dp))
-                Text("Salud 360", color = Color.White, fontWeight = FontWeight.Bold)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 12.dp, start = 6.dp, end = 6.dp)) {
+                if (cabecera == null) {
+                    Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = Color.White, modifier = Modifier.height(32.dp))
+                    Text("Salud 360", color = Color.White, fontWeight = FontWeight.Bold)
+                } else {
+                    val icono = cabecera.icono
+                    if (icono != null) {
+                        Image(icono, contentDescription = cabecera.titulo, contentScale = ContentScale.Fit, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                    } else {
+                        Icon(Icons.Default.HealthAndSafety, contentDescription = null, tint = colorTitulo, modifier = Modifier.height(32.dp))
+                    }
+                    // La barra mide 112 dp: un nombre largo se corta en dos líneas.
+                    Text(
+                        cabecera.titulo ?: "Salud 360", color = colorTitulo, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 // Foto del médico gestionado (el propio, o el que eligió la secretaria); si no hay, iniciales del usuario.
                 FotoMedico(contexto?.medicoId, contexto?.nombre ?: sesion.usuario.nombreCompleto, size = 44, colorIniciales = Color.White.copy(alpha = 0.25f))
-                Text(sesion.usuario.nombre, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                if (contexto != null && contexto.nombre != sesion.usuario.nombreCompleto) Text(contexto.nombre.substringBefore(","), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                if (cabecera == null) {
+                    Text(sesion.usuario.nombre, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                } else {
+                    Text(cabecera.subtitulo, color = colorSubtitulo, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
+                if (contexto != null && contexto.nombre != sesion.usuario.nombreCompleto) Text(contexto.nombre.substringBefore(","), color = colorSubtitulo.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
             }
         },
     ) {
+        // El indicador de la opción elegida en el color del título y su ícono en el primario (con estilo propio en modo claro).
+        val coloresItem = NavigationRailItemDefaults.colors(
+            selectedIconColor = if (conPrimario) MaterialTheme.colorScheme.primary else Salud360Colors.TealEnd,
+            unselectedIconColor = colorTitulo,
+            indicatorColor = colorTitulo.copy(alpha = 0.9f),
+            selectedTextColor = colorTitulo,
+            unselectedTextColor = colorTitulo,
+        )
         items.forEach { it ->
             NavigationRailItem(
                 selected = rutaActual?.startsWith(it.ruta) == true, onClick = { onNavegar(it.ruta) },
-                icon = { Icon(it.icono, contentDescription = it.titulo) }, label = { Text(it.titulo, color = Color.White) },
-                colors = NavigationRailItemDefaults.colors(selectedIconColor = Salud360Colors.TealEnd, unselectedIconColor = Color.White, indicatorColor = Color.White.copy(alpha = 0.9f), selectedTextColor = Color.White, unselectedTextColor = Color.White),
+                icon = { Icon(it.icono, contentDescription = it.titulo) }, label = { Text(it.titulo, color = colorTitulo) },
+                colors = coloresItem,
             )
         }
         Spacer(Modifier.weight(1f))
@@ -607,9 +669,9 @@ private fun BarraLateral(
             // Se vuelve a mostrar cuando ese servidor exista.
             if (MOSTRAR_ESTADO_SYNC) {
                 Icon(if (online) Icons.Default.CloudDone else Icons.Default.CloudOff, contentDescription = null, tint = if (online) Salud360Colors.NeonGreen else Salud360Colors.Warning)
-                Text(if (pendientes > 0) "$pendientes por sincronizar" else if (online) "Sincronizado" else "Sin conexión", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                Text(if (pendientes > 0) "$pendientes por sincronizar" else if (online) "Sincronizado" else "Sin conexión", color = colorTitulo, style = MaterialTheme.typography.labelSmall)
             }
-            IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, contentDescription = "Cerrar sesión", tint = Color.White) }
+            IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, contentDescription = "Cerrar sesión", tint = colorTitulo) }
         }
     }
 }

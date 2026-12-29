@@ -134,7 +134,9 @@ class TurnosBridge(private val db: Salud360Db, private val sync: SyncService) {
     private suspend fun importarConsultorio(c: TobbConsultorio): String {
         val id = "tobb-c${c.id}"
         val previo = db.turnosQueries.consultorioPorId(id).uno { it.toModel() }
-        val consultorio = Consultorio(id, c.nombre.ifBlank { previo?.nombre ?: "Consultorio ${c.id}" }, c.direccion ?: "", c.telefono ?: "", previo?.foto, previo?.colorPrimario, previo?.colorSecundario, true)
+        // Spec 010: con el estilo y el ícono guardados (el `upsert` posicional los borraría).
+        val consultorio = Consultorio(id, c.nombre.ifBlank { previo?.nombre ?: "Consultorio ${c.id}" }, c.direccion ?: "", c.telefono ?: "", activo = true)
+            .conEstiloEIconoDe(previo)
         guardar(Tablas.CONSULTORIOS, id, consultorio, Consultorio.serializer()) { db.turnosQueries.upsertConsultorio(it.toRow(ahoraMillis(), dirty = false)) }
         return id
     }

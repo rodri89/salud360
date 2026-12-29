@@ -117,7 +117,9 @@ class TurnosImportador(
     private suspend fun importarConsultorio(c: TobbConsultorio): String {
         val id = "tobb-c${c.id}"
         val previo = db.turnosQueries.consultorioPorId(id).uno { it.toModel() }
-        val informado = Consultorio(id, c.nombre.ifBlank { previo?.nombre ?: "Consultorio ${c.id}" }, c.direccion ?: "", c.telefono ?: "", previo?.foto, previo?.colorPrimario, previo?.colorSecundario, true)
+        // Spec 010: con el estilo y el ícono guardados (el `upsert` posicional los borraría).
+        val informado = Consultorio(id, c.nombre.ifBlank { previo?.nombre ?: "Consultorio ${c.id}" }, c.direccion ?: "", c.telefono ?: "", activo = true)
+            .conEstiloEIconoDe(previo)
         // Spec 007 (RF-5): no cambia el estado de lo conocido (antes lo dejaba activo); si es vigente, tampoco sus datos.
         val consultorio = fusionarDelInicioDeSesion(previo, informado, vigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, id))
         db.turnosQueries.upsertConsultorio(consultorio.toRow(ahoraMillis(), dirty = false))

@@ -227,6 +227,10 @@ reactivar especialidades y consultorios en turnos** (el dueño del dato) desde l
   existe en turnos») y sin conexión o rechazo (RF-19, RF-27) valen igual para los consultorios.
 - RF-44: EL SISTEMA no crea, activa ni desactiva consultorios solo en el dispositivo; la pestaña «Consultorios» ya no
   guarda nada local (RF-31). El estilo y la foto del consultorio no se piden ni se cambian.
+  > **[Reemplazado en parte por la 010, 2026-12-23]** La segunda oración ya no rige: desde la spec 010
+  > (`010-consultorio-colores-icono`) la pestaña «Consultorios» lee y cambia en turnos el ícono y el estilo. El «nada
+  > local» de este RF significa «nada cambiado solo en el dispositivo»: guardar una copia de lo que informa turnos (para
+  > el tema y sin conexión) está permitido.
 
 ## Requisitos no funcionales
 
@@ -308,6 +312,14 @@ Para los **consultorios** (cambio del 2026-11-21), con su test de reglas:
 - Editar el nombre, la foto o el color de una especialidad.
 - Editar el nombre, la dirección, el teléfono, la foto o el estilo de un consultorio (el alta y la activación sí están,
   RF-34 a RF-44).
+  > **[Reemplazado en parte por la 010, 2026-12-23]** La foto (ícono) y el estilo de un consultorio activo sí se editan
+  > desde la spec 010; nombre, dirección y teléfono siguen fuera de alcance.
+  > **[Reemplazado en parte por el cambio de la 010 aprobado el 2026-12-28]** Nombre, dirección y teléfono de un
+  > consultorio **activo** también se editan en turnos desde la pestaña «Consultorios» (RF-56 a RF-61b de la 010). En
+  > este punto solo queda fuera de alcance editar un consultorio inactivo. También, nombre, dirección y
+  > teléfono de los consultorios que vienen en el catálogo común se actualizan al iniciar sesión y al abrir la app
+  > (RF-61f de la 010): es una excepción, solo para esos tres datos, a la regla de esta spec de que el catálogo común no
+  > cambia los datos de un consultorio ya conocido. El estado y la vigencia siguen como acá.
 - Arreglar en turnos el envío de recordatorios con un consultorio inactivo (RF-41 lo evita al no dejar desactivar uno con
   turnos por delante).
 - Cambiar desde la app la especialidad o el consultorio de un médico **en turnos** (la tarjeta del médico sigue

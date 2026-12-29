@@ -16,7 +16,56 @@ data class Consultorio(
     val colorPrimario: String? = null,
     val colorSecundario: String? = null,
     val activo: Boolean = true,
-)
+    // Spec 010: estilo e ícono que informa turnos (su dueño), al final y con valor por omisión (los `Consultorio(...)`
+    // posicionales de antes siguen compilando). `colorPrimario` y `colorSecundario` son también parte del estilo.
+    val colorTerciario: String? = null,
+    val colorTitulo: String? = null,
+    val colorSubtitulo: String? = null,
+    /** El valor CSS que guarda la web de turnos (p. ej. `Georgia, serif`). */
+    val tipoLetra: String? = null,
+    /** [ESTILO_SIN_DATO], [ESTILO_SIN_ESTILO_PROPIO] o [ESTILO_PROPIO]. */
+    val estiloEstado: Int = ESTILO_SIN_DATO,
+    /** El nombre del archivo del ícono en turnos (cambia con cada subida). */
+    val iconoVersion: String? = null,
+    /** [ICONO_DESCONOCIDO], [ICONO_SIN_ICONO], [ICONO_GUARDADO], [ICONO_NO_DIBUJABLE] o [ICONO_NO_DESCARGADO]. */
+    val iconoEstado: Int = ICONO_DESCONOCIDO,
+    /** Clave de la imagen guardada en `ArchivoStore`. */
+    val iconoRuta: String? = null,
+) {
+    /**
+     * Spec 010 (plan §4.3): este consultorio (armado con lo que informó turnos) con el estilo y el ícono que ya guardaba el
+     * dispositivo en [previo]. Lo usan todos los caminos que reescriben la fila con `upsertConsultorio`, que es posicional:
+     * sin esto, cada catálogo borraría el estilo y el ícono. Copia también la `foto` vieja, como hacían esos caminos.
+     */
+    fun conEstiloEIconoDe(previo: Consultorio?): Consultorio = if (previo == null) this else copy(
+        foto = previo.foto,
+        colorPrimario = previo.colorPrimario,
+        colorSecundario = previo.colorSecundario,
+        colorTerciario = previo.colorTerciario,
+        colorTitulo = previo.colorTitulo,
+        colorSubtitulo = previo.colorSubtitulo,
+        tipoLetra = previo.tipoLetra,
+        estiloEstado = previo.estiloEstado,
+        iconoVersion = previo.iconoVersion,
+        iconoEstado = previo.iconoEstado,
+        iconoRuta = previo.iconoRuta,
+    )
+
+    companion object {
+        /** Turnos todavía no informó el estilo (o es un servidor viejo): se conserva lo guardado (RF-50). */
+        const val ESTILO_SIN_DATO = 0
+        const val ESTILO_SIN_ESTILO_PROPIO = 1
+        const val ESTILO_PROPIO = 2
+
+        const val ICONO_DESCONOCIDO = 0
+        const val ICONO_SIN_ICONO = 1
+        const val ICONO_GUARDADO = 2
+        /** Un formato que la app no dibuja (RF-4b): no se vuelve a pedir hasta otra versión. */
+        const val ICONO_NO_DIBUJABLE = 3
+        /** La descarga falló (RF-4): se conserva la copia que hubiera. */
+        const val ICONO_NO_DESCARGADO = 4
+    }
+}
 
 /** Especialidad para la agenda de turnos (catálogo público de turnosonlinebb). */
 @Serializable

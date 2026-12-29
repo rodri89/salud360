@@ -190,6 +190,11 @@ class AgendaTurnosOnline(
     private val vigencia: VigenciaDelCatalogo? = null,
     /** Spec 007: el turnos actual (su URL), el origen que se guarda con cada catálogo. */
     private val origen: String? = null,
+    /**
+     * Spec 010: aplica el estilo y la versión del ícono que traen los catálogos y las respuestas de consultorios (solo esas
+     * columnas). Sin él (tests viejos), los catálogos funcionan como antes.
+     */
+    private val estilos: EstiloDeConsultorios? = null,
 ) {
     private val log = Logger.withTag("TurnosOnline")
     private val q get() = db.turnosQueries
@@ -524,7 +529,8 @@ class AgendaTurnosOnline(
     }
 
     suspend fun sincronizarAdministracion() {
-        val catalogo = decodificar(TobbCatalogosResponse.serializer(), turnos.tobbGet("catalogos"))
+        val crudo = turnos.tobbGet("catalogos")
+        val catalogo = decodificar(TobbCatalogosResponse.serializer(), crudo)
         val usuarios = runCatching { decodificar(TobbUsuariosResponse.serializer(), turnos.tobbGet("usuarios")).usuarios }
             .onFailure { log.w { "no se pudieron traer los usuarios de turnos: ${it.message}" } }
             .getOrDefault(emptyList())
@@ -544,8 +550,10 @@ class AgendaTurnosOnline(
             // (eso lo decide el catálogo de consultorios del administrador); los desconocidos entran para mostrar su nombre.
             catalogo.consultorios.forEach {
                 val id = TobbIds.consultorio(it.id)
-                if (q.consultorioPorId(id).uno { fila -> fila.toModel() } == null) {
-                    q.upsertConsultorio(Consultorio(id, it.nombre, it.direccion, it.telefono).toRow(ahora, dirty = false))
+                val previo = q.consultorioPorId(id).uno { fila -> fila.toModel() }
+                if (previo == null) {
+                    // Spec 010: sin previo no hay estilo ni ícono que copiar; entra sin dato (lo trae `EstiloDeConsultorios`).
+                    q.upsertConsultorio(Consultorio(id, it.nombre, it.direccion, it.telefono).conEstiloEIconoDe(previo).toRow(ahora, dirty = false))
                 }
             }
             // Spec 007 (RF-3, RF-4): el catálogo común no cambia nombre, estado ni vigencia de las especialidades que ya se
@@ -616,6 +624,8 @@ class AgendaTurnosOnline(
                 )
             }
         }
+        // Spec 010: el estilo y la versión del ícono de cada consultorio (también los conocidos: solo esas columnas).
+        estilos?.aplicarCatalogo(crudo)
         log.d {
             "Panel: ${catalogo.medicos.size} médicos, ${catalogo.consultorios.size} consultorios, " +
                 "${catalogo.especialidades.size} especialidades, ${usuarios.size} usuarios, ${secretarias.size} secretarias"
@@ -712,14 +722,14 @@ class AgendaTurnosOnline(
 
     private fun cantidadesDe(c: TobbConsultorioDelAdmin) = CantidadesDeConsultorio(c.medicosActivos, c.secretariasActivas, c.turnosPorDelante)
 
-    /** El consultorio que informó turnos, con la foto y los colores de la copia del dispositivo (turnos no los manda). */
+    /**
+     * El consultorio que informó turnos, con la foto, el estilo y el ícono de la copia del dispositivo (spec 010: los escribe
+     * solo `EstiloDeConsultorios`, con sus consultas propias; el `upsert` posicional los borraría).
+     */
     private suspend fun guardarDeTurnos(c: TobbConsultorioDelAdmin, ahora: Long): Consultorio {
         val id = TobbIds.consultorio(c.id)
         val previo = q.consultorioPorId(id).uno { it.toModel() }
-        val consultorio = Consultorio(
-            id, c.nombre, c.direccion, c.telefono, foto = previo?.foto, colorPrimario = previo?.colorPrimario,
-            colorSecundario = previo?.colorSecundario, activo = c.activo == 1,
-        )
+        val consultorio = Consultorio(id, c.nombre, c.direccion, c.telefono, activo = c.activo == 1).conEstiloEIconoDe(previo)
         q.upsertConsultorio(consultorio.toRow(ahora, dirty = false))
         return consultorio
     }
@@ -730,11 +740,17 @@ class AgendaTurnosOnline(
      * o viene incompleto, lanza [TobbException] y no cambia nada.
      */
     suspend fun traerConsultoriosAdmin(): List<ConsultorioDelAdmin> {
-        val r = leer("informó el catálogo de consultorios", TobbConsultoriosDelAdminResponse.serializer(), turnos.tobbGet("consultorios-admin"))
+        val crudo = turnos.tobbGet("consultorios-admin")
+        val r = leer("informó el catálogo de consultorios", TobbConsultoriosDelAdminResponse.serializer(), crudo)
         val ahora = ahoraMillis()
         val lista = mutableListOf<ConsultorioDelAdmin>()
         db.transaction {
             r.consultorios.forEach { lista += ConsultorioDelAdmin(guardarDeTurnos(it, ahora), cantidadesDe(it)) }
+        }
+        // Spec 010: después de reescribir las filas, el estilo y la versión del ícono que informó turnos.
+        if (estilos != null) {
+            estilos.aplicarCatalogo(crudo)
+            for (i in lista.indices) lista[i] = lista[i].copy(consultorio = conEstiloGuardado(lista[i].consultorio))
         }
         if (vigencia != null && origen != null) {
             vigencia.fijar(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, Vigencia(origen, lista.map { it.consultorio.id }.toSet()))
@@ -753,7 +769,7 @@ class AgendaTurnosOnline(
             ?: throw TobbException(422, "datos_invalidos", if (avisoDelTelefono(telefono) != null) AVISO_TELEFONO else "Faltan datos del consultorio")
         val obj = turnos.tobbPost("consultorios", cuerpo(TobbConsultorioRequest.serializer(), TobbConsultorioRequest(datos.nombre, datos.direccion, datos.telefono)))
         val r = leer("confirmó el alta pero no informó el consultorio", TobbAltaConsultorioResponse.serializer(), obj)
-        val consultorio = guardarDeTurnos(r.consultorio, ahoraMillis())
+        val consultorio = aplicarEstiloDe(obj, guardarDeTurnos(r.consultorio, ahoraMillis()))
         sumarVigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, consultorio.id)
         _cantidadesPorConsultorio.update { it + (consultorio.id to cantidadesDe(r.consultorio)) }
         return AltaDeConsultorio(reactivado = r.resultado == "reactivado", consultorio = consultorio)
@@ -768,11 +784,21 @@ class AgendaTurnosOnline(
         val n = TobbIds.numero(id) ?: throw TobbException(400, "consultorio", "El consultorio $id no pertenece a turnosonlinebb")
         val obj = turnos.tobbPut("consultorios/$n/activo", cuerpo(TobbActivoRequest.serializer(), TobbActivoRequest(activo)))
         val r = leer("respondió pero no informó en qué quedó el consultorio", TobbConsultorioActivoResponse.serializer(), obj)
-        val consultorio = guardarDeTurnos(r.consultorio, ahoraMillis())
+        val consultorio = aplicarEstiloDe(obj, guardarDeTurnos(r.consultorio, ahoraMillis()))
         sumarVigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, consultorio.id)
         _cantidadesPorConsultorio.update { it + (consultorio.id to cantidadesDe(r.consultorio)) }
         return consultorio
     }
+
+    /** Spec 010: el estilo y la versión del ícono de la fila `consultorio` de una respuesta; devuelve la copia que quedó. */
+    private suspend fun aplicarEstiloDe(respuesta: JsonObject, consultorio: Consultorio): Consultorio {
+        val e = estilos ?: return consultorio
+        (respuesta["consultorio"] as? JsonObject)?.let { e.aplicarDelCatalogo(it) }
+        return conEstiloGuardado(consultorio)
+    }
+
+    private suspend fun conEstiloGuardado(consultorio: Consultorio): Consultorio =
+        q.consultorioPorId(consultorio.id).uno { it.toModel() } ?: consultorio
 
     /** Decodifica una respuesta de turnos; si no tiene lo que tiene que tener, `TobbException(500, "respuesta")`. */
     private fun <T> leer(queFalto: String, serializer: KSerializer<T>, obj: JsonObject): T = try {

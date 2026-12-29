@@ -33,7 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.salud360.core.ui.theme.LocalIsDarkTheme
+import com.salud360.core.ui.theme.LocalMarca
 import com.salud360.core.ui.theme.Salud360Colors
+import com.salud360.core.ui.theme.colorSobreMarca
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 
 /**
  * Tarjeta de sección de la historia clínica: título índigo clicable que despliega el contenido
@@ -106,8 +110,11 @@ fun BrandPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
     ) {
-        Box(Modifier.background(Salud360Colors.BrandGradient)) {
-            Column(modifier = Modifier.padding(16.dp), content = content)
+        // Spec 010: el primario del consultorio en modo claro (si no, el degradado), con el texto por omisión que se lee encima.
+        Box(Modifier.background(LocalMarca.current)) {
+            CompositionLocalProvider(LocalContentColor provides colorSobreMarca()) {
+                Column(modifier = Modifier.padding(16.dp), content = content)
+            }
         }
     }
 }

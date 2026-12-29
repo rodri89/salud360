@@ -4,6 +4,11 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 `specs/*/tasks.md` y en `git log`. Nunca datos sensibles (tokens, contraseñas, datos de pacientes, fechas de
 registros de personas): el repo es público.
 
+- **OJO, migración de la 010 (2026-12-29):** hay que renumerar `11.sqm` a `13.sqm` (y ajustar el `.sq`, los tests que fijan
+  la versión y los que simulan bases viejas a la versión 14). `main` ya trae la v13 con `12.sqm` (spec 011, antecedentes
+  de pediatría): una base v13 no correría una `11.sqm` nunca (SQLDelight corre solo las migraciones con número ≥ la versión
+  guardada). Después de renumerar, mergear `main` y volver a correr la suite antes de publicar.
+
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
 - Sesión diaria y «Recordar contraseña» (2026-12-08, sin spec, rama `sesion-diaria-y-recordar-contrasena`): `Sesion.fechaIngreso`
@@ -21,6 +26,54 @@ registros de personas): el repo es público.
   `core/data/hcgeneral/ExamenFisicoCampos.kt` (`camposExamenDelTipo`, `percentilosDelTipo`, `muestraEnlaceCurvas`, `modoCampoExamen(..., tipo)`).
   Las medidas que ya tenga la consulta se ocultan pero se conservan y viajan tal cual (`HcPediatriaExamenOcultoTest`). Primer test de
   `especialidades/pediatria` (`PediatriaTest`). Control de salud y desarrollo infantil sin cambios.
+- Spec 010 (colores e ícono del consultorio; worktree `salud360-consultorio`, rama `feature/consultorio-colores-icono`;
+  turnos en `/Applications/MAMP/htdocs/TurnosOnlineBB/TurnosImage`, rama `feature/consultorio-estilo-api`): **T1 hecha
+  (2026-12-23, sin commit por pedido del coordinador)**: `EstiloConsultorioReglas`, `IconoConsultorioReglas` y
+  `ConsultorioPublicadoReglas` en `app/Services/Salud360/`, con sus tests; phpunit Unit 504 en verde. **T2 hecha
+  (2026-12-23, sin commit)**: `ConsultorioEstiloController` + 4 rutas (`PUT …/estilo`, `POST/DELETE/GET …/icono`), `config`
+  en `catalogos` y `foto`+`config` en `consultorios-admin`; phpunit completo 527 en verde; curl sobre un consultorio
+  inventado. **Queda en la copia local de turnos** el consultorio inventado (desactivado) y su ícono en
+  `public/images/consultorios/` (sin seguimiento: no commitearlo); limpieza en la nota de T2. **T3 hecha (2026-12-23, sin
+  commit)**: consulta e ícono públicos del login (`ConsultorioPublicoController`). El 429 `limite` lo arma
+  `app/Exceptions/Handler.php` solo para `api/salud360/publico/*`, porque el `throttle:60,1` del grupo `api` corta antes
+  (decisión del usuario). La tanda de turnos (T1 a T3) está completa. **T4 hecha (2026-12-23, sin commit)**: reglas
+  puras de la app en `core/data/.../consultorio/` (`EstiloReglas`, `IconoReglas`, `TemaReglas`, `LinkDelConsultorio`),
+  iguales a turnos (formato de color, 7 tipos de letra CSS, firmas PNG/JPEG, 2 097 152 bytes, 4096 px); `core:data`
+  3586 tests en verde y wasm compila. **T5 hecha (2026-12-23, sin commit): `11.sqm` reservada y aplicada (esquema v12, sin
+  vuelta atrás)**: 8 columnas al final de `consultorio` (estilo, `estilo_estado`, versión/estado/ruta del ícono), consultas
+  que no tocan `dirty`, `Consultorio.conEstiloEIconoDe(previo)` en los cuatro caminos de `upsertConsultorio`. Los tests de
+  base vieja usan `quitarColumnasDeLaV12` (`core/data/src/jvmTest/.../repos/BaseVieja.kt`); una migración futura tiene que
+  sumar ahí lo suyo. `core:data` 3601 en verde. **T6 hecha (2026-12-23, sin commit)**: `TurnosOnlineClient.tobbBytes`,
+  `tobbMultipart`, `publicoGet` y `publicoBytes` (los públicos nunca mandan el token), `RespuestaDeBytes`, `foto` en los DTO;
+  `core:data` 3610 en verde. **T7 hecha (2026-12-23, sin commit)**: `repos/EstiloDeConsultorios.kt` (catálogo, guardar,
+  subir/quitar/traer ícono en scope propio con `avisos`, `refrescarParaElTema`, `limpiarSiCambioElTurnos`), ganchos
+  opcionales en `AgendaTurnosOnline` y registro en `DataModule`; estados del ícono y textos de los avisos en la nota de T7 de
+  `tasks.md`. `core:data` 3630 en verde. **T8 hecha en código (2026-12-23, sin commit; falta la prueba rápida en `devWeb`)**:
+  `TemaDelConsultorio` (core/data), `TemaDeColores`/`LocalMarca`/`LocalCabeceraDelConsultorio` y `Salud360Theme(tema)`
+  (core/ui), cabecera de la barra lateral y colores de la barra inferior (`MainShell`), refresco en `App.kt`. `core:data` 3636 y
+  `core:ui` 25 en verde. **T9 hecha (2026-12-23, sin commit)**: `admin/PanelEstiloConsultorio.kt` (editor sin Compose,
+  `CambiosSinGuardar`, `estadoDelIcono`) y su cableado en `AdminViewModel` (`panelEstilo`, `conexionConTurnos` deducida de
+  las lecturas de turnos: `ObservadorDeConexion` tiene un solo aviso y es de la cola de la HC general). `core:data` 3653 en
+  verde. **T10 hecha en código (2026-12-23, sin commit; falta Xcode y el simulador)**: `SelectorDeColor` (HSV puro + diálogo)
+  y `rememberSelectorDeImagen`/`decodificarImagenUi` en `core/ui` (android, ios, wasmJs, jvm); en iOS lo conecta
+  `iosApp/iosApp/SelectorDeImagen.swift` (PHPicker) con `registrarSelectorDeImagen` de `composeApp/iosMain`. El Swift pasó
+  `xcrun swiftc -typecheck` contra el framework del simulador (no hay XcodeGen en la Mac). `core:ui` 30 en verde. **T11 hecha
+  en código (2026-12-23, sin commit; falta `devWeb`)**: `features/admin/EstiloConsultorioScreen.kt`, columna «Ícono» y acción
+  «Estilo e ícono» en «Consultorios», guardia de solapas y del menú (`CambiosSinGuardar.antesDeSalir`), aviso en `App` solo con
+  el panel fuera de pantalla (`panelEnPantalla`). `core:data` 3655 en verde. **T12 hecha en código (2026-12-23, sin commit;
+  falta probar en el navegador)**: `repos/LoginTematizado.kt` (claves `login010.*`), registrado solo en `wasmJsMain/main.kt`
+  con `alAbrir(window.location.search)`; `App` usa su tema sin sesión y `LoginScreen(consultorio = …)`. `core:data` 3665 en
+  verde. **T13 a medias (2026-12-23)**: suites de Gradle en verde (core:data 3666, crecimiento 6, ui 30, clinica 38,
+  pediatria 4), phpunit 551, build web de desarrollo; `EstiloConsultorioE2ETest` (propiedades `salud360.test.turnos.estilo*`)
+  verificó contra la copia local, sobre el consultorio inventado 16, la parte sin pantalla de M1 a M3, M6 y M7; base de turnos
+  idéntica a la foto de antes. **Falta**: prueba manual (devWeb, Android, iOS con XcodeGen) y validación del reviewer. Ojo:
+  no correr dos Gradle a la vez en el worktree (se pisan los resultados de `jvmTest`). Queda `specs/009-consultorio-colores-icono/`
+  sin seguimiento (resto de la renumeración): lo decide el usuario. **Correcciones del reviewer, vuelta 1 (2026-12-23)**:
+  `PanelEstiloConsultorio.elegirImagen(nombre, bytes, sePudoAbrir)` rechaza como dañada una cabecera PNG/JPEG sana que la
+  plataforma no decodifica (la pantalla pasa `decodificarImagenUi(bytes) != null`); las pruebas en `devWeb` de T8 y T11 y la
+  de Xcode/simulador de T10 pasaron a T13 (P1 a P3). `core:data` 3668 en verde. El fondo del login queda tematizado (decisión
+  del usuario; lo anota el planner en la spec). Android de `composeApp` compila con `:composeApp:compileAndroidMain`.
+  Los commits los decide el usuario.
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
 - Spec 009 (pacientes únicos por DNI, transversal; rama `improve-search-patient`, sin commit): T1 a T10 y T5b hechas el
   2026-12-07; validación del reviewer con 3 correcciones hechas (C1 «Datos» de la consulta con RF-26b, C2 cola de

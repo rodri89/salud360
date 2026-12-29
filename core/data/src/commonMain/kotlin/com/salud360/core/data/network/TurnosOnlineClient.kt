@@ -7,14 +7,19 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.accept
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.Parameters
@@ -37,6 +42,19 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+
+/** Spec 010: resultado de un pedido de bytes (el ícono del consultorio). Nunca lanza por un estado HTTP ni por la red. */
+sealed interface RespuestaDeBytes {
+    /** 2xx: los bytes tal cual y el `Content-Type` sin parámetros (null si no vino). */
+    class Bytes(val bytes: ByteArray, val tipo: String?) : RespuestaDeBytes {
+        override fun equals(other: Any?) = other is Bytes && bytes.contentEquals(other.bytes) && tipo == other.tipo
+        override fun hashCode() = bytes.contentHashCode() * 31 + tipo.hashCode()
+        override fun toString() = "Bytes(${bytes.size} bytes, $tipo)"
+    }
+
+    /** Otro estado ([status] 0 = sin red), con el `codigo` del cuerpo JSON de turnos o null (ruta inexistente: turnos viejo). */
+    data class Fallo(val status: Int, val codigo: String?, val mensaje: String) : RespuestaDeBytes
+}
 
 /**
  * Cliente de la API `/api/salud360/...` de turnosonlinebb (Laravel), llamado directo desde la app
@@ -63,23 +81,34 @@ class TurnosOnlineClient(baseUrl: String = "https://turnosonlinebb.com", engine:
      * Llama a `/api/salud360/<ruta>` de turnosonlinebb directo, con el token de sesión del usuario.
      * Devuelve el objeto JSON de la respuesta; si la API responde `ok: false` o un error HTTP lanza [TobbException].
      */
-    suspend fun tobb(metodo: HttpMethod, ruta: String, params: Map<String, Any?> = emptyMap(), cuerpo: Any? = null): JsonObject {
-        val r = try {
-            http.request(base + ruta.trimStart('/')) {
-                method = metodo
-                auth(this)
-                params.forEach { (k, v) -> if (v != null) parameter(k, v) }
-                // Se manda como texto JSON ya armado (no `setBody(cuerpo)` con tipo Any) porque Ktor/kotlinx.serialization
-                // no encuentra el serializador de las clases internas de JsonElement (ej. JsonLiteral) sin el tipo estático.
-                if (cuerpo != null) { contentType(ContentType.Application.Json); setBody(aTexto(cuerpo)) }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // En web, Ktor envuelve el fallo de red en un kotlin.Error (no hereda de Exception): se normaliza a TobbException
-            // para que los `catch (e: Exception)` de la app lo traten como "sin conexión" en vez de tumbar la pantalla.
-            throw TobbException(0, "red", "Sin conexión con turnosonlinebb: ${e.message ?: "error de red"}")
+    suspend fun tobb(metodo: HttpMethod, ruta: String, params: Map<String, Any?> = emptyMap(), cuerpo: Any? = null): JsonObject =
+        leerJson(pedir(ruta, conCredenciales = true) {
+            method = metodo
+            params.forEach { (k, v) -> if (v != null) parameter(k, v) }
+            // Se manda como texto JSON ya armado (no `setBody(cuerpo)` con tipo Any) porque Ktor/kotlinx.serialization
+            // no encuentra el serializador de las clases internas de JsonElement (ej. JsonLiteral) sin el tipo estático.
+            if (cuerpo != null) { contentType(ContentType.Application.Json); setBody(aTexto(cuerpo)) }
+        })
+
+    /**
+     * Hace el pedido y normaliza la falla de red. [conCredenciales] en false: sin `Authorization` ni `X-Salud360-Token`
+     * aunque haya sesión (pedidos públicos del login, spec 010 RF-40).
+     */
+    private suspend fun pedir(ruta: String, conCredenciales: Boolean, armar: HttpRequestBuilder.() -> Unit): HttpResponse = try {
+        http.request(base + ruta.trimStart('/')) {
+            if (conCredenciales) auth(this)
+            armar()
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        // En web, Ktor envuelve el fallo de red en un kotlin.Error (no hereda de Exception): se normaliza a TobbException
+        // para que los `catch (e: Exception)` de la app lo traten como "sin conexión" en vez de tumbar la pantalla.
+        throw TobbException(0, "red", "Sin conexión con turnosonlinebb: ${e.message ?: "error de red"}")
+    }
+
+    /** El objeto JSON de una respuesta correcta; si no, [TobbException] con el estado, el `codigo` (null si no vino) y el cuerpo. */
+    private suspend fun leerJson(r: HttpResponse): JsonObject {
         val texto = runCatching { r.bodyAsText() }.getOrDefault("")
         val obj = runCatching { json.parseToJsonElement(texto).jsonObject }.getOrNull()
         val ok = obj?.get("ok")?.jsonPrimitive?.booleanOrNull
@@ -91,6 +120,72 @@ class TurnosOnlineClient(baseUrl: String = "https://turnosonlinebb.com", engine:
             throw TobbException(r.status.value, obj?.get("codigo")?.jsonPrimitive?.contentOrNull, mensaje, cuerpo = obj)
         }
         return obj
+    }
+
+    /**
+     * Spec 010: `GET <ruta>` que devuelve bytes (el ícono del consultorio), con el token de sesión. No lanza: una respuesta
+     * que no es 2xx da [RespuestaDeBytes.Fallo] con el `codigo` del cuerpo JSON (null si no vino: ruta inexistente de un
+     * turnos viejo, RF-49) y la falla de red, `Fallo(0, "red")`. Si los bytes son una imagen que se puede dibujar lo decide
+     * quien llama (`IconoReglas`).
+     */
+    suspend fun tobbBytes(ruta: String, params: Map<String, Any?> = emptyMap()): RespuestaDeBytes = bytes(ruta, params, conCredenciales = true)
+
+    /**
+     * Spec 010 (RF-18): sube un archivo como `multipart/form-data` (`POST`), en el campo [campo] con el nombre [nombre], con el
+     * token de sesión. Responde como [tobb]: el objeto JSON o [TobbException] (un `413` del servidor web llega con su estado
+     * y sin `codigo`; la falla de red, `TobbException(0, "red")`).
+     */
+    suspend fun tobbMultipart(ruta: String, campo: String, nombre: String, bytes: ByteArray): JsonObject =
+        leerJson(pedir(ruta, conCredenciales = true) {
+            method = HttpMethod.Post
+            val partes = formData {
+                append(campo, bytes, Headers.build {
+                    append(HttpHeaders.ContentType, ContentType.Application.OctetStream.toString())
+                    append(HttpHeaders.ContentDisposition, "filename=\"${nombreDeArchivoSeguro(nombre)}\"")
+                })
+            }
+            setBody(MultiPartFormDataContent(partes))
+        })
+
+    /** Las comillas, barras y saltos de línea romperían el encabezado del multipart; turnos no usa el nombre. */
+    private fun nombreDeArchivoSeguro(nombre: String): String =
+        nombre.map { if (it == '"' || it == '\\' || it == '\r' || it == '\n') '_' else it }.joinToString("").ifBlank { "icono" }
+
+    /**
+     * Spec 010 (RF-40 a RF-43): `GET` público del login (`publico/...`), **sin** `Authorization` ni `X-Salud360-Token`
+     * aunque haya sesión. Responde como [tobb]: el objeto JSON o [TobbException] (`404 consultorio_no_disponible`, `404`
+     * sin `codigo` de un turnos viejo, `429 limite`, `0 red`).
+     */
+    suspend fun publicoGet(ruta: String): JsonObject = leerJson(pedir(ruta, conCredenciales = false) { method = HttpMethod.Get })
+
+    /** Spec 010 (RF-40, RF-43b): los bytes del ícono público, sin credenciales; como [tobbBytes]. */
+    suspend fun publicoBytes(ruta: String, params: Map<String, Any?> = emptyMap()): RespuestaDeBytes = bytes(ruta, params, conCredenciales = false)
+
+    private suspend fun bytes(ruta: String, params: Map<String, Any?>, conCredenciales: Boolean): RespuestaDeBytes {
+        val r = try {
+            pedir(ruta, conCredenciales) {
+                method = HttpMethod.Get
+                params.forEach { (k, v) -> if (v != null) parameter(k, v) }
+            }
+        } catch (e: TobbException) {
+            return RespuestaDeBytes.Fallo(e.status, e.codigo, e.message ?: "")
+        }
+        if (r.status.isSuccess()) {
+            return try {
+                RespuestaDeBytes.Bytes(r.readRawBytes(), r.contentType()?.withoutParameters()?.toString())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                RespuestaDeBytes.Fallo(0, "red", "Se cortó la descarga: ${e.message ?: "error de red"}")
+            }
+        }
+        val texto = runCatching { r.bodyAsText() }.getOrDefault("")
+        val obj = runCatching { json.parseToJsonElement(texto).jsonObject }.getOrNull()
+        return RespuestaDeBytes.Fallo(
+            r.status.value,
+            obj?.get("codigo")?.jsonPrimitive?.contentOrNull,
+            obj?.get("mensaje")?.jsonPrimitive?.contentOrNull ?: "turnosonlinebb respondió ${r.status.value}",
+        )
     }
 
     /** Convierte el cuerpo (un [JsonObject] ya armado, o un `Map` suelto) a texto JSON. */

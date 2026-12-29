@@ -5,6 +5,7 @@ import com.salud360.core.data.admin.valorDelSelector
 import com.salud360.core.data.admin.opcionesDelSelector
 import com.salud360.core.data.admin.idDeEtiqueta
 import com.salud360.core.data.admin.avisoSinElegibles
+import com.salud360.core.data.admin.estadoDelIcono
 import com.salud360.core.data.odontologia.TextosLicenciaOdontologia
 import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
 import com.salud360.core.data.odontologia.LicenciaOdontologiaDelPanel
@@ -37,6 +38,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,6 +118,19 @@ fun AdminScreen(onAbrirConfigMedico: (medicoId: String) -> Unit, onAbrirHorarios
     // Uno solo para todo el panel: el alta y la ficha del médico eligen el perfil de la HC general con lo mismo
     // que muestra la solapa "Perfiles HC" (RF-18).
     val perfilesVm: PerfilesHcViewModel = koinViewModel()
+    // Spec 010 (RF-15b): mientras el panel está en pantalla, los avisos del estilo salen en este snackbar; si no, en `App`.
+    DisposableEffect(vm) {
+        vm.panelEnPantalla(true)
+        onDispose { vm.panelEnPantalla(false) }
+    }
+    // Spec 010 (RF-15): cambiar de solapa con cambios sin guardar en el editor de estilo pregunta antes; al salir de
+    // «Consultorios» el editor se cierra.
+    val cambiarSolapa: (Int) -> Unit = { i ->
+        val panel = vm.panelEstilo
+        if (i != solapa) {
+            if (panel == null) solapa = i else panel.antesDe { panel.cerrar(); solapa = i }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -123,7 +138,7 @@ fun AdminScreen(onAbrirConfigMedico: (medicoId: String) -> Unit, onAbrirHorarios
                 LinkButton("Sincronizar ahora", onClick = vm::sincronizar)
             }
             ScrollableTabRow(selectedTabIndex = solapa, edgePadding = 0.dp, containerColor = Color.Transparent) {
-                SOLAPAS.forEachIndexed { i, t -> Tab(selected = solapa == i, onClick = { solapa = i }, text = { Text(t) }) }
+                SOLAPAS.forEachIndexed { i, t -> Tab(selected = solapa == i, onClick = { cambiarSolapa(i) }, text = { Text(t) }) }
             }
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (solapa) {
@@ -469,11 +484,27 @@ private fun ConsultoriosTab(vm: AdminViewModel) {
         }
     }
     if (consultorios.isEmpty()) EmptyState("No hay consultorios de este turnos. Tocá Actualizar.")
+    // Spec 010: la columna «Ícono» (estado en texto; la miniatura va con las acciones, porque las celdas son texto) y la acción
+    // «Estilo e ícono», que abre el editor debajo de la tabla. Al abrir la solapa se bajan los íconos que cambiaron (RF-4c).
+    val panelEstilo = vm.panelEstilo
+    val editor by (panelEstilo?.estado ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    LaunchedEffect(Unit) { vm.refrescarIconosDelPanel() }
     DataTable(
-        columns = listOf(TableColumn("Consultorio", 220.dp), TableColumn("Dirección", 220.dp), TableColumn("Teléfono", 130.dp), TableColumn("Estado", 100.dp)),
-        rows = consultorios, cells = { c -> listOf(c.nombre, c.direccion, c.telefono, if (c.activo) "Activo" else "Inactivo") },
-        trailing = { c -> LinkButton(if (c.activo) "Desactivar" else "Activar", onClick = { panel.pedirCambio(c) }, enabled = c.id !in enCurso) },
+        columns = listOf(TableColumn("Consultorio", 220.dp), TableColumn("Dirección", 220.dp), TableColumn("Teléfono", 130.dp), TableColumn("Estado", 100.dp), TableColumn("Ícono", 150.dp)),
+        rows = consultorios, cells = { c -> listOf(c.nombre, c.direccion, c.telefono, if (c.activo) "Activo" else "Inactivo", estadoDelIcono(c).texto ?: "Ícono guardado") },
+        highlight = { c -> editor?.consultorio?.id == c.id },
+        trailingWidth = if (panelEstilo != null) 360.dp else 120.dp,
+        trailing = { c ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (panelEstilo != null) {
+                    MiniaturaDelIcono(c, vm, estadoDelIcono(c))
+                    LinkButton("Estilo e ícono", onClick = { panelEstilo.abrir(c.id) })
+                }
+                LinkButton(if (c.activo) "Desactivar" else "Activar", onClick = { panel.pedirCambio(c) }, enabled = c.id !in enCurso)
+            }
+        },
     )
+    if (panelEstilo != null) EstiloConsultorioScreen(panelEstilo, vm)
     confirmacion?.let { c ->
         ConfirmDialog("Desactivar «${c.nombre}»", c.texto, onConfirm = panel::confirmar, onDismiss = panel::cancelar, confirmText = "Desactivar", destructive = true)
     }

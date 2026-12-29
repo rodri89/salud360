@@ -15,7 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = Salud360Colors.TealStart,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFD5EBF1),
@@ -38,7 +38,7 @@ private val LightColors = lightColorScheme(
     onError = Color.White,
 )
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Color(0xFF6EC1D6),
     onPrimary = Salud360Colors.TealEnd,
     primaryContainer = Salud360Colors.TealMid,
@@ -83,14 +83,24 @@ val Salud360Shapes = Shapes(
 /** Permite a las pantallas saber si están en modo oscuro sin consultar el sistema. */
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
+/**
+ * El tema de la app. Spec 010: con [tema] (los colores del consultorio del tema), en modo claro los roles de Material y el
+ * pincel de marca ([LocalMarca]) toman sus colores (RF-22, RF-26); en modo oscuro se usa el oscuro de siempre (RF-23). Sin
+ * [tema], como siempre.
+ */
 @Composable
 fun Salud360Theme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    tema: TemaDeColores? = null,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+    CompositionLocalProvider(
+        LocalIsDarkTheme provides darkTheme,
+        LocalMarca provides marcaDe(darkTheme, tema),
+        LocalTemaDeColores provides temaVisible(darkTheme, tema),
+    ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = esquemaDeColores(darkTheme, tema),
             typography = Salud360Typography,
             shapes = Salud360Shapes,
             content = content,

@@ -251,8 +251,12 @@ data class TobbMedicoCatalogo(
     val activo: Int = 1,
 )
 
+/**
+ * Spec 010: [foto] es el nombre del archivo del ícono (la versión; `consultorio_sin_foto.png` = sin ícono; null = turnos viejo).
+ * `config` (el estilo) no va acá: se lee del JSON crudo con `estiloInformadoDe`, porque el DTO no distingue «ausente» de `null`.
+ */
 @Serializable
-data class TobbConsultorio(val id: Long, val nombre: String = "", val direccion: String = "", val telefono: String = "")
+data class TobbConsultorio(val id: Long, val nombre: String = "", val direccion: String = "", val telefono: String = "", val foto: String? = null)
 
 @Serializable
 data class TobbEspecialidad(val id: Long, val nombre: String = "", val color: String? = null)
@@ -576,6 +580,8 @@ data class TobbConsultorioDelAdmin(
     @SerialName("medicos_activos") val medicosActivos: Int? = null,
     @SerialName("secretarias_activas") val secretariasActivas: Int? = null,
     @SerialName("turnos_por_delante") val turnosPorDelante: Int? = null,
+    /** Spec 010: como en [TobbConsultorio]; `config` se lee del JSON crudo. */
+    val foto: String? = null,
 )
 
 /** `GET consultorios-admin`. La lista es obligatoria. */

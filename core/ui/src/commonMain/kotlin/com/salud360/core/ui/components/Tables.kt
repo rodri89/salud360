@@ -24,7 +24,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.salud360.core.ui.theme.LocalMarca
 import com.salud360.core.ui.theme.Salud360Colors
+import com.salud360.core.ui.theme.colorSobreMarca
 
 data class TableColumn(val title: String, val width: Dp = 140.dp)
 
@@ -43,6 +45,8 @@ fun <T> DataTable(
     trailing: (@Composable (T) -> Unit)? = null,
     emptyText: String = "No hay información",
     maxHeight: Dp = 600.dp,
+    /** Ancho de la columna de [trailing] (spec 010: la de «Consultorios» lleva la miniatura del ícono y dos acciones). */
+    trailingWidth: Dp = 120.dp,
 ) {
     val scroll = rememberScrollState()
     Column(
@@ -51,17 +55,19 @@ fun <T> DataTable(
             .clip(MaterialTheme.shapes.small)
             .horizontalScroll(scroll),
     ) {
-        Row(Modifier.background(Salud360Colors.BrandGradient).padding(vertical = 10.dp, horizontal = 8.dp)) {
+        // Spec 010: el primario del consultorio en modo claro (si no, el degradado), con el texto en blanco o negro.
+        val textoCabecera = colorSobreMarca()
+        Row(Modifier.background(LocalMarca.current).padding(vertical = 10.dp, horizontal = 8.dp)) {
             columns.forEach { col ->
                 Text(
                     col.title,
-                    color = Color.White,
+                    color = textoCabecera,
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.width(col.width).padding(horizontal = 6.dp),
                 )
             }
-            if (trailing != null) Box(Modifier.width(120.dp))
+            if (trailing != null) Box(Modifier.width(trailingWidth))
         }
         if (rows.isEmpty()) {
             Text(
@@ -92,7 +98,7 @@ fun <T> DataTable(
                                 modifier = Modifier.width(col.width).padding(horizontal = 6.dp),
                             )
                         }
-                        if (trailing != null) Box(Modifier.width(120.dp)) { trailing(row) }
+                        if (trailing != null) Box(Modifier.width(trailingWidth)) { trailing(row) }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 }
