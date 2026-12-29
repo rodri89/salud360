@@ -1,0 +1,30 @@
+package com.salud360.core.data
+
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/**
+ * Spec 012 (corrección del reviewer): al cerrar sesión, los bloques del desarrollo madurativo guardados se borran siempre
+ * (RF-16), también si falla lo de enfermedades. La falla no se esconde: sigue hacia quien cierra la sesión, como antes.
+ */
+class CerrarSesionDeDatosTest {
+
+    @Test
+    fun corre_los_dos_pasos_en_orden() = runBlocking {
+        val pasos = mutableListOf<String>()
+        cerrarSesionDeDatos({ pasos += "enfermedades" }, { pasos += "desarrollo" })
+        assertEquals(listOf("enfermedades", "desarrollo"), pasos)
+    }
+
+    @Test
+    fun si_falla_lo_de_enfermedades_igual_borra_el_desarrollo_y_la_falla_sigue() = runBlocking {
+        val pasos = mutableListOf<String>()
+        val error = assertFailsWith<IllegalStateException> {
+            cerrarSesionDeDatos({ error("falló enfermedades") }, { pasos += "desarrollo" })
+        }
+        assertEquals("falló enfermedades", error.message)
+        assertEquals(listOf("desarrollo"), pasos)
+    }
+}

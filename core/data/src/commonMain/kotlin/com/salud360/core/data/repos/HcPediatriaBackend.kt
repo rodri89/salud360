@@ -14,6 +14,8 @@ import com.salud360.core.data.pediatria.esDeLaConsulta
 import com.salud360.core.data.pediatria.etiquetaDeCampo
 import com.salud360.core.data.pediatria.itemDeLaConsulta
 import com.salud360.core.data.pediatria.reemplazoAlLeer
+import com.salud360.core.data.pediatria.DesarrolloGuardado
+import com.salud360.core.data.network.hc.HcDesarrolloPaciente
 import com.salud360.core.data.pediatria.CATEGORIA_INTERNACION
 import com.salud360.core.data.pediatria.DestinoDeInternacion
 import com.salud360.core.data.pediatria.PasoInternacionVieja
@@ -106,10 +108,13 @@ class HcPediatriaBackend internal constructor(
      * viejo. `null` (tests anteriores): basta con que esté abierta.
      */
     private val medicoDeLaSesion: (() -> Id?)? = null,
-) : HcBackend, EnvioDeFichasAntecedentes {
+    /** Spec 012: dónde se guardan el bloque `desarrollo_paciente` y las edades de las consultas; sin él, la lectura es la de antes. */
+    private val desarrollo: DesarrolloGuardado? = null,
+) : HcBackend, EnvioDeFichasAntecedentes, LecturaDeDesarrollo {
     constructor(
         db: Salud360Db, api: HcApiClient, especialidad: String = "pediatria", almacen: AlmacenDeTexto? = null, medicoDeLaSesion: (() -> Id?)? = null,
-    ) : this(db, api, especialidad, PacientesHcApiRemota(api, "pediatria_paciente_id"), almacen, medicoDeLaSesion)
+        desarrollo: DesarrolloGuardado? = null,
+    ) : this(db, api, especialidad, PacientesHcApiRemota(api, "pediatria_paciente_id"), almacen, medicoDeLaSesion, desarrollo)
 
     private val log = Logger.withTag("HcPediatria")
     private val hq get() = db.historiaClinicaQueries
@@ -130,6 +135,11 @@ class HcPediatriaBackend internal constructor(
     private var verificadaEnLaSesion = false
     private var topesEnMemoria: Map<String, Int>? = null
     private val erroresDeAntecedentes = mutableMapOf<Id, String>()
+
+    /** Spec 012 (RF-22): por qué no se pudo leer el bloque del desarrollo madurativo de esa consulta en esta sesión. */
+    private val erroresDeDesarrollo = mutableMapOf<Id, String>()
+
+    override fun errorDeDesarrollo(consultaLocalId: Id): String? = erroresDeDesarrollo[consultaLocalId]
 
     /** La versión del servidor: la de esta sesión o la recordada para este servidor; sin ninguna, desconocida (RF-57). */
     override fun versionDelServidor(): VersionServidor =
@@ -305,10 +315,14 @@ class HcPediatriaBackend internal constructor(
             hq.upsertConsulta(consulta.toRow(ahora, dirty = false))
             out += consulta
         }
+        // Spec 012 (RF-12): la edad guardada de cada consulta, para el tramo inicial de las que no tienen hitos.
+        desarrollo?.guardarEdades(pacienteRemoto, remotas.mapNotNull { r -> r.edadMeses?.let { r.id.toString() to it } }.toMap())
         return out
     }
 
     override suspend fun traerConsulta(consultaLocalId: Id, remotoId: String) {
+        // Spec 012 (RF-17): el número se toma antes de pedir; si dos lecturas se cruzan, el bloque que queda es el de la pedida última.
+        val pedido = desarrollo?.numeroDePedido()
         val r = api.get("consultas/$remotoId")
         val ahora = ahoraMillis()
         // Spec 011 (RF-55): con la marca, el servidor está actualizado y los antecedentes llegan en el bloque `antecedentes`.
@@ -324,6 +338,7 @@ class HcPediatriaBackend internal constructor(
                 hq.upsertSeccionValor(SeccionValor(consultaLocalId, seccion, campo, valor).toRow(ahora, dirty = false))
             }
         }
+        if (desarrollo != null && pedido != null) aplicarDesarrollo(consultaLocalId, remotoId, r, secciones, pedido, ahora)
         // Los antecedentes ya no se vuelcan en `antecedente` (un valor por clave mezclaba los ítems de varias consultas).
         if (actualizado) {
             aplicarBloqueDeAntecedentes(consultaLocalId, r, ahora)
@@ -402,6 +417,41 @@ class HcPediatriaBackend internal constructor(
             val c = f.consultaId?.let { id -> hq.consultaPorId(id).uno { it.toModel() } }
             if (descartarItemVacio(f, abierta = c?.estado == EstadoConsulta.ABIERTA, seEnvia = c != null && seEnviaEnLaSesion(c))) fq.eliminarFicha(f.id)
         }
+    }
+
+    /**
+     * Spec 012 (RF-16 a RF-19, RF-21, RF-22): la edad guardada de la consulta y el bloque `desarrollo_paciente`, en
+     * `DesarrolloGuardado` (nunca `dirty`). Sin el bloque (servidor sin actualizar), nada más: como hoy. Un bloque que no se
+     * entiende se informa y no toca lo guardado. Solo con el bloque leído bien se quitan de la copia de esta consulta los
+     * hitos y la observación que la web ya no tiene, salvo lo pendiente de envío.
+     */
+    private suspend fun aplicarDesarrollo(
+        consultaLocalId: Id, remotoId: String, r: JsonObject, secciones: Map<String, Map<String, String>>, pedido: Long, ahora: Long,
+    ) {
+        val guardado = desarrollo ?: return
+        val consulta = runCatching { api.leerOpcional(HcConsulta.serializer(), r, "consulta") }.getOrNull()
+        val ficha = consulta?.pacienteId ?: return
+        consulta.edadMeses?.let { guardado.guardarEdades(ficha, mapOf(remotoId to it)) }
+        if (!r.containsKey(CLAVE_DESARROLLO_PACIENTE)) {
+            erroresDeDesarrollo.remove(consultaLocalId)
+            return
+        }
+        val bloque = try {
+            api.leer(HcDesarrolloPaciente.serializer(), r, CLAVE_DESARROLLO_PACIENTE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.w { "no se entendió el desarrollo madurativo del paciente en la consulta $remotoId: ${e.message}" }
+            erroresDeDesarrollo[consultaLocalId] = "No se pudo leer el desarrollo madurativo del paciente en la web."
+            return
+        }
+        erroresDeDesarrollo.remove(consultaLocalId)
+        guardado.guardarBloque(ficha, pedido, bloque)
+        // Bajas (RF-19): lo que la web ya no tiene para esta consulta y no está pendiente.
+        val enLaWeb = secciones[SECCION_DESARROLLO]?.keys.orEmpty()
+        hq.camposDeSeccionDeConsulta(consultaLocalId, SECCION_DESARROLLO).lista { it }
+            .filter { it.dirty == 0L && it.campo !in enLaWeb }
+            .forEach { hq.borrarSeccionValorSinPendiente(ahora, consultaLocalId, SECCION_DESARROLLO, it.campo) }
     }
 
     private fun fichaFamiliares(f: HcFichaFamiliaresRemota, rol: String, pacienteId: Id, consultaLocal: Id?) = FichaAntecedente(
@@ -919,6 +969,10 @@ class HcPediatriaBackend internal constructor(
 
         /** La de [PacientesHcRepository]: es la misma clave. */
         const val EXTRA_HC_PACIENTE_ID = PacientesHcRepository.EXTRA_HC_PACIENTE_ID
+
+        /** Spec 012: la sección del desarrollo madurativo y el bloque del paciente en `GET consultas/{id}`. */
+        const val SECCION_DESARROLLO = "desarrollo"
+        private const val CLAVE_DESARROLLO_PACIENTE = "desarrollo_paciente"
 
         /** La de [PacientesHcRepository]; el que más tiene ronda los novecientos. */
         const val PAGINA_PACIENTES = PacientesHcRepository.PAGINA_PACIENTES

@@ -349,6 +349,104 @@ class HcPediatriaE2ETest {
         }
     }
 
+    /**
+     * Spec 012 (T9; RF-1, RF-2, RF-6, RF-9, RF-11, RF-12, RF-16, RF-17, RF-23): el desarrollo madurativo de todo el paciente,
+     * como lo junta la web, de punta a punta del lado de la app —[HcPediatriaBackend] (lectura del bloque y las edades),
+     * `DesarrolloGuardado`, [HcRepository] y `armarDesarrolloDeLaConsulta` (lo que arma el ViewModel), un toque y el envío
+     * diferido— contra la API de pediatría de la **copia local apuntada a la base descartable `hc_pediatrica_t011`** con el
+     * catálogo (`catalogo_t012.sh`) y los datos de `cargar.sql`, `cargar_http.sql` y `cargar_t012.sql` (paciente 900020,
+     * consulta abierta 900807 sin hitos, médico 900900).
+     *
+     * Se saltea sin propiedades y **se niega a correr** si la URL no es local o falta `salud360.test.hc.pediatria.t012=1`:
+     * escribe un hito en la consulta 900807 de la descartable.
+     * ```
+     * DB_DATABASE=hc_pediatrica_t011 php artisan serve --host=127.0.0.1 --port=8765   # en el repo de pediatría
+     * ./gradlew :core:data:jvmTest --rerun --tests '*HcPediatriaE2ETest.elDesarrollo*' \
+     *   -Psalud360.test.hc.pediatria=http://127.0.0.1:8765 -Psalud360.test.hc.token=<token de cargar_http.sql> \
+     *   -Psalud360.test.hc.pediatria.t012=1
+     * ```
+     * Limpieza: `sh database/salud360_t011/limpiar.sh <cnf>` (borra el rango 900000–900999 de la descartable).
+     */
+    @Test
+    fun elDesarrolloDelPacienteLlegaComoEnLaWeb() {
+        if (url.isBlank() || token.isBlank() || System.getProperty("salud360.test.hc.pediatria.t012") != "1") {
+            println("HcPediatriaE2ETest.elDesarrollo: sin -Psalud360.test.hc.pediatria / .token / .pediatria.t012=1, no se corre.")
+            return
+        }
+        val host = java.net.URI(url).host.orEmpty()
+        check(host == "127.0.0.1" || host == "localhost") { "solo contra la copia local con la base descartable, no contra $host" }
+        val archivo = File.createTempFile("salud360-e2e-desarrollo", ".db").also { it.delete() }
+        runBlocking {
+            val db = createDatabase(DriverFactory(archivo.absolutePath))
+            val api = HcApiClient(url, "pediatria").also { it.token = token }
+            val almacen = object : com.salud360.core.data.admin.AlmacenDeTexto {
+                val valores = mutableMapOf<String, String>()
+                override fun leer(clave: String) = valores[clave]
+                override fun guardar(clave: String, valor: String) { valores[clave] = valor }
+                override fun borrar(clave: String) { valores.remove(clave) }
+            }
+            val guardado = com.salud360.core.data.pediatria.DesarrolloGuardado(almacen, url)
+            val backend = HcPediatriaBackend(db, api, desarrollo = guardado)
+            val repo = HcRepository(db, mapOf("pediatria" to backend), desarrollo = guardado)
+            val sync = HcApiSync(db, mapOf("pediatria" to backend))
+            val hq = db.historiaClinicaQueries
+            val ahora = ahoraMillis()
+            val pacienteLocal = "e2e-p-900020"
+            val ficha = 900020L
+            val tramos = listOf(0, 1, 2, 3, 4, 5, 6, 7, 9, 12, 15, 18, 24)
+            try {
+                db.pacientesQueries.upsertPaciente(Paciente(pacienteLocal, dni = "99012020", nombre = "Prueba", apellido = "T012 Desarrollo").toRow(ahora, dirty = false))
+                db.pacientesQueries.upsertPacienteExtra(PacienteExtra(pacienteLocal, "pediatria", HcPediatriaBackend.EXTRA_HC_PACIENTE_ID, ficha.toString()).toRow(ahora, dirty = false))
+
+                // --- la lista de consultas (edades) y la lectura de la consulta abierta sin hitos ---
+                val consultas = backend.traerConsultas(pacienteLocal, "tobb-m900900")
+                val c = consultas.single { it.remotoId == "900807" }
+                assertEquals(18, guardado.leer(ficha)?.edades?.get("900807"), "edad guardada de la consulta (RF-12)")
+                repo.traerConsultaRemota(c)
+                val r = guardado.leer(ficha)!!
+                assertTrue(r.conBloque, "el bloque llegó (RF-1)")
+                assertEquals(
+                    mapOf("dm_70" to "0", "dm_71" to "1", "dm_75" to "0", "dm_93" to "1", "dm_105" to "0", "dm_107" to "1"),
+                    r.valores.mapValues { it.value.valor }, "los esperados de cargar_t012.sql",
+                )
+                assertEquals("900804", r.valores["dm_105"]?.consultaRemota, "a igual día, la de id mayor (D8)")
+                assertEquals(mapOf("900801" to 6, "900802" to 9, "900803" to 12, "900804" to 12, "900805" to 12), r.tramos)
+                assertEquals(emptyList(), hq.seccionValoresDirty().lista { it.campo }, "lo leído no queda pendiente (RF-18)")
+
+                // --- lo que ve el médico (lo que arma el ViewModel) ---
+                fun armar(propios: Map<String, String>) = runBlocking {
+                    com.salud360.core.data.pediatria.armarDesarrolloDeLaConsulta(
+                        repo.observarEntradaDesarrollo(hq.consultaPorId(c.id).uno { it.toModel() }!!, "desarrollo").first(), propios,
+                        com.salud360.core.data.pediatria.ConsultaQueSeMira(c.id, c.remotoId), null, tramos, repo.errorDeDesarrollo(c),
+                    )
+                }
+                val antes = armar(emptyMap())
+                assertEquals(com.salud360.core.data.pediatria.ValorDeHito("1", LocalDate(2026, 3, 20)), antes.valores["dm_93"], "heredado con su fecha (RF-6)")
+                assertEquals(18, antes.tramoInicial, "sin hitos: por la edad guardada (RF-12)")
+                assertEquals(null, antes.error)
+
+                // --- el médico toca el heredado: queda «logrado» propio y sale por el envío diferido (RF-9, RF-23) ---
+                val nuevo = com.salud360.core.data.pediatria.alTocar(antes.valores["dm_93"])
+                assertEquals("1", nuevo)
+                assertTrue(repo.guardarTramoPrimerToque(c, antes.tramoInicial))
+                repo.guardarSeccion(c.id, "desarrollo", mapOf("dm_93" to nuevo))
+                assertEquals(false, sync.enviarYa(c.id), "se envió sin quedar nada pendiente")
+
+                // --- la web lo tiene en esta consulta: la próxima lectura lo trae como propio y con su tramo ---
+                repo.traerConsultaRemota(c)
+                val despues = guardado.leer(ficha)!!
+                assertEquals("900807", despues.valores["dm_93"]?.consultaRemota, "la web ya lo cuenta en la consulta 900807")
+                assertEquals(9, despues.tramos["900807"], "el tramo del hito 93 (RF-11)")
+                val propios = hq.valoresDeSeccion(c.id, "desarrollo").lista { it.campo to it.valor }.toMap()
+                val visto = armar(propios)
+                assertTrue(visto.valores["dm_93"]!!.esPropio)
+                assertEquals(9, visto.tramoInicial, "ahora abre en el tramo de su primer hito, el de la web (RF-11)")
+            } finally {
+                archivo.delete()
+            }
+        }
+    }
+
     private fun texto(campos: JsonObject, clave: String, parte: String): String? =
         campos[clave]?.jsonObject?.get(parte)?.jsonPrimitive?.content
 

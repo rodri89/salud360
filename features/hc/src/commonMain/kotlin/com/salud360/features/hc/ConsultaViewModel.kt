@@ -61,6 +61,12 @@ import com.salud360.core.data.hcgeneral.textoDePendientesLocales
 import com.salud360.core.data.hcgeneral.visibleParaSesion
 import com.salud360.core.data.network.hc.RespuestaLimitesDeAdjuntosDto
 import com.salud360.core.data.pediatria.AntecedentesPediatriaUi
+import com.salud360.core.data.pediatria.ConsultaQueSeMira
+import com.salud360.core.data.pediatria.DesarrolloDeLaConsulta
+import com.salud360.core.data.pediatria.ValorDeHito
+import com.salud360.core.data.pediatria.alTocar
+import com.salud360.core.data.pediatria.armarDesarrolloDeLaConsulta
+import com.salud360.core.data.pediatria.esPrimerHito
 import com.salud360.core.data.pediatria.CambioDeCampo
 import com.salud360.core.data.pediatria.EntradaAntecedentes
 import com.salud360.core.data.pediatria.VistaDeItems
@@ -101,6 +107,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -246,7 +253,10 @@ class ConsultaViewModel(
 
     private val _lecturaWeb = MutableStateFlow(LecturaDeLaConsulta())
 
-    /** Spec 011: se suma al terminar una lectura (la versión, los topes y el error del bloque de antecedentes viven en memoria del backend). */
+    /**
+     * Spec 011: se suma al terminar una lectura (la versión, los topes y el error del bloque de antecedentes viven en memoria del backend).
+     * Spec 012: también vuelve a leer el error del bloque del desarrollo madurativo, que vive igual.
+     */
     private val refrescoAntecedentes = MutableStateFlow(0)
 
     /** Cómo va la lectura de la consulta de la web al abrirla (RF-56, RF-58); la pantalla muestra el motivo y «Reintentar». */
@@ -873,6 +883,38 @@ class ConsultaViewModel(
             com.salud360.core.data.hcgeneral.historialTexto(consultas, valores, consultaId)
         }
     } ?: flowOf(emptyList())
+
+    /**
+     * Spec 012 (RF-2 a RF-6, RF-11, RF-12, RF-20 a RF-22): lo que muestra la tabla de desarrollo madurativo de esta consulta: el
+     * valor del paciente para cada hito (lo propio en memoria, el bloque guardado de su ficha y lo pendiente de otras consultas;
+     * sin bloque, como hoy), el tramo en que abre, la observación y el error de lectura. [tramos]: los del catálogo de la
+     * especialidad. Reemplaza a [valoresPrevios] en esa sección; no pide nada a la red.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun desarrolloDelPaciente(seccion: String, tramos: List<Int>): Flow<DesarrolloDeLaConsulta> =
+        consultaFlow.flatMapLatest { c ->
+            if (c == null) flowOf() else combine(
+                hc.observarEntradaDesarrollo(c, seccion),
+                _valores.map { it[seccion].orEmpty() }.distinctUntilChanged(),
+                ui.map { it.edadMeses }.distinctUntilChanged(),
+                refrescoAntecedentes,
+            ) { entrada, propios, edad, _ ->
+                armarDesarrolloDeLaConsulta(entrada, propios, ConsultaQueSeMira(c.id, c.remotoId.takeIf { it.isNotBlank() }), edad, tramos, hc.errorDeDesarrollo(c))
+            }
+        }
+
+    /**
+     * Spec 012 (RF-9, RF-10, RF-11, RF-23): el médico toca un hito en la consulta abierta. Con [alTocar]: sobre lo propio alterna; sobre
+     * un heredado o sin valor guarda «logrado». Si es el primer hito de la consulta, recuerda el tramo a la vista (el tramo inicial sin
+     * conexión). Escribe con [setValor], como siempre: autoguardado en el dispositivo y envío diferido; nunca llama a la API.
+     */
+    fun tocarHito(seccion: String, clave: String, actual: ValorDeHito?, tramoAVista: Int) {
+        if (noSeEscribe) return
+        if (esPrimerHito(_valores.value[seccion].orEmpty())) {
+            ui.value.consulta?.let { c -> escrituras.launch { hc.guardarTramoPrimerToque(c, tramoAVista) } }
+        }
+        setValor(seccion, clave, alTocar(actual))
+    }
 
     /** Último valor de cada campo de la sección en las otras consultas del paciente (lo que se arrastra entre consultas). */
     fun valoresPrevios(seccion: String) = ui.value.consulta?.let { c -> hc.observarUltimosValores(c.pacienteId, c.especialidad, seccion, consultaId) } ?: flowOf(emptyMap())

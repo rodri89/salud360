@@ -86,6 +86,28 @@ data class HcConsulta(
     val estado: String = "ABIERTA",
     @SerialName("edad_mostrar") val edadMostrar: String = "",
     val propia: Boolean = true,
+    /** Spec 012: la edad guardada en la consulta (`consultas.edad_paciente`; `-2` o `0` = sin edad); null si no la informa. */
+    @SerialName("edad_meses") val edadMeses: Int? = null,
+)
+
+/**
+ * Spec 012: el bloque `desarrollo_paciente` de `GET consultas/{id}`: el desarrollo madurativo de todo el paciente como lo
+ * junta la web. `valores`: por hito (`dm_<id>`), el valor de la consulta más reciente que lo tiene; `tramos`: por consulta
+ * remota, el `mes` del catálogo de su primer hito. El mismo para cualquier consulta del paciente (incluye la pedida).
+ */
+@Serializable
+data class HcDesarrolloPaciente(
+    val version: Int = 0,
+    val valores: Map<String, HcValorDesarrollo> = emptyMap(),
+    val tramos: Map<String, Int> = emptyMap(),
+)
+
+/** Un hito del bloque: `"1"` logrado o `"0"` no logrado, de qué consulta remota viene y su fecha (`AAAA-MM-DD`). */
+@Serializable
+data class HcValorDesarrollo(
+    val valor: String,
+    @SerialName("consulta_id") val consultaId: String,
+    val fecha: String,
 )
 
 /** Cuerpo de `POST consultas/abrir`. */

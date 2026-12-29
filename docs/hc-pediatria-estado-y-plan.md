@@ -390,6 +390,15 @@ a cada corrida (fila 1 de `antecedentes_perinatales` y de `antecedentes_neonatal
   la API hace lo mismo en `cerrar`. Sin esa vuelta, la web no los vuelve a mostrar nunca.
 - **La internación cuelga de la ficha de antecedentes personales por clave foránea.** Si no existe, la
   API la crea vacía: insertar con `antecedentes_personales_id = 0` falla.
+- **Desarrollo madurativo de todo el paciente (spec 012).** La web muestra en cada consulta los hitos del tramo de
+  **todas** las consultas del paciente (gana la última); la sección `desarrollo` de `GET consultas/{id}` trae solo los
+  de esa consulta. Por eso `GET consultas/{id}` suma el bloque `desarrollo_paciente` (valor de cada hito según la
+  consulta más reciente —por día y, a igual día, id mayor— y el tramo del primer hito de cada consulta), que la app
+  guarda por ficha de pediatría en `Settings` (`DesarrolloGuardado`, nunca `dirty`, sin migración; se borra al cerrar
+  sesión y al cambiar de entorno). La tabla muestra lo heredado con el tilde atenuado y «de la consulta del
+  dd/mm/aaaa»; tocar un heredado lo guarda como propio en la consulta abierta (la escritura no cambia). Sin el bloque
+  (servidor viejo) la app sigue como antes. Detalle en `specs/012-pediatria-desarrollo-madurativo-como-la-web/` y el
+  contrato en `md/API_SALUD360_PEDIATRIA.md` del repo de pediatría.
 - **Antecedentes de pediatría como en la web (spec 011).** Personales es una **lista de ítems, uno por
   consulta**, con número (el «Nuevo» de la web: ítems `activo = 1` con consulta `activo = 1`, + 1) y las
   internaciones dentro de cada ítem; familiares es la **ficha vigente** (mayor id con `activo = 1`) con su
@@ -895,6 +904,12 @@ Punta a punta contra el MAMP (`HcPediatriaE2ETest` y `HcLicenciasE2ETest`, ver a
 automática de "cargar algo y verlo del otro lado", sin la pantalla. Desde la fase 3 también manda dos
 adjuntos —uno de la consulta y otro colgado de un examen complementario—, los busca en la galería y
 los vuelve a bajar. Los da de baja al terminar, como a las listas.
+
+Desarrollo madurativo (spec 012): `HcPediatriaE2ETest.elDesarrolloDelPacienteLlegaComoEnLaWeb`, igual que el de
+antecedentes pero con `-Psalud360.test.hc.pediatria.t012=1` y, en la descartable, `catalogo_t012.sh` (copia solo el
+catálogo de hitos) y `cargar_t012.sql` encima de `cargar.sql` y `cargar_http.sql`. Lee la lista y la consulta 900807,
+comprueba el bloque, toca un heredado, lo envía y vuelve a leer. Filtrar por el método, como el de la 011. Por HTTP sin la
+app: `database/salud360_t011/probar_t012.php`.
 
 Antecedentes (spec 011): `HcPediatriaE2ETest.losAntecedentesLleganComoEnLaWeb` corre **solo** contra la copia
 local apuntada a la base descartable `hc_pediatrica_t011` (se niega con otra URL y pide

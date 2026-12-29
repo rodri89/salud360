@@ -7,6 +7,7 @@ import com.salud360.core.data.sync.RevisionDeLicencia
 import com.salud360.core.data.repos.DeudoresRepository
 import com.salud360.core.data.odontologia.DeudoresGuardados
 import com.salud360.core.data.admin.comoAlmacenDeTexto
+import com.salud360.core.data.pediatria.DesarrolloGuardado
 import com.salud360.core.data.admin.VigenciaDelCatalogo
 import com.salud360.core.data.admin.LimpiezaCatalogo007
 import com.salud360.core.data.files.ArchivoStore
@@ -87,6 +88,19 @@ data class AppConfig(
  *
  * @param nombresHc código de HC → nombre visible, del registro de especialidades (para los motivos de la cartera).
  */
+/**
+ * `alCerrarSesion` del `AuthRepository`: la copia de enfermedades del médico (E12) y los bloques del desarrollo madurativo
+ * guardados (spec 012, RF-16). El borrado del desarrollo corre aunque falle lo de enfermedades; la falla sigue igual hacia
+ * quien cierra la sesión.
+ */
+internal suspend fun cerrarSesionDeDatos(cerrarEnfermedades: suspend () -> Unit, borrarDesarrollo: suspend () -> Unit) {
+    try {
+        cerrarEnfermedades()
+    } finally {
+        borrarDesarrollo()
+    }
+}
+
 fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>): Module = module {
     single { config }
     single { db }
@@ -124,6 +138,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
                     "pediatria" -> codigo to HcPediatriaBackend(
                         get(), cliente, almacen = get<Settings>().comoAlmacenDeTexto(),
                         medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) },
+                        desarrollo = get<DesarrolloGuardado>(),
                     )
                     CodigosHc.GENERAL -> codigo to HcClinicaBackend(get(), cliente, get<PacientesHcRepository>(), turnos = get())
                     // Spec 102: odontología, de solo lectura (sin URL en el entorno, no se registra y queda como en la 101).
@@ -178,16 +193,21 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
             enUso = get(),
         )
     }
-    // `alCerrarSesion`: al cerrar sesión, los pedidos de enfermedades que ya salieron no reescriben la copia (E12).
+    // Spec 012 (D17): el último bloque del desarrollo madurativo de cada ficha de pediatría, en `Settings` y con el servidor de pediatría
+    // en la clave (al crearse borra lo de otro entorno). Sin URL de pediatría no se usa, pero igual se borra al cerrar sesión.
+    single { DesarrolloGuardado(get<Settings>().comoAlmacenDeTexto(), get<HcApiClients>().porEspecialidad["pediatria"]?.servidor.orEmpty()) }
+    // `alCerrarSesion`: al cerrar sesión, los pedidos de enfermedades que ya salieron no reescriben la copia (E12), y se borran los bloques
+    // del desarrollo madurativo guardados (spec 012, RF-16).
     // `backendsHc`: los backends con API (pediatría informa la licencia; clínica, de solo lectura, contesta «sin dato») para que el ingreso la consulte al
     // servidor. Se resuelven sin pedir nada a la red; los backends no dependen de `AuthRepository`, así que no hay ciclo.
     // `revocar` (RF-59): al cerrar sesión, en segundo plano, turnos y cada HC con API (hclinica y pediatría) olvidan el token.
     single {
         val enfermedades = get<EnfermedadesRepository>()
+        val desarrollo = get<DesarrolloGuardado>()
         val turnos = get<TurnosOnlineClient>()
         val clientes = get<HcApiClients>().porEspecialidad
         AuthRepository(
-            get(), get(), turnos, get(), clientes, enfermedades::cerrarSesion,
+            get(), get(), turnos, get(), clientes, { cerrarSesionDeDatos(enfermedades::cerrarSesion, desarrollo::borrarTodo) },
             revocar = listOf(RevocaSesion(turnos::cerrarSesion)) + clientes.values.map { RevocaSesion(it::salir) },
             backendsHc = get<HcBackends>().porEspecialidad,
             vigenciaDelCatalogo = get(),
@@ -222,7 +242,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // Spec 009 (RF-16, RF-18): qué ficha gemela se abre y la elegida por médico en este dispositivo.
     single { EleccionDeFicha(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
-    single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>(), almacen = get<Settings>().comoAlmacenDeTexto()) }
+    single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>(), almacen = get<Settings>().comoAlmacenDeTexto(), desarrollo = get()) }
     // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
     // Spec 104: el motor de envío de odontología (cola propia; `HcApiSync` no la atiende). Sin URL de odontología no manda nada.
     single {

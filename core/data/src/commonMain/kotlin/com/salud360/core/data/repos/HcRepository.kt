@@ -8,6 +8,10 @@ import com.salud360.core.data.hcgeneral.MotivoHc
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.admin.AlmacenDeTexto
 import com.salud360.core.data.pediatria.CATEGORIA_INTERNACION
+import com.salud360.core.data.pediatria.DesarrolloGuardado
+import com.salud360.core.data.pediatria.EntradaDesarrollo
+import com.salud360.core.data.pediatria.ValorPendiente
+import com.salud360.core.data.pediatria.ValorPrevio
 import com.salud360.core.data.pediatria.CLAVE_VISTA_DE_ITEMS
 import com.salud360.core.data.pediatria.DestinoDeInternacion
 import com.salud360.core.data.pediatria.destinoDeInternacion
@@ -86,6 +90,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
@@ -116,6 +121,8 @@ class HcRepository(
     private val envio: EnvioDeConsultas? = null,
     /** Spec 011: dónde se recuerda la vista de los ítems de antecedentes (por dispositivo, RF-20); sin él, en memoria. */
     private val almacen: AlmacenDeTexto? = null,
+    /** Spec 012: el último bloque del desarrollo madurativo de cada ficha de pediatría; sin él, la sección como hoy. */
+    private val desarrollo: DesarrolloGuardado? = null,
 ) {
     private val q get() = db.historiaClinicaQueries
 
@@ -595,6 +602,53 @@ class HcRepository(
         q.upsertAntecedente(a.toRow(ahoraMillis()))
         return true
     }
+
+    // ---- spec 012: desarrollo madurativo de pediatría como en la web ----
+
+    /** La HC lee el desarrollo madurativo de todo el paciente (hoy pediatría); en las demás no hay nada de esto. */
+    private fun lecturaDeDesarrollo(especialidad: String): LecturaDeDesarrollo? = backends[especialidad] as? LecturaDeDesarrollo
+
+    /** La ficha de la HC del paciente (su id en la HC), solo si esa HC lee el desarrollo; null si no está vinculado. */
+    private fun observarFichaDeDesarrollo(consulta: Consulta): Flow<Long?> =
+        if (lecturaDeDesarrollo(consulta.especialidad) == null || desarrollo == null) flowOf(null)
+        else db.pacientesQueries.extrasDePaciente(consulta.pacienteId, consulta.especialidad).flujoLista { it }
+            .map { filas -> filas.firstOrNull { it.clave == HcPediatriaBackend.EXTRA_HC_PACIENTE_ID && it.deleted == 0L }?.valor?.toLongOrNull() }
+            .distinctUntilChanged()
+
+    /**
+     * Spec 012 (RF-2, RF-4, RF-20, RF-21): lo que hace falta para armar la tabla de desarrollo madurativo de [consulta] con
+     * `armarDesarrolloDeLaConsulta`: el registro guardado de su ficha (último bloque, edades y primer toque), lo pendiente de
+     * otras consultas del paciente (del más nuevo al más viejo, D8) y lo de otras consultas del dispositivo con su fecha
+     * (para cuando no hay bloque). Sin red; funciona igual sin conexión.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observarEntradaDesarrollo(consulta: Consulta, seccion: String): Flow<EntradaDesarrollo> {
+        val registro = observarFichaDeDesarrollo(consulta).flatMapLatest { ficha ->
+            if (ficha == null || desarrollo == null) flowOf(null) else desarrollo.observar(ficha)
+        }
+        val pendientes = q.pendientesDeSeccionDePaciente(consulta.pacienteId, consulta.especialidad, seccion, consulta.id).flujoLista { f ->
+            fechaDeConsulta(f.fecha)?.let { ValorPendiente(f.campo, f.valor, f.consulta_id, f.remoto_id.takeIf { it.isNotBlank() }, it) }
+        }.map { it.filterNotNull() }
+        val previos = q.ultimosValoresDeSeccionConFecha(consulta.pacienteId, consulta.especialidad, seccion, consulta.id).flujoLista { f ->
+            fechaDeConsulta(f.fecha)?.let { ValorPrevio(f.campo, f.valor, f.consulta_id, it) }
+        }.map { it.filterNotNull() }
+        return combine(registro, pendientes, previos) { r, p, v -> EntradaDesarrollo(r, p, v) }
+    }
+
+    /**
+     * Spec 012 (RF-11 sin conexión): el tramo en que el médico guardó el primer hito de [consulta] en el dispositivo. Manda el
+     * primero; `false` si ya había uno o si la ficha no está vinculada (no hay dónde guardarlo).
+     */
+    suspend fun guardarTramoPrimerToque(consulta: Consulta, tramo: Int): Boolean {
+        val guardado = desarrollo ?: return false
+        val ficha = observarFichaDeDesarrollo(consulta).first() ?: return false
+        return guardado.guardarTramoPrimerToque(ficha, consulta.id, tramo)
+    }
+
+    /** Por qué no se pudo leer el bloque del desarrollo madurativo de [consulta] en esta sesión (RF-22); null en las demás HC. */
+    fun errorDeDesarrollo(consulta: Consulta): String? = lecturaDeDesarrollo(consulta.especialidad)?.errorDeDesarrollo(consulta.id)
+
+    private fun fechaDeConsulta(texto: String): LocalDate? = runCatching { LocalDate.parse(texto) }.getOrNull()
 
     // ---- spec 011: antecedentes de pediatría como en la web (ítems de personales y fichas de familiares) ----
 

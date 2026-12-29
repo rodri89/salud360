@@ -4,6 +4,38 @@ Memoria del proyecto entre sesiones. Resumir o borrar lo que ya no aporte; el de
 `specs/*/tasks.md` y en `git log`. Nunca datos sensibles (tokens, contraseñas, datos de pacientes, fechas de
 registros de personas): el repo es público.
 
+- **Spec 012 (desarrollo madurativo de pediatría como en la web; worktree `salud360-desarrollo`, rama `fix/desarrollo-madurativo`;
+  API en pediatría, rama `salud360-desarrollo`, sin upstream):** la app mostraba menos hitos que la web porque solo veía las
+  consultas abiertas en el dispositivo (la web junta los de todas). **T1 hecha** (2026-12-29, sin commit): en
+  `database/salud360_t011/` de pediatría, `catalogo_t012.sh` (copia solo la tabla de catálogo `desarrollo_madurativos` a
+  `hc_pediatrica_t011`; `armar.sh` la deja vacía), `verificar_t012.sh` (meses = tramos de la app, exactos: 0–7, 9, 12, 15,
+  18, 24; 176 hitos iguales) y `cargar_t012.sql` (pacientes 900020/900021, consultas 900801–900812, filas 900830–900844, con el
+  resultado esperado del bloque en su encabezado; requiere antes `cargar.sql` y `cargar_http.sql`). La FK de
+  `desarrollo_madurativo_pacientes.consulta_id` obliga a cargar con FK apagadas las filas con `consulta_id = 0` o de una
+  consulta inexistente. **T2 hecha** (2026-12-29, sin commit): `DesarrolloReglas::valoresDelPaciente` y
+  `tramosPorConsulta` (pediatría, `app/Services/Salud360/`), 12 tests; suite Unit 103 en verde. **T3 hecha** (2026-12-29, sin commit):
+  `GET consultas/{id}` suma siempre `desarrollo_paciente` = `{version: 1, valores: {dm_<hito>: {valor, consulta_id, fecha}},
+  tramos: {<consulta>: mes}}` (objetos aunque estén vacíos; 2 consultas SQL sin importar cuántas consultas tenga la
+  ficha; si falla se omite el bloque). Doc y verificación en producción en `md/API_SALUD360_PEDIATRIA.md`.
+  `probar_t012.php` 14/14 (compara con las respuestas de antes guardadas en `T012_ANTES`); regresión 011 y cartera
+  verde; Unit 106. **Tanda 1 (API) cerrada**, sin commit ni push; se publica antes que la app. **T4 hecha** (2026-12-29, sin commit):
+  `pediatria/DesarrolloGuardado.kt` (bloque por servidor y ficha en `Settings`, índice tope 200, `numeroDePedido` por reloj
+  recordado entre sesiones, escrituras `suspend` con `Mutex`, `borrarTodo` al cerrar sesión desde `DataModule`), DTOs
+  `HcDesarrolloPaciente`/`HcValorDesarrollo` y `HcConsulta.edadMeses`; `core:data` 3951. **T5 hecha** (2026-12-29, sin commit): reglas puras
+  `pediatria/DesarrolloDelPaciente.kt` (valores con bloque/pendientes/propios o, sin bloque, previos; marca, leyenda, tocar,
+  tramo inicial y visible, omitir en solo lectura), 20 tests; `core:data` 3971. **T6 hecha** (2026-12-29, sin commit): `HcPediatriaBackend`
+  guarda edades y el bloque en `DesarrolloGuardado` (pedido numerado antes del GET), `errorDeDesarrollo` por la interfaz
+  `LecturaDeDesarrollo`, bajas RF-19 solo con bloque leído bien y nunca sobre lo pendiente; consultas nuevas en
+  `HistoriaClinica.sq` sin cambio de esquema; `tramoWebDe`. `core:data` 3980. **T7 hecha** (2026-12-29, sin commit): `armarDesarrolloDeLaConsulta`
+  (pura), `HcRepository.observarEntradaDesarrollo`/`guardarTramoPrimerToque`/`errorDeDesarrollo`, `ConsultaViewModel.
+  desarrolloDelPaciente(seccion, tramos)` y `tocarHito`; `core:data` 3991. **T8 hecha** (2026-12-29, sin commit): `TablaDesarrollo.kt`
+  (pura) y `DesarrolloMadurativoSeccion` con marca de heredado, tabla completa en solo lectura, tramo elegido a mano que no
+  se mueve y aviso de error; lista M ampliada (M7–M9). **T9 hecha** (2026-12-29, sin commit): regresión completa en verde
+  (`core:data` 3991, odontología 247, clínica 39, pediatría 11, `core:ui` 18, crecimiento 6; Unit API 106; web dev/release,
+  Android e iOS) y E2E `HcPediatriaE2ETest.elDesarrolloDelPacienteLlegaComoEnLaWeb` (guardia `.pediatria.t012=1`) verde
+  contra la descartable. **Spec 012 implementada (T1–T9), sin commit ni push; falta la prueba manual M1–M9 y la validación
+  del reviewer.** Publicación: API de pediatría (`salud360-desarrollo` → `main`) antes que la app. Correcciones del reviewer (C1–C3, 2026-12-29): heredado sin fecha atenuado sin leyenda (`leyendaDe`), `cerrarSesionDeDatos` con `try/finally`, KDoc de `valoresPrevios`; `core:data` 3994. Trampa: tinker 1.0.10 no tiene `--execute` (usar `php -r` con el autoload).
+
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
 - Sesión diaria y «Recordar contraseña» (2026-12-08, sin spec, rama `sesion-diaria-y-recordar-contrasena`): `Sesion.fechaIngreso`
