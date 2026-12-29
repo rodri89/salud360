@@ -60,6 +60,11 @@ import com.salud360.core.data.hcgeneral.vistaDeLaHistoria
 import com.salud360.core.data.hcgeneral.textoDePendientesLocales
 import com.salud360.core.data.hcgeneral.visibleParaSesion
 import com.salud360.core.data.network.hc.RespuestaLimitesDeAdjuntosDto
+import com.salud360.core.data.pediatria.AntecedentesPediatriaUi
+import com.salud360.core.data.pediatria.CambioDeCampo
+import com.salud360.core.data.pediatria.EntradaAntecedentes
+import com.salud360.core.data.pediatria.VistaDeItems
+import com.salud360.core.data.pediatria.armarAntecedentesPediatria
 import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.repos.HcRepository
 import com.salud360.core.data.repos.PacientesEnUso
@@ -241,6 +246,9 @@ class ConsultaViewModel(
 
     private val _lecturaWeb = MutableStateFlow(LecturaDeLaConsulta())
 
+    /** Spec 011: se suma al terminar una lectura (la versión, los topes y el error del bloque de antecedentes viven en memoria del backend). */
+    private val refrescoAntecedentes = MutableStateFlow(0)
+
     /** Cómo va la lectura de la consulta de la web al abrirla (RF-56, RF-58); la pantalla muestra el motivo y «Reintentar». */
     val lecturaWeb: StateFlow<LecturaDeLaConsulta> = _lecturaWeb
 
@@ -258,6 +266,8 @@ class ConsultaViewModel(
             // Una consulta de la web: un solo pedido (RF-57), a mano si falla (RF-58), y nada que enviar ni reintentar.
             if (soloLecturaWeb) { leerDeLaWeb(c); return@launch }
             runCatching { hc.traerConsultaRemota(c) }
+            // Spec 011: la lectura pudo cambiar la versión del servidor o dejar un error del bloque de antecedentes (en memoria).
+            refrescoAntecedentes.update { it + 1 }
             // Spec 005 (T106, RF-45): los documentos de la sección «Documentos» se listan **al abrir** la consulta, nunca desde el
             // autoguardado. Si falla, la pantalla no se rompe: se vuelve a intentar al abrirla de nuevo.
             listarAdjuntos(c)
@@ -473,6 +483,87 @@ class ConsultaViewModel(
         if (!hc.guardarAntecedente(c.pacienteId, c.especialidad, categoria, clave, flag, detalle, consultaId)) return@launch
         marcarSucia()
     }
+
+    // ---- spec 011: antecedentes de pediatría como en la web ----
+
+    private val vistaDeItems = MutableStateFlow(hc.vistaDeItems())
+
+    /**
+     * Lo que ve la pantalla de antecedentes de pediatría (RF-18 a RF-28, RF-41, RF-43, RF-44, RF-52, RF-56); null en las demás HC, que
+     * siguen con `antecedentes` como siempre (RF-60). Todo sale de la copia local, así que sin señal se ve lo último leído (RF-47).
+     */
+    val antecedentesPediatria: StateFlow<AntecedentesPediatriaUi?> = consultaFlow.flatMapLatest { c ->
+        if (c == null || hc.versionDeAntecedentes(c.especialidad) == null) flowOf(null) else combine(
+            hc.observarFichasAntecedentes(c.pacienteId, c.especialidad),
+            hc.observarLeidasConServidorViejo(c.id),
+            hc.observarAvisosParaCopiar(c.pacienteId, c.especialidad),
+            hc.observarAntecedentes(c.pacienteId, c.especialidad),
+            hc.observarPendientesViejos(c),
+            hcApi.avisosDeAntecedentes,
+            vistaDeItems,
+            refrescoAntecedentes,
+        ) { arr ->
+            @Suppress("UNCHECKED_CAST")
+            armarAntecedentesPediatria(
+                EntradaAntecedentes(
+                    consulta = c, medicoId = medicoId,
+                    copia = arr[0] as List<com.salud360.core.model.hc.FichaAntecedente>,
+                    leidasServidorViejo = arr[1] as List<com.salud360.core.model.hc.FichaAntecedente>,
+                    avisos = arr[2] as List<com.salud360.core.model.hc.AvisoParaCopiar>,
+                    antecedentes = arr[3] as List<Antecedente>,
+                    pendientesViejosDeLaConsulta = arr[4] as Int,
+                    version = hc.versionDeAntecedentes(c.especialidad)!!,
+                    error = hc.errorDeAntecedentes(c.especialidad, c.id),
+                    avisoDeEnvio = (arr[5] as Map<Id, String>)[c.id],
+                    topes = hc.topesDeAntecedentes(c.especialidad),
+                    vista = arr[6] as VistaDeItems,
+                ),
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Si esa HC muestra los antecedentes como la web (hoy pediatría con API); sin esto, la sección de siempre (RF-60). */
+    fun antecedentesComoLaWeb(especialidad: String): Boolean = hc.versionDeAntecedentes(especialidad) != null
+
+    /**
+     * «Nuevo ítem» (RF-26, RF-27): solo en el dispositivo. Despierta al envío diferido: lo pendiente de la versión anterior que
+     * esperaba al ítem (antecedentes e internaciones, RF-52) acaba de pasar a él. El ítem vacío no se manda (RF-33).
+     */
+    fun nuevoItem() = escrituras.launch {
+        if (noSeEscribe) return@launch
+        val c = ui.value.consulta ?: hc.consulta(consultaId) ?: return@launch
+        if (hc.crearItem(c, medicoId) != null) marcarSucia()
+    }
+
+    /**
+     * Un cambio en el ítem de la consulta (RF-2 a RF-4, RF-8, RF-28): se guarda en el dispositivo y se avisa al envío diferido, que
+     * manda a los 4 s; nunca llama a la API desde acá (RF-45). Un texto sobre el tope no se acepta (el repositorio devuelve false).
+     */
+    fun cambiarCampoItem(clave: String, cambio: CambioDeCampo) = escrituras.launch {
+        if (noSeEscribe) return@launch
+        val c = ui.value.consulta ?: return@launch
+        if (!hc.guardarCampoItem(c, medicoId, clave, cambio)) return@launch
+        marcarSucia()
+        _guardadoEn.value = com.salud360.core.data.ahoraMillis()
+    }
+
+    /** Un cambio en familiares (RF-6, RF-7, RF-10, RF-12): igual que [cambiarCampoItem], en la ficha propia de la consulta. */
+    fun cambiarCampoFamiliares(clave: String, cambio: CambioDeCampo) = escrituras.launch {
+        if (noSeEscribe) return@launch
+        val c = ui.value.consulta ?: return@launch
+        if (!hc.guardarCampoFamiliares(c, medicoId, clave, cambio)) return@launch
+        marcarSucia()
+        _guardadoEn.value = com.salud360.core.data.ahoraMillis()
+    }
+
+    /** La vista de los ítems, recordada en el dispositivo para todos los pacientes (RF-20). */
+    fun elegirVistaDeItems(vista: VistaDeItems) {
+        hc.guardarVistaDeItems(vista)
+        vistaDeItems.value = vista
+    }
+
+    /** «Ya lo copié» (RF-44, RF-53): borra el aviso del dispositivo; no hay nada que enviar. */
+    fun yaLoCopie(avisoId: Id) = viewModelScope.launch { hc.yaLoCopie(avisoId) }
 
     // ---- registros repetibles ----
 

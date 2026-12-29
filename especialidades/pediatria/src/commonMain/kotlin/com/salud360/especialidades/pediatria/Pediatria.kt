@@ -55,15 +55,16 @@ private val alimentacion = SeccionDef(
 )
 
 /**
- * Antecedentes personales como en la web: casillas con detalle (enfermedad actual, alergias, Qx, traumatismos,
- * transfusiones, otro) y, debajo, la lista de internaciones con fotos. "Internaciones" no va como casilla porque
- * ya está la lista.
+ * Antecedentes personales: la categoría sigue para la sección de siempre (sin API de pediatría). Con la API, las dos secciones de
+ * antecedentes van por sus pantallas propias (spec 011): personales como lista de ítems con las internaciones dentro de cada uno,
+ * así que ya no llevan la subsección «Internaciones» (el `RegistroDef("internacion")` sigue: datos y envío).
  */
 private val personalesPediatria = CategoriaAntecedentes(
     "personales", "Antecedentes personales",
     G.personalesEstandar.items.filter { it.clave != "internaciones" },
 )
-private val seccionPersonalesPediatria = G.seccionPersonales.copy(subsecciones = listOf("internaciones"))
+private val seccionPersonalesPediatria = G.seccionPersonales.copy(renderKey = RENDER_ANTECEDENTES_PERSONALES)
+private val seccionFamiliaresPediatria = G.seccionFamiliares.copy(renderKey = RENDER_ANTECEDENTES_FAMILIARES)
 
 private fun texto(id: String, titulo: String, icono: String? = null, condicion: CondicionSeccion? = null) =
     SeccionDef(id, titulo, TipoSeccion.TEXTO, icono = icono, condicion = condicion, inicialmenteExpandida = false)
@@ -106,7 +107,7 @@ val pediatria = EspecialidadDefinition(
         TipoConsultaDef(C.TIPO_FOTO, "HC digitalizada", "foto", pestanias = listOf(C.DATOS_PACIENTE), secciones = listOf(C.FOTOS)),
     ),
     secciones = listOf(
-        perinatales, neonatales, seccionPersonalesPediatria, G.seccionFamiliares,
+        perinatales, neonatales, seccionPersonalesPediatria, seccionFamiliaresPediatria,
         // Vacunas en texto libre (módulo "vacunas_dos" de la web); el calendario en grilla quedó fuera por ahora.
         G.texto("vacunas", "Vacunas", "vacunas", expandida = true),
         SeccionDef(CURVAS, "Curvas de crecimiento", TipoSeccion.CUSTOM, renderKey = RENDER_CURVAS_CRECIMIENTO, icono = "curvas", inicialmenteExpandida = false),
@@ -143,5 +144,7 @@ val pediatriaContribution = EspecialidadContribution(
     pediatria,
     mapOf(
         "desarrollo_madurativo" to { s, ctx -> DesarrolloMadurativoSeccion(s, ctx) },
+        RENDER_ANTECEDENTES_PERSONALES to { s, ctx -> AntecedentesPersonalesPediatria(s, ctx) },
+        RENDER_ANTECEDENTES_FAMILIARES to { s, ctx -> AntecedentesFamiliaresPediatria(s, ctx) },
     ),
 )

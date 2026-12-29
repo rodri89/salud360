@@ -6,6 +6,33 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import com.salud360.core.data.hcgeneral.MotivoHc
 import com.salud360.core.data.ahoraMillis
+import com.salud360.core.data.admin.AlmacenDeTexto
+import com.salud360.core.data.pediatria.CATEGORIA_INTERNACION
+import com.salud360.core.data.pediatria.CLAVE_VISTA_DE_ITEMS
+import com.salud360.core.data.pediatria.DestinoDeInternacion
+import com.salud360.core.data.pediatria.destinoDeInternacion
+import com.salud360.core.data.pediatria.esperaNuevoItemEn
+import com.salud360.core.data.pediatria.CambioDeCampo
+import com.salud360.core.data.pediatria.VersionServidor
+import com.salud360.core.data.pediatria.VistaDeItems
+import com.salud360.core.data.pediatria.aceptarTexto
+import com.salud360.core.data.pediatria.aplicarCambio
+import com.salud360.core.data.pediatria.claveDeTope
+import com.salud360.core.data.pediatria.descartarItemVacio
+import com.salud360.core.data.pediatria.esDeLaConsulta
+import com.salud360.core.data.pediatria.familiaresSoloLectura
+import com.salud360.core.data.pediatria.fichaFamiliaresAMostrar
+import com.salud360.core.data.pediatria.itemDeLaConsulta
+import com.salud360.core.data.pediatria.muestraNuevoItem
+import com.salud360.core.data.pediatria.nuevoItem
+import com.salud360.core.data.pediatria.numeroProvisorio
+import com.salud360.core.data.pediatria.puedeEditarItem
+import com.salud360.core.data.pediatria.seEnvia
+import com.salud360.core.data.pediatria.sePuedeCargar
+import com.salud360.core.data.pediatria.topeDe
+import com.salud360.core.data.pediatria.vistaDesdeTexto
+import com.salud360.core.model.hc.AvisoParaCopiar
+import com.salud360.core.model.hc.FichaAntecedente
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.flujoLista
 import com.salud360.core.data.flujoUno
@@ -87,6 +114,8 @@ class HcRepository(
      * anular consultan si el cierre está viajando y toman su turno. Sin ella (los tests, las demás historias) todo se guarda solo acá.
      */
     private val envio: EnvioDeConsultas? = null,
+    /** Spec 011: dónde se recuerda la vista de los ítems de antecedentes (por dispositivo, RF-20); sin él, en memoria. */
+    private val almacen: AlmacenDeTexto? = null,
 ) {
     private val q get() = db.historiaClinicaQueries
 
@@ -326,6 +355,7 @@ class HcRepository(
             if (c.estado == EstadoConsulta.CERRADA && (envio?.enviandoElCierre(id) == true || cierreYaEnviado(c))) return false
         }
         q.upsertConsulta(c.copy(estado = EstadoConsulta.CERRADA, fecha = fecha ?: c.fecha, edadMostrar = edadMostrar ?: c.edadMostrar).toRow(ahoraMillis()))
+        descartarItemsVacios(id)
         if (c.esPropiaDeLaGeneral()) envio?.empujarYa(id)
         return true
     }
@@ -377,6 +407,7 @@ class HcRepository(
         val c = consulta(id)?.takeUnless { it.deLaWeb() } ?: return false
         if (!c.esPropiaDeLaGeneral()) {
             q.upsertConsulta(c.copy(estado = EstadoConsulta.ANULADA).toRow(ahoraMillis()))
+            descartarItemsVacios(id)
             return true
         }
         if (c.estado == EstadoConsulta.ANULADA) return true
@@ -563,6 +594,147 @@ class HcRepository(
         val a = (existente ?: Antecedente(newId(), pacienteId, especialidad, categoria, clave)).copy(flag = flag, detalle = detalle, consultaId = consultaId)
         q.upsertAntecedente(a.toRow(ahoraMillis()))
         return true
+    }
+
+    // ---- spec 011: antecedentes de pediatría como en la web (ítems de personales y fichas de familiares) ----
+
+    private val fq get() = db.fichasAntecedentesQueries
+    private fun conFichas(especialidad: String): EnvioDeFichasAntecedentes? = backends[especialidad] as? EnvioDeFichasAntecedentes
+    private var vistaEnMemoria: VistaDeItems? = null
+
+    /** La versión del servidor de esa HC si manda antecedentes con el formato nuevo (hoy pediatría); null en las demás (RF-60). */
+    fun versionDeAntecedentes(especialidad: String): VersionServidor? = conFichas(especialidad)?.versionDelServidor()
+
+    fun topesDeAntecedentes(especialidad: String): Map<String, Int> = conFichas(especialidad)?.topesDeAntecedentes().orEmpty()
+
+    /** Por qué no se pudo leer el bloque de antecedentes de esa consulta en esta sesión (RF-43); vive en memoria. */
+    fun errorDeAntecedentes(especialidad: String, consultaId: Id): String? = conFichas(especialidad)?.errorDeAntecedentes(consultaId)
+
+    /** La copia local de ítems y fichas del paciente, sin lo leído de un servidor viejo (que es solo de su consulta, RF-56). */
+    fun observarFichasAntecedentes(pacienteId: Id, especialidad: String): Flow<List<FichaAntecedente>> =
+        fq.fichasDePaciente(pacienteId, especialidad).flujoLista { it.toModel() }
+            .map { fichas -> fichas.filter { it.rol != FichaAntecedente.ROL_LEIDA_SERVIDOR_VIEJO } }
+
+    /** Lo de esa consulta leído de un servidor viejo, tal como vino (RF-56). */
+    fun observarLeidasConServidorViejo(consultaId: Id): Flow<List<FichaAntecedente>> =
+        fq.fichasDeConsulta(consultaId).flujoLista { it.toModel() }
+            .map { fichas -> fichas.filter { it.rol == FichaAntecedente.ROL_LEIDA_SERVIDOR_VIEJO } }
+
+    fun observarAvisosParaCopiar(pacienteId: Id, especialidad: String): Flow<List<AvisoParaCopiar>> =
+        fq.avisosDePaciente(pacienteId, especialidad).flujoLista { it.toModel() }
+
+    /** «Ya lo copié»: el aviso se borra del dispositivo (RF-44, RF-53). */
+    suspend fun yaLoCopie(avisoId: Id) {
+        fq.borrarAviso(avisoId)
+    }
+
+    /**
+     * Cuánto de la versión anterior espera el «Nuevo ítem» de esta consulta (RF-52): sus antecedentes de personales pendientes y las
+     * internaciones pendientes sin ítem del paciente (esa versión no les anotaba consulta).
+     */
+    fun observarPendientesViejos(consulta: Consulta): Flow<Int> = combine(
+        q.antecedentesDirty().flujoLista { it },
+        q.registrosDirty().flujoLista { it.toModel() },
+        fq.fichasDePaciente(consulta.pacienteId, consulta.especialidad).flujoLista { it.toModel() },
+    ) { antecedentes, registros, fichas ->
+        val porId = fichas.associateBy { it.id }
+        antecedentes.count { it.consulta_id == consulta.id && it.especialidad == consulta.especialidad && it.deleted == 0L && it.categoria == FichaAntecedente.PERSONALES } +
+            registros.count {
+                it.pacienteId == consulta.pacienteId && it.especialidad == consulta.especialidad && it.tipo == CATEGORIA_INTERNACION && it.activo &&
+                    destinoDeInternacion(it, porId) == DestinoDeInternacion.DeLaVersionAnterior && esperaNuevoItemEn(it, consulta.id)
+            }
+    }
+
+    /** La vista de los ítems, una por dispositivo; «Uno por vez» si nunca se eligió (RF-20, D1). */
+    fun vistaDeItems(): VistaDeItems = vistaEnMemoria ?: vistaDesdeTexto(almacen?.leer(CLAVE_VISTA_DE_ITEMS))
+
+    fun guardarVistaDeItems(vista: VistaDeItems) {
+        vistaEnMemoria = vista
+        almacen?.guardar(CLAVE_VISTA_DE_ITEMS, vista.name)
+    }
+
+    /**
+     * «Nuevo ítem» (RF-26, RF-27): crea en el dispositivo el ítem de la consulta, vacío y con número provisorio, o devuelve el que ya
+     * tiene. Solo en una consulta abierta del médico, de una HC con el formato nuevo y sin servidor viejo (RF-25, RF-56). Vacío no
+     * queda pendiente (RF-33). Lo de la versión anterior que esperaba al ítem pasa a él (RF-52). Nunca llama a la red.
+     */
+    suspend fun crearItem(consulta: Consulta, medicoId: Id): FichaAntecedente? {
+        val backend = conFichas(consulta.especialidad) ?: return null
+        if (!sePuedeCargar(backend.versionDelServidor())) return null
+        val items = fichasDe(consulta).filter { it.categoria == FichaAntecedente.PERSONALES }
+        itemDeLaConsulta(items, consulta.id, consulta.remotoId)?.let { return it }
+        if (!muestraNuevoItem(items, consulta.id, consulta.remotoId, abierta = true, seEnvia = seEnvia(consulta, medicoId))) return null
+        val item = nuevoItem(newId(), consulta.pacienteId, consulta.especialidad, consulta.id, consulta.remotoId,
+            numeroProvisorio(items, consulta.id, consulta.remotoId), consulta.fecha)
+        fq.upsertFichaAntecedente(item.toRow(ahoraMillis(), dirty = false))
+        backend.transicionarPendientesViejos(consulta.pacienteId)
+        return fq.fichaPorId(item.id).uno { it.toModel() } ?: item
+    }
+
+    /**
+     * Un cambio del médico en el ítem de la consulta (RF-2 a RF-4, RF-28): solo en el dispositivo, marca la clave tocada y la ficha
+     * pendiente para el envío diferido (que lo manda a los 4 s, nunca desde acá, RF-45). `false` si no se puede editar (otra
+     * consulta, el de la web, cerrada, servidor viejo) o si un texto no entra en su tope (RF-8: no se recorta).
+     */
+    suspend fun guardarCampoItem(consulta: Consulta, medicoId: Id, clave: String, cambio: CambioDeCampo): Boolean {
+        val backend = conFichas(consulta.especialidad) ?: return false
+        if (!sePuedeCargar(backend.versionDelServidor())) return false
+        val items = fichasDe(consulta).filter { it.categoria == FichaAntecedente.PERSONALES }
+        val item = itemDeLaConsulta(items, consulta.id, consulta.remotoId) ?: return false
+        val envia = seEnvia(consulta, medicoId)
+        if (!puedeEditarItem(item, consulta.id, consulta.remotoId, consulta.estado == EstadoConsulta.ABIERTA, envia)) return false
+        return guardarCambio(item, clave, cambio, backend)
+    }
+
+    /**
+     * Un cambio del médico en familiares (RF-7, RF-10, RF-11): en la ficha propia de la consulta; la primera vez se crea como copia de la
+     * vigente, con solo lo cambiado como tocado. `false` si familiares es solo para leer (RF-12, cerrada, servidor viejo) o un texto
+     * no entra en su tope.
+     */
+    suspend fun guardarCampoFamiliares(consulta: Consulta, medicoId: Id, clave: String, cambio: CambioDeCampo): Boolean {
+        val backend = conFichas(consulta.especialidad) ?: return false
+        if (!sePuedeCargar(backend.versionDelServidor())) return false
+        val familiares = fichasDe(consulta).filter { it.categoria == FichaAntecedente.FAMILIARES }
+        val vigente = familiares.firstOrNull { it.rol == FichaAntecedente.ROL_VIGENTE }
+        val propia = familiares.firstOrNull { it.rol == FichaAntecedente.ROL_PROPIA && esDeLaConsulta(it, consulta.id, consulta.remotoId) }
+        val vista = fichaFamiliaresAMostrar(vigente, propia)
+        if (familiaresSoloLectura(vista, consulta.estado == EstadoConsulta.ABIERTA, seEnvia(consulta, medicoId))) return false
+        val destino = propia ?: FichaAntecedente(
+            id = newId(), pacienteId = consulta.pacienteId, especialidad = consulta.especialidad, categoria = FichaAntecedente.FAMILIARES,
+            consultaId = consulta.id, consultaRemota = consulta.remotoId, origen = FichaAntecedente.ORIGEN_APP, rol = FichaAntecedente.ROL_PROPIA,
+            campos = vigente?.campos.orEmpty(),
+        )
+        return guardarCambio(destino, clave, cambio, backend)
+    }
+
+    private suspend fun guardarCambio(ficha: FichaAntecedente, clave: String, cambio: CambioDeCampo, backend: EnvioDeFichasAntecedentes): Boolean {
+        val texto = when (cambio) {
+            is CambioDeCampo.Detalle -> cambio.texto
+            is CambioDeCampo.Texto -> cambio.texto
+            is CambioDeCampo.Estado -> null
+        }
+        if (texto != null) {
+            val anterior = ficha.campos[clave]?.let { it.detalle ?: it.texto }.orEmpty()
+            val tope = topeDe(claveDeTope(ficha.categoria, clave), backend.topesDeAntecedentes())
+            if (aceptarTexto(anterior, texto, tope) != texto) return false
+        }
+        val nueva = aplicarCambio(ficha, clave, cambio)
+        if (nueva == ficha) return true
+        fq.upsertFichaAntecedente(nueva.toRow(ahoraMillis(), dirty = nueva.tocados.isNotEmpty()))
+        return true
+    }
+
+    private suspend fun fichasDe(consulta: Consulta): List<FichaAntecedente> =
+        fq.fichasDePaciente(consulta.pacienteId, consulta.especialidad).lista { it.toModel() }
+            .filter { it.rol != FichaAntecedente.ROL_LEIDA_SERVIDOR_VIEJO }
+
+    /** Al cerrar o anular, el ítem de «Nuevo ítem» que sigue vacío y nunca se envió se descarta (RF-33, RF-34, D2). */
+    private suspend fun descartarItemsVacios(consultaId: Id) {
+        val c = consulta(consultaId) ?: return
+        if (conFichas(c.especialidad) == null) return
+        fq.fichasDeConsulta(consultaId).lista { it.toModel() }
+            .filter { it.categoria == FichaAntecedente.PERSONALES && descartarItemVacio(it, abierta = false, seEnvia = false) }
+            .forEach { fq.eliminarFicha(it.id) }
     }
 
     // ---- registros repetibles ----

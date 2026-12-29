@@ -3,6 +3,8 @@ package com.salud360.core.data.mappers
 import com.salud360.core.data.hcgeneral.normalizarCodigoHc
 import com.salud360.core.data.hcgeneral.normalizarHistoriasClinicas
 import com.salud360.core.database.Antecedente as AntecedenteRow
+import com.salud360.core.database.Aviso_para_copiar as AvisoParaCopiarRow
+import com.salud360.core.database.Ficha_antecedente as FichaAntecedenteRow
 import com.salud360.core.database.Archivo as ArchivoRow
 import com.salud360.core.database.Config_agenda as ConfigAgendaRow
 import com.salud360.core.database.Consulta as ConsultaRow
@@ -42,6 +44,9 @@ import com.salud360.core.model.auth.Secretaria
 import com.salud360.core.model.auth.Usuario
 import com.salud360.core.model.hc.Antecedente
 import com.salud360.core.model.hc.Archivo
+import com.salud360.core.model.hc.AvisoParaCopiar
+import com.salud360.core.model.hc.CampoFicha
+import com.salud360.core.model.hc.FichaAntecedente
 import com.salud360.core.model.hc.Consulta
 import com.salud360.core.model.hc.ConsultaDiagnostico
 import com.salud360.core.model.hc.Diagnostico
@@ -79,6 +84,7 @@ import com.salud360.core.model.turnos.Turno
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -185,6 +191,26 @@ fun ExamenFisico.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Boolean
 fun AntecedenteRow.toModel() = Antecedente(id, paciente_id, especialidad, categoria, clave, flag.b(), detalle, consulta_id, activo.b())
 fun Antecedente.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Boolean = true) =
     AntecedenteRow(id, pacienteId, especialidad, categoria, clave, flag.l(), detalle, consultaId, activo.l(), updatedAt, deleted.l(), dirty.l())
+
+// Spec 011: fichas de antecedentes de pediatría. Los campos con el formato de la API, sin escribir los nulos.
+private val jsonDeFichas = Json { ignoreUnknownKeys = true; explicitNulls = false }
+private val camposDeFichaSerializer = MapSerializer(String.serializer(), CampoFicha.serializer())
+private val tocadosSerializer = ListSerializer(String.serializer())
+
+fun FichaAntecedenteRow.toModel() = FichaAntecedente(
+    id, paciente_id, especialidad, categoria, consulta_id, consulta_remota, remoto_id, numero.toInt(), provisorio.b(),
+    fecha.toLocalDateOrNull(), origen, rol,
+    runCatching { jsonDeFichas.decodeFromString(camposDeFichaSerializer, campos_json) }.getOrDefault(emptyMap()),
+    runCatching { jsonDeFichas.decodeFromString(tocadosSerializer, tocados_json) }.getOrDefault(emptyList()).toSet(),
+)
+fun FichaAntecedente.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Boolean = true) = FichaAntecedenteRow(
+    id, pacienteId, especialidad, categoria, consultaId, consultaRemota, remotoId, numero.toLong(), provisorio.l(),
+    fecha?.toString(), origen, rol, jsonDeFichas.encodeToString(camposDeFichaSerializer, campos),
+    jsonDeFichas.encodeToString(tocadosSerializer, tocados.sorted()), updatedAt, deleted.l(), dirty.l(),
+)
+
+fun AvisoParaCopiarRow.toModel() = AvisoParaCopiar(id, paciente_id, especialidad, origen, texto, comparar_con_vigente.b(), creado_en)
+fun AvisoParaCopiar.toRow() = AvisoParaCopiarRow(id, pacienteId, especialidad, origen, texto, compararConVigente.l(), creadoEn)
 
 fun RegistroRow.toModel() = RegistroClinico(id, paciente_id, consulta_id, especialidad, tipo, fecha.toLocalDateOrNull(), campos_json.toStringMap(), activo.b(), remoto_id)
 fun RegistroClinico.toRow(updatedAt: Long, deleted: Boolean = false, dirty: Boolean = true) =

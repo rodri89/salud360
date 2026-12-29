@@ -1,0 +1,51 @@
+-- v12 -> v13: antecedentes de pediatría como en la web (spec 011, plan §2.1, RF-44). Dos tablas nuevas; `antecedente` no se
+-- toca (la siguen usando las demás HC).
+--
+-- `ficha_antecedente`: los ítems de antecedentes personales (uno por consulta, numerados como en la web) y las fichas de
+-- familiares (la vigente y la propia de la consulta) de pediatría. Lo leído de la web entra con `dirty = 0` (su dueño es
+-- remoto); lo cargado en el dispositivo, con `dirty = 1` y las claves tocadas en `tocados_json` hasta que se envía.
+-- `campos_json` tiene el formato de la API: {"alergias": {"estado": "si", "detalle": "..."}, "nota": {"texto": "..."}}.
+--
+-- `aviso_para_copiar`: textos que no llegaron a la web y se muestran para copiar a mano hasta «Ya lo copié» (RF-44,
+-- RF-52, RF-53). Acá se copian las notas de familiares de pediatría con texto: la API vieja nunca las guardó. Con
+-- `comparar_con_vigente = 1` se muestran recién al leer con el servidor actualizado y solo si difieren de la nota vigente.
+--
+-- Esta migración es la 12: la 11 es de la spec 010 (`consultorio`), que se publica antes. SQLDelight corre una migración por
+-- archivo, así que esta funciona después de la 11 o, en una rama que no la tiene, directo desde la v11. Sin vuelta atrás.
+CREATE TABLE ficha_antecedente (
+    id TEXT NOT NULL PRIMARY KEY,
+    paciente_id TEXT NOT NULL,
+    especialidad TEXT NOT NULL,
+    categoria TEXT NOT NULL,
+    consulta_id TEXT,
+    consulta_remota TEXT NOT NULL DEFAULT '',
+    remoto_id TEXT NOT NULL DEFAULT '',
+    numero INTEGER NOT NULL DEFAULT 0,
+    provisorio INTEGER NOT NULL DEFAULT 0,
+    fecha TEXT,
+    origen TEXT NOT NULL,
+    rol TEXT NOT NULL DEFAULT '',
+    campos_json TEXT NOT NULL DEFAULT '{}',
+    tocados_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    dirty INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX ficha_antecedente_paciente ON ficha_antecedente(paciente_id, especialidad, categoria);
+
+CREATE TABLE aviso_para_copiar (
+    id TEXT NOT NULL PRIMARY KEY,
+    paciente_id TEXT NOT NULL,
+    especialidad TEXT NOT NULL,
+    origen TEXT NOT NULL,
+    texto TEXT NOT NULL,
+    comparar_con_vigente INTEGER NOT NULL DEFAULT 0,
+    creado_en INTEGER NOT NULL
+);
+CREATE INDEX aviso_para_copiar_paciente ON aviso_para_copiar(paciente_id, especialidad);
+
+INSERT INTO aviso_para_copiar (id, paciente_id, especialidad, origen, texto, comparar_con_vigente, creado_en)
+SELECT 'nota-' || id, paciente_id, especialidad, 'nota_no_llegada', detalle, 1, updated_at
+  FROM antecedente
+ WHERE especialidad = 'pediatria' AND categoria = 'familiares' AND clave = 'nota'
+   AND deleted = 0 AND trim(detalle) <> '';

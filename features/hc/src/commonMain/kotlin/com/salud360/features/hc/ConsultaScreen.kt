@@ -77,6 +77,7 @@ import com.salud360.core.model.especialidad.TipoSeccion
 import com.salud360.core.ui.components.AcceptButton
 import com.salud360.core.ui.components.ActionRow
 import com.salud360.core.ui.components.BackButton
+import com.salud360.core.ui.components.BarraDeDesplazamientoVertical
 import com.salud360.core.ui.components.BrandPanel
 import com.salud360.core.ui.components.ConfirmDialog
 import com.salud360.core.ui.components.DateField
@@ -215,9 +216,10 @@ fun ConsultaScreen(
     val guardando by vm.guardando.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm) { vm.avisosDeGuardado.collect { snackbar.showSnackbar(it) } }
+    val desplazamiento = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalGuardandoConsulta provides guardando) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(desplazamiento).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // ---- cabecera ----
                 BrandPanel {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -386,6 +388,8 @@ fun ConsultaScreen(
                 Spacer(Modifier.height(32.dp))
             }
         }
+        // Solo en la web: la barra que el navegador no dibuja sobre el lienzo de Compose.
+        BarraDeDesplazamientoVertical(desplazamiento, Modifier.align(Alignment.CenterEnd))
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
         if (vista == VistaDeLaConsulta.SECCIONES_ACTUALIZANDO) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
     }
@@ -525,7 +529,8 @@ private fun RenderSeccionSola(definida: SeccionDef, ctx0: SeccionContext, regist
         TipoSeccion.EXAMEN_FISICO -> ExamenFisicoSeccion(s, ctx, ui, valores[s.id] ?: emptyMap())
         TipoSeccion.LABORATORIO -> LaboratorioSeccion(s, ctx, ui)
         TipoSeccion.REGISTROS -> RegistrosSeccion(s, ctx, ui)
-        TipoSeccion.ANTECEDENTES -> AntecedentesSeccion(s, ctx, ui)
+        // Spec 011: una especialidad puede traer su pantalla de antecedentes (hoy pediatría); sin `renderKey`, la compartida (RF-60).
+        TipoSeccion.ANTECEDENTES -> s.renderKey?.let { registry.renderer(it) }?.invoke(s, ctx) ?: AntecedentesSeccion(s, ctx, ui)
         TipoSeccion.ARCHIVOS -> ArchivosSeccion(s, ctx)
         TipoSeccion.AUDIO -> AudioSeccion(s, ctx)
         TipoSeccion.DIAGNOSTICOS -> DiagnosticosSeccion(s, ctx, ui)

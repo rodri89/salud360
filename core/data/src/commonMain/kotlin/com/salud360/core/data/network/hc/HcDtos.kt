@@ -116,6 +116,8 @@ data class HcRegistro(
     val fecha: String? = null,
     val campos: Map<String, String> = emptyMap(),
     val borrado: Boolean = false,
+    /** Spec 011 (RF-37): en una internación, el id en la web del ítem de antecedentes personales del que cuelga. */
+    @SerialName("item_id") val itemId: String? = null,
 )
 
 /** Cuerpo de `PUT consultas/{id}/registros`. */
@@ -135,6 +137,8 @@ data class HcRegistroRemoto(
      * Vacío en las listas que no llevan consulta (los screenings).
      */
     @SerialName("consulta_id") val consultaId: String = "",
+    /** Spec 011 (RF-35): con el servidor actualizado, el id en la web del ítem de antecedentes personales del que cuelga una internación. */
+    @SerialName("item_id") val itemId: String = "",
     /** Consulta donde se cargó el resultado, o "0" mientras no hay. */
     @SerialName("consulta_respuesta") val consultaRespuesta: String = "",
 )
