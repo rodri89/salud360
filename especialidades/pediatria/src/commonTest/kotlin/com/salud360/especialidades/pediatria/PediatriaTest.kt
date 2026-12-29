@@ -45,4 +45,17 @@ class PediatriaTest {
             assertEquals(null, it.conPercentilos, it.codigo)
         }
     }
+
+    @Test
+    fun los_antecedentes_van_por_sus_pantallas_propias_sin_la_subseccion_de_internaciones() {
+        val personales = pediatria.seccion(C.ANTECEDENTES_PERSONALES)!!
+        val familiares = pediatria.seccion(C.ANTECEDENTES_FAMILIARES)!!
+        assertEquals(RENDER_ANTECEDENTES_PERSONALES, personales.renderKey)
+        assertEquals(RENDER_ANTECEDENTES_FAMILIARES, familiares.renderKey)
+        assertEquals(emptyList(), personales.subsecciones)
+        assertTrue(RENDER_ANTECEDENTES_PERSONALES in pediatriaContribution.renderers)
+        assertTrue(RENDER_ANTECEDENTES_FAMILIARES in pediatriaContribution.renderers)
+        // Los datos y el envío de las internaciones siguen.
+        assertTrue(pediatria.registro("internacion") != null)
+    }
 }

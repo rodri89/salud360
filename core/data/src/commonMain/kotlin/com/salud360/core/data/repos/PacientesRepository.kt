@@ -185,12 +185,45 @@ class PacientesRepository(private val db: Salud360Db) {
         q.repuntarArchivosDePaciente(destino, origen)
         q.repuntarPendientesDePaciente(destino, origen)
         q.repuntarVacunasDePaciente(destino, origen)
+        pasarAntecedentesComoLaWeb(origen, destino)
         q.repuntarReferenciasDeUnion(destino, origen)
         aMitad()
         if (absorbido != null) {
             q.upsertPaciente(absorbido.toRow(ahora, deleted = true, dirty = false))
             q.upsertPacienteExtra(PacienteExtra(origen, EXTRA_UNION, EXTRA_UNIDO_A, destino).toRow(ahora, dirty = false))
         }
+    }
+
+    /**
+     * Spec 011 (corrección; RF-44, RF-48, RF-59): los ítems, las fichas de familiares y los avisos para copiar de [origen] pasan a
+     * [destino]. Si los dos tenían la copia de la misma ficha de la web (mismo id remoto), queda una sola: la que tiene cambios sin
+     * enviar (RF-48) o, si ninguna, la del que queda (la vigente y la propia de la misma ficha son dos filas y se conservan). Si las dos
+     * tienen cambios sin enviar, se juntan campo por campo y en el mismo campo gana la del que queda: no se pierde ninguno. Así «Nuevo ítem» encuentra el ítem de la consulta y no crea otro (RF-27).
+     */
+    private suspend fun pasarAntecedentesComoLaWeb(origen: Id, destino: Id) {
+        val fq = db.fichasAntecedentesQueries
+        val delDestino = fq.fichasDelPacienteTodas(destino).lista { it }.map { it.id }.toSet()
+        fq.repuntarFichasDePaciente(destino, origen)
+        fq.repuntarAvisosDePaciente(destino, origen)
+        fq.fichasDelPacienteTodas(destino).lista { it }
+            .filter { it.remoto_id.isNotEmpty() && it.deleted == 0L }
+            .groupBy { listOf(it.especialidad, it.categoria, it.rol, it.remoto_id) }.values
+            .filter { it.size > 1 }
+            .forEach { iguales ->
+                val pendientes = iguales.filter { it.dirty != 0L }.sortedByDescending { it.id in delDestino }
+                if (pendientes.size > 1) {
+                    // Las dos con cambios sin enviar: se juntan campo por campo; en el mismo campo gana la del que queda (va primera).
+                    val juntas = pendientes.map { it.toModel() }.reduce { base, otra ->
+                        val nuevos = otra.tocados - base.tocados
+                        base.copy(campos = base.campos + otra.campos.filterKeys { it in nuevos }, tocados = base.tocados + nuevos)
+                    }
+                    fq.upsertFichaAntecedente(juntas.toRow(ahoraMillis(), dirty = true))
+                    iguales.filter { it.id != juntas.id }.forEach { fq.eliminarFicha(it.id) }
+                    return@forEach
+                }
+                val queda = pendientes.firstOrNull() ?: iguales.firstOrNull { it.id in delDestino } ?: iguales.first()
+                iguales.filter { it.id != queda.id }.forEach { fq.eliminarFicha(it.id) }
+            }
     }
 
     /**

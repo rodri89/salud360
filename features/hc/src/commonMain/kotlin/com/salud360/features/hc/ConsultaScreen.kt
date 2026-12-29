@@ -503,7 +503,8 @@ private fun RenderSeccionSola(definida: SeccionDef, ctx0: SeccionContext, regist
         TipoSeccion.EXAMEN_FISICO -> ExamenFisicoSeccion(s, ctx, ui, valores[s.id] ?: emptyMap())
         TipoSeccion.LABORATORIO -> LaboratorioSeccion(s, ctx, ui)
         TipoSeccion.REGISTROS -> RegistrosSeccion(s, ctx, ui)
-        TipoSeccion.ANTECEDENTES -> AntecedentesSeccion(s, ctx, ui)
+        // Spec 011: una especialidad puede traer su pantalla de antecedentes (hoy pediatría); sin `renderKey`, la compartida (RF-60).
+        TipoSeccion.ANTECEDENTES -> s.renderKey?.let { registry.renderer(it) }?.invoke(s, ctx) ?: AntecedentesSeccion(s, ctx, ui)
         TipoSeccion.ARCHIVOS -> ArchivosSeccion(s, ctx)
         TipoSeccion.AUDIO -> AudioSeccion(s, ctx)
         TipoSeccion.DIAGNOSTICOS -> DiagnosticosSeccion(s, ctx, ui)

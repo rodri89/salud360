@@ -64,6 +64,9 @@ class HcApiClient(
     engine: io.ktor.client.engine.HttpClientEngine? = null,
 ) {
     private val base = baseUrl.trimEnd('/') + "/api/salud360/"
+
+    /** La dirección de la API (termina en `/api/salud360/`): identifica al servidor, por ejemplo para recordar su versión. */
+    val servidor: String get() = base
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true; encodeDefaults = true }
     private val http = (if (engine != null) HttpClient(engine) else HttpClient()).config {
         install(ContentNegotiation) { json(json) }

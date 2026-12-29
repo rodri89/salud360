@@ -143,6 +143,8 @@ class HcApiSyncBaseMigradaTest {
                     // Ídem las de la `10.sqm` (T80).
                     ejecutar(v8, "ALTER TABLE laboratorio DROP COLUMN remoto_id")
                     ejecutar(v8, "ALTER TABLE pendiente DROP COLUMN remoto_id")
+                    ejecutar(v8, "DROP TABLE ficha_antecedente")
+                    ejecutar(v8, "DROP TABLE aviso_para_copiar")
                     ejecutar(v8, "PRAGMA user_version = 8")
                     tablasDeDatos.associateWith { sucias(v8, it) }
                 } finally {
@@ -300,7 +302,7 @@ class HcApiSyncBaseMigradaTest {
     @Test
     fun la_base_de_partida_esta_migrada_y_todo_lo_de_hepatologia_sigue_sucio() = conBaseMigrada { base ->
         val d = base.driver
-        assertEquals(11L, numero(d, "PRAGMA user_version"))
+        assertEquals(13L, numero(d, "PRAGMA user_version"))
         for (tabla in listOf("consulta", "registro_clinico", "laboratorio", "antecedente")) {
             assertEquals(0L, numero(d, "SELECT COUNT(*) FROM $tabla WHERE especialidad = 'hepatologia'"), "tabla $tabla")
         }

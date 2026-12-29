@@ -1,6 +1,44 @@
 package com.salud360.core.data.repos
 
 import co.touchlab.kermit.Logger
+import com.salud360.core.data.admin.AlmacenDeTexto
+import com.salud360.core.data.mappers.toLocalDateOrNull
+import com.salud360.core.data.network.hc.HcBloqueAntecedentes
+import com.salud360.core.data.network.hc.HcFichaFamiliaresRemota
+import com.salud360.core.data.pediatria.AccionTransicion
+import com.salud360.core.data.pediatria.CamposPediatria
+import com.salud360.core.data.pediatria.VersionServidor
+import com.salud360.core.data.pediatria.camposDesdeFormatoViejo
+import com.salud360.core.data.pediatria.claveDeVersion
+import com.salud360.core.data.pediatria.esDeLaConsulta
+import com.salud360.core.data.pediatria.etiquetaDeCampo
+import com.salud360.core.data.pediatria.itemDeLaConsulta
+import com.salud360.core.data.pediatria.reemplazoAlLeer
+import com.salud360.core.data.pediatria.CATEGORIA_INTERNACION
+import com.salud360.core.data.pediatria.DestinoDeInternacion
+import com.salud360.core.data.pediatria.PasoInternacionVieja
+import com.salud360.core.data.pediatria.descartarItemVacio
+import com.salud360.core.data.pediatria.destinoDeInternacion
+import com.salud360.core.data.pediatria.transicionInternacionesViejas
+import com.salud360.core.data.pediatria.marcarNoEnviada
+import com.salud360.core.data.pediatria.aplicarEstado
+import com.salud360.core.data.pediatria.estadoDe
+import com.salud360.core.data.pediatria.EstadoCasilla
+import com.salud360.core.data.pediatria.transicionPendientesViejos
+import com.salud360.core.data.pediatria.versionDesdeRespuesta
+import com.salud360.core.data.pediatria.versionDesdeTexto
+import com.salud360.core.model.hc.AvisoParaCopiar
+import com.salud360.core.model.hc.FichaAntecedente
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import com.salud360.core.data.pediatria.CuerpoAntecedentes
+import com.salud360.core.data.pediatria.ParteAEnviar
+import com.salud360.core.model.hc.CampoFicha
 import com.salud360.core.data.ahoraMillis
 import com.salud360.core.data.hcgeneral.ResultadoVinculo
 import com.salud360.core.data.lista
@@ -61,9 +99,17 @@ class HcPediatriaBackend internal constructor(
     private val api: HcApiClient,
     override val especialidad: String,
     pacientesApi: PacientesHcApi,
-) : HcBackend {
-    constructor(db: Salud360Db, api: HcApiClient, especialidad: String = "pediatria") :
-        this(db, api, especialidad, PacientesHcApiRemota(api, "pediatria_paciente_id"))
+    /** Dónde se recuerdan la versión del servidor y los topes (spec 011, RF-55); sin él, solo en memoria. */
+    private val almacen: AlmacenDeTexto? = null,
+    /**
+     * Spec 011: el médico de la sesión, para saber si una consulta «se envía» (abierta y suya) en la transición de lo pendiente
+     * viejo. `null` (tests anteriores): basta con que esté abierta.
+     */
+    private val medicoDeLaSesion: (() -> Id?)? = null,
+) : HcBackend, EnvioDeFichasAntecedentes {
+    constructor(
+        db: Salud360Db, api: HcApiClient, especialidad: String = "pediatria", almacen: AlmacenDeTexto? = null, medicoDeLaSesion: (() -> Id?)? = null,
+    ) : this(db, api, especialidad, PacientesHcApiRemota(api, "pediatria_paciente_id"), almacen, medicoDeLaSesion)
 
     private val log = Logger.withTag("HcPediatria")
     private val hq get() = db.historiaClinicaQueries
@@ -74,6 +120,87 @@ class HcPediatriaBackend internal constructor(
 
     /** Pacientes ya vinculados a los que, en esta sesión, se les preguntó a pediatría por el sexo (ver [completarSexoDeUnVinculado]). */
     private val preguntadosPorSexo = mutableSetOf<Id>()
+
+    // ------------------------------------------------------------------
+    // Spec 011: versión del servidor, topes y errores de lectura de los antecedentes
+    // ------------------------------------------------------------------
+
+    private val fq get() = db.fichasAntecedentesQueries
+    private var versionEnMemoria: VersionServidor? = null
+    private var verificadaEnLaSesion = false
+    private var topesEnMemoria: Map<String, Int>? = null
+    private val erroresDeAntecedentes = mutableMapOf<Id, String>()
+
+    /** La versión del servidor: la de esta sesión o la recordada para este servidor; sin ninguna, desconocida (RF-57). */
+    override fun versionDelServidor(): VersionServidor =
+        versionEnMemoria ?: versionDesdeTexto(almacen?.leer(claveDeVersion(api.servidor)))
+
+    /** Si una respuesta de esta sesión ya dijo la versión (RF-58). */
+    override fun versionVerificadaEnLaSesion(): Boolean = verificadaEnLaSesion
+
+    /** Los topes de los textos que informó la última lectura con el servidor actualizado (RF-8); vacío si nunca hubo. */
+    override fun topesDeAntecedentes(): Map<String, Int> = topesEnMemoria
+        ?: almacen?.leer(claveDeTopes())?.let { runCatching { jsonDeTopes.decodeFromString(SERIALIZER_TOPES, it) }.getOrNull() }
+        ?: emptyMap()
+
+    /** Por qué no se pudo leer el bloque de antecedentes de esa consulta en esta sesión (RF-43); null si se leyó bien. */
+    override fun errorDeAntecedentes(consultaLocalId: Id): String? = erroresDeAntecedentes[consultaLocalId]
+
+    /** Toma la versión de una respuesta de pediatría (RF-55): con la marca, actualizado; sin ella, viejo. Un error no dice nada. */
+    private fun anotarVersion(respuesta: JsonObject): VersionServidor? = versionDesdeRespuesta(respuesta)?.also(::recordarVersion)
+
+    private fun recordarVersion(version: VersionServidor) {
+        versionEnMemoria = version
+        verificadaEnLaSesion = true
+        almacen?.guardar(claveDeVersion(api.servidor), version.name)
+    }
+
+    override suspend fun transicionarPendientesViejos(pacienteId: Id) {
+        if (versionDelServidor() == VersionServidor.ACTUALIZADO) transicionDeLoPendienteViejo(pacienteId, ahoraMillis())
+    }
+
+    override suspend fun averiguarVersion(consultaLocalId: Id, remotoId: String): VersionServidor {
+        traerConsulta(consultaLocalId, remotoId)
+        return versionDelServidor()
+    }
+
+    override suspend fun enviarAntecedentes(remotoId: String, cuerpo: CuerpoAntecedentes): RespuestaAntecedentes {
+        val r = try {
+            api.put("consultas/$remotoId/antecedentes", cuerpoJson(cuerpo).toString())
+        } catch (e: TobbException) {
+            // Sin la marca (o sin la ruta, que da 404 sin código: el `404 no_encontrado` es de la consulta) el servidor es viejo.
+            if ((e.status == 503 && e.codigo == CODIGO_NO_DISPONIBLES) || (e.status == 404 && e.codigo == null)) recordarVersion(VersionServidor.VIEJO)
+            throw e
+        }
+        anotarVersion(r)
+        val personales = r["personales"] as? JsonObject
+        val familiares = r["familiares"] as? JsonObject
+        return RespuestaAntecedentes(
+            personalesId = (personales?.get("id") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+            numero = (personales?.get("numero") as? JsonPrimitive)?.intOrNull,
+            familiaresId = (familiares?.get("id") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+            familiaresVigente = (familiares?.get("vigente") as? JsonPrimitive)?.booleanOrNull,
+            noGuardados = api.leerOpcional(SERIALIZER_IDS, r, "no_guardados").orEmpty(),
+        )
+    }
+
+    /** El cuerpo con la forma exacta del contrato: sin nulos (la API rechaza un `detalle` que no es texto). */
+    private fun cuerpoJson(cuerpo: CuerpoAntecedentes) = buildJsonObject {
+        fun campo(c: CampoFicha) = buildJsonObject {
+            c.estado?.let { put("estado", it) }
+            c.detalle?.let { put("detalle", it) }
+            c.texto?.let { put("texto", it) }
+        }
+        fun parte(p: ParteAEnviar) = buildJsonObject {
+            p.ref?.let { put("ref", it) }
+            put("campos", buildJsonObject { p.campos.forEach { (k, v) -> put(k, campo(v)) } })
+            p.nota?.let { put("nota", campo(it)) }
+        }
+        cuerpo.personales?.let { put("personales", parte(it)) }
+        cuerpo.familiares?.let { put("familiares", parte(it)) }
+    }
+
+    private fun claveDeTopes() = "pediatria.antecedentes.topes.${api.servidor.trimEnd('/')}"
 
     // ------------------------------------------------------------------
     // Consultas
@@ -99,6 +226,7 @@ class HcPediatriaBackend internal constructor(
     override suspend fun enviarSecciones(remotoId: String, secciones: Map<String, Map<String, String>>) {
         if (secciones.isEmpty()) return
         val r = api.put("consultas/$remotoId/secciones", api.cuerpo(HcSeccionesRequest.serializer(), HcSeccionesRequest(secciones)))
+        anotarVersion(r)
         // Pediatría todavía no traduce las secciones estructuradas (fase 2) y avisa cuáles ignoró.
         // Se deja constancia: la consulta queda igual en el dispositivo, pero esa parte no está allá.
         val desconocidas = api.leerOpcional(SERIALIZER_IDS, r, "desconocidas").orEmpty()
@@ -112,8 +240,11 @@ class HcPediatriaBackend internal constructor(
         api.put("consultas/$remotoId/examen", api.cuerpo(HcExamenRequest.serializer(), HcExamenRequest(campos)))
     }
 
-    override suspend fun enviarRegistros(remotoId: String, registros: List<RegistroClinico>): Map<Id, String> {
-        if (registros.isEmpty()) return emptyMap()
+    override suspend fun enviarRegistros(remotoId: String, registros: List<RegistroClinico>): Map<Id, String> =
+        enviarRegistrosConRechazos(remotoId, registros).ids
+
+    override suspend fun enviarRegistrosConRechazos(remotoId: String, registros: List<RegistroClinico>): ResultadoRegistros {
+        if (registros.isEmpty()) return ResultadoRegistros(emptyMap(), emptySet())
         val cuerpo = HcRegistrosRequest(
             registros.map {
                 HcRegistro(
@@ -121,8 +252,10 @@ class HcPediatriaBackend internal constructor(
                     tipo = it.tipo,
                     id = it.remotoId.ifBlank { null },
                     fecha = it.fecha?.toString(),
-                    campos = it.campos,
+                    // Los campos internos (`_item`, `_item_remoto`) no viajan; el ítem va en `item_id` (spec 011, RF-37).
+                    campos = it.campos.filterKeys { k -> !k.startsWith("_") },
                     borrado = !it.activo,
+                    itemId = it.campos[CAMPO_ITEM]?.let { local -> fq.fichaPorId(local).uno { f -> f.remoto_id } }?.takeIf { r -> r.isNotBlank() },
                 )
             },
         )
@@ -131,7 +264,10 @@ class HcPediatriaBackend internal constructor(
         if (desconocidos.isNotEmpty()) {
             log.w { "pediatría no guardó registros de tipo ${desconocidos.joinToString()}: todavía no los traduce" }
         }
-        return api.leerOpcional(SERIALIZER_CAMPOS, r, "ids").orEmpty()
+        return ResultadoRegistros(
+            ids = api.leerOpcional(SERIALIZER_CAMPOS, r, "ids").orEmpty(),
+            noGuardados = api.leerOpcional(SERIALIZER_IDS, r, "no_guardados").orEmpty().toSet(),
+        )
     }
 
     override suspend fun enviarEstado(consulta: Consulta, remotoId: String) {
@@ -175,20 +311,24 @@ class HcPediatriaBackend internal constructor(
     override suspend fun traerConsulta(consultaLocalId: Id, remotoId: String) {
         val r = api.get("consultas/$remotoId")
         val ahora = ahoraMillis()
+        // Spec 011 (RF-55): con la marca, el servidor está actualizado y los antecedentes llegan en el bloque `antecedentes`.
+        val actualizado = anotarVersion(r) == VersionServidor.ACTUALIZADO
 
         // Claves ya pendientes de envío: lo que el médico escribió gana siempre sobre lo remoto.
         val pendientes = hq.seccionValoresDirty().lista { "${it.consulta_id}|${it.seccion}|${it.campo}" }.toSet()
         val secciones = api.leerOpcional(SERIALIZER_SECCIONES, r, "secciones") ?: emptyMap()
         for ((seccion, campos) in secciones) {
-            val categoria = CATEGORIAS[seccion]
-            if (categoria != null) {
-                guardarAntecedentes(consultaLocalId, categoria, campos, ahora)
-                continue
-            }
+            if (seccion in CATEGORIAS) continue
             for ((campo, valor) in campos) {
                 if ("$consultaLocalId|$seccion|$campo" in pendientes) continue
                 hq.upsertSeccionValor(SeccionValor(consultaLocalId, seccion, campo, valor).toRow(ahora, dirty = false))
             }
+        }
+        // Los antecedentes ya no se vuelcan en `antecedente` (un valor por clave mezclaba los ítems de varias consultas).
+        if (actualizado) {
+            aplicarBloqueDeAntecedentes(consultaLocalId, r, ahora)
+        } else {
+            guardarLeidosDeServidorViejo(consultaLocalId, secciones, ahora)
         }
 
         val examen = api.leerOpcional(SERIALIZER_CAMPOS, r, "examen_fisico")
@@ -197,12 +337,209 @@ class HcPediatriaBackend internal constructor(
             hq.upsertExamenFisico(desdeCampos(consultaLocalId, examen, local).toRow(ahora, dirty = false))
         }
 
+        // Después del bloque de antecedentes: una internación señala su ítem por el id local de la ficha.
         val registros = api.leerOpcional(ListSerializer(HcRegistroRemoto.serializer()), r, "registros").orEmpty()
         if (registros.isNotEmpty()) guardarRegistros(consultaLocalId, registros, ahora)
 
         // Después de los registros: una foto de un examen cuelga de su fila, que tiene que estar.
         val fotos = api.leerOpcional(ListSerializer(HcFotoRemota.serializer()), r, "fotos").orEmpty()
         if (fotos.isNotEmpty()) guardarArchivos(consultaLocalId, fotos, ahora)
+    }
+
+    /**
+     * Spec 011 (RF-9, RF-17, RF-22, RF-48 a RF-50, RF-59): el bloque `antecedentes` reemplaza la copia del paciente en
+     * `ficha_antecedente` con las reglas de [reemplazoAlLeer]; lo leído entra sin pendientes. Si el bloque falta o no se entiende,
+     * no se toca la copia y la sección lo dice (RF-43); el resto de la consulta sigue igual. Después, la transición de lo
+     * pendiente de la versión anterior (RF-51 a RF-53).
+     */
+    private suspend fun aplicarBloqueDeAntecedentes(consultaLocalId: Id, r: JsonObject, ahora: Long) {
+        val consulta = hq.consultaPorId(consultaLocalId).uno { it.toModel() } ?: return
+        val bloque = try {
+            api.leer(HcBloqueAntecedentes.serializer(), r, "antecedentes")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.w { "no se entendió el bloque de antecedentes de la consulta ${consulta.remotoId}: ${e.message}" }
+            erroresDeAntecedentes[consultaLocalId] = "No se pudieron leer los antecedentes de pediatría de esta consulta."
+            return
+        }
+        erroresDeAntecedentes.remove(consultaLocalId)
+        topesEnMemoria = bloque.topes
+        almacen?.guardar(claveDeTopes(), jsonDeTopes.encodeToString(SERIALIZER_TOPES, bloque.topes))
+
+        val consultasLocales = mutableMapOf<String, Id?>()
+        suspend fun localDe(remota: String): Id? = consultasLocales.getOrPut(remota) {
+            if (remota.isBlank()) null else hq.consultaPorRemotoId(especialidad, remota).uno { it.id }
+        }
+        val leidas = bloque.personales.map { item ->
+            FichaAntecedente(
+                id = "hcp-a${item.id}", pacienteId = consulta.pacienteId, especialidad = especialidad, categoria = FichaAntecedente.PERSONALES,
+                consultaId = localDe(item.consultaId) ?: consultaLocalId.takeIf { item.deEstaConsulta }, consultaRemota = item.consultaId,
+                remotoId = item.id, numero = item.numero, fecha = item.fecha.toLocalDateOrNull(), origen = FichaAntecedente.ORIGEN_WEB,
+                campos = item.campos,
+            )
+        } + listOfNotNull(
+            bloque.familiares.vigente?.let { fichaFamiliares(it, FichaAntecedente.ROL_VIGENTE, consulta.pacienteId, localDe(it.consultaId)) },
+            bloque.familiares.propia?.let { fichaFamiliares(it, FichaAntecedente.ROL_PROPIA, consulta.pacienteId, consultaLocalId) },
+        )
+        val locales = fq.fichasDePaciente(consulta.pacienteId, especialidad).lista { it.toModel() }
+        val cambios = reemplazoAlLeer(consulta.pacienteId, locales, leidas)
+        cambios.borrar.forEach { fq.eliminarFicha(it) }
+        cambios.guardar.forEach { fq.upsertFichaAntecedente(it.toRow(ahora, dirty = false)) }
+        cambios.pendientesActualizados.forEach { fq.upsertFichaAntecedente(it.toRow(ahora, dirty = true)) }
+        descartarItemsVaciosQueYaNoSeEnvian(consulta.pacienteId)
+
+        transicionDeLoPendienteViejo(consulta.pacienteId, ahora)
+    }
+
+    /**
+     * RF-34: el ítem de «Nuevo ítem» que sigue vacío se conserva solo mientras su consulta siga abierta y se envíe desde esta sesión;
+     * si se cerró, se anuló o es de otro médico (cambió el de la sesión), se descarta al leer. Como está vacío, no se pierde nada.
+     */
+    private suspend fun descartarItemsVaciosQueYaNoSeEnvian(pacienteId: Id) {
+        for (f in fq.fichasDePaciente(pacienteId, especialidad).lista { it.toModel() }) {
+            if (f.categoria != FichaAntecedente.PERSONALES) continue
+            val c = f.consultaId?.let { id -> hq.consultaPorId(id).uno { it.toModel() } }
+            if (descartarItemVacio(f, abierta = c?.estado == EstadoConsulta.ABIERTA, seEnvia = c != null && seEnviaEnLaSesion(c))) fq.eliminarFicha(f.id)
+        }
+    }
+
+    private fun fichaFamiliares(f: HcFichaFamiliaresRemota, rol: String, pacienteId: Id, consultaLocal: Id?) = FichaAntecedente(
+        id = "hcp-f${rol.first()}${f.id}", pacienteId = pacienteId, especialidad = especialidad, categoria = FichaAntecedente.FAMILIARES,
+        consultaId = consultaLocal, consultaRemota = f.consultaId, remotoId = f.id, origen = FichaAntecedente.ORIGEN_WEB, rol = rol,
+        campos = f.campos + listOfNotNull(f.nota?.let { CamposPediatria.NOTA to it }),
+    )
+
+    /**
+     * Spec 011 (RF-51 a RF-53, D15): lo que la versión anterior dejó pendiente en `antecedente` pasa al ítem de su consulta, a su
+     * ficha de familiares (que nace como copia de la vigente) o a los avisos para copiar, y deja de estar pendiente ahí. Lo de
+     * personales de una consulta que se envía y todavía no tiene ítem queda pendiente hasta «Nuevo ítem» (RF-52).
+     */
+    private suspend fun transicionDeLoPendienteViejo(pacienteId: Id, ahora: Long) {
+        val sucios = hq.antecedentesDirty().lista { it }
+            .filter { it.paciente_id == pacienteId && it.especialidad == especialidad && it.deleted == 0L }
+            .map { it.toModel() }
+        if (sucios.isNotEmpty()) transicionDeAntecedentesViejos(pacienteId, sucios, ahora)
+        transicionDeInternacionesViejas(pacienteId, ahora)
+    }
+
+    /** «Se envía»: abierta y del médico de la sesión (como el envío diferido, spec 008 RF-29). */
+    private fun seEnviaEnLaSesion(c: Consulta): Boolean =
+        c.estado == EstadoConsulta.ABIERTA && (medicoDeLaSesion == null || medicoDeLaSesion.invoke() == c.medicoId)
+
+    /**
+     * Corrección de la validación (RF-52, RF-53): las internaciones pendientes de la versión anterior, que no tienen ítem, se cuelgan
+     * del ítem creado con «Nuevo ítem» de una consulta que se envía (y salen con él, con su `item_id`); si la consulta todavía no lo
+     * tiene, esperan; si ninguna se envía, van al aviso para copiar y dejan de estar pendientes. Nunca salen sin ítem.
+     */
+    private suspend fun transicionDeInternacionesViejas(pacienteId: Id, ahora: Long) {
+        val fichas = fq.fichasDePaciente(pacienteId, especialidad).lista { it.toModel() }
+        val porId = fichas.associateBy { it.id }
+        val viejas = hq.registrosDirty().lista { it.toModel() }.filter {
+            it.pacienteId == pacienteId && it.especialidad == especialidad && it.tipo == CATEGORIA_INTERNACION && it.activo &&
+                destinoDeInternacion(it, porId) == DestinoDeInternacion.DeLaVersionAnterior
+        }
+        if (viejas.isEmpty()) return
+        val queSeEnvian = hq.consultasDePaciente(pacienteId, especialidad).lista { it.toModel() }.filter(::seEnviaEnLaSesion)
+        val items = fichas.filter { it.categoria == FichaAntecedente.PERSONALES && it.origen == FichaAntecedente.ORIGEN_APP }
+        val pasos = transicionInternacionesViejas(viejas, queSeEnvian) { c -> itemDeLaConsulta(items, c.id, c.remotoId) }
+        for (paso in pasos) {
+            val r = viejas.first { it.id == paso.registroId }
+            when (paso) {
+                is PasoInternacionVieja.Adjuntar -> {
+                    hq.upsertRegistro(r.copy(campos = r.campos + (CAMPO_ITEM to paso.itemId)).toRow(ahora))
+                    // Como cuando la pantalla agrega una internación (RF-37, RF-39): el ítem pasa a «Internaciones: Sí» y tocado, deja de
+                    // estar vacío, se envía y obtiene su id en la web; recién entonces sale la internación, con ese `item_id`.
+                    val item = fq.fichaPorId(paso.itemId).uno { it.toModel() } ?: continue
+                    if (estadoDe(item, CamposPediatria.INTERNACIONES) != EstadoCasilla.SI || CamposPediatria.INTERNACIONES !in item.tocados) {
+                        fq.upsertFichaAntecedente(aplicarEstado(item, CamposPediatria.INTERNACIONES, EstadoCasilla.SI).toRow(ahora, dirty = true))
+                    }
+                }
+                is PasoInternacionVieja.AvisoYLimpiar -> {
+                    fq.insertarAviso(AvisoParaCopiar("transicion-int-${r.id}", pacienteId, especialidad, AvisoParaCopiar.PENDIENTE_ANTERIOR, paso.texto, compararConVigente = false, creadoEn = ahora).toRow())
+                    // Deja de estar pendiente y queda marcada: en «Otras internaciones» se ve como no enviada (la marca no viaja).
+                    hq.upsertRegistro(marcarNoEnviada(r).toRow(ahora, dirty = false))
+                }
+                is PasoInternacionVieja.Esperar -> Unit
+            }
+        }
+    }
+
+    private suspend fun transicionDeAntecedentesViejos(pacienteId: Id, sucios: List<Antecedente>, ahora: Long) {
+        val abiertas = sucios.mapNotNull { it.consultaId }.distinct().filter { id ->
+            val c = hq.consultaPorId(id).uno { it.toModel() }
+            c != null && seEnviaEnLaSesion(c)
+        }.toSet()
+        val fichas = fq.fichasDePaciente(pacienteId, especialidad).lista { it.toModel() }.associateBy { it.id }.toMutableMap()
+        val pasos = transicionPendientesViejos(
+            sucios,
+            consultaSeEnvia = { it != null && it in abiertas },
+            consultaTieneItem = { cid -> itemDeLaConsulta(fichas.values.filter { it.categoria == FichaAntecedente.PERSONALES }, cid, "") != null },
+            version = VersionServidor.ACTUALIZADO,
+            etiqueta = ::etiquetaDeCampo,
+        )
+        val tocadas = mutableSetOf<Id>()
+        for (paso in pasos) {
+            when (paso.accion) {
+                AccionTransicion.APLICAR_EN_ITEM, AccionTransicion.APLICAR_EN_FAMILIARES -> {
+                    val categoria = if (paso.accion == AccionTransicion.APLICAR_EN_ITEM) FichaAntecedente.PERSONALES else FichaAntecedente.FAMILIARES
+                    val destino = destinoDeLaTransicion(fichas.values, categoria, paso.consultaId, pacienteId) ?: continue
+                    val campo = paso.campo ?: continue
+                    fichas[destino.id] = destino.copy(campos = destino.campos + (paso.clave to campo), tocados = destino.tocados + paso.clave)
+                    tocadas += destino.id
+                    paso.aviso?.let { avisar(paso.antecedenteId, pacienteId, AvisoParaCopiar.DETALLE_DE_NO, it, ahora) }
+                    hq.limpiarAntecedente(paso.antecedenteId)
+                }
+                AccionTransicion.AVISO_Y_LIMPIAR -> {
+                    paso.aviso?.let { avisar(paso.antecedenteId, pacienteId, AvisoParaCopiar.PENDIENTE_ANTERIOR, it, ahora) }
+                    hq.limpiarAntecedente(paso.antecedenteId)
+                }
+                AccionTransicion.LIMPIAR -> hq.limpiarAntecedente(paso.antecedenteId)
+                AccionTransicion.ESPERAR_NUEVO_ITEM -> Unit
+            }
+        }
+        tocadas.forEach { id -> fichas[id]?.let { fq.upsertFichaAntecedente(it.toRow(ahora, dirty = true)) } }
+    }
+
+    /** El ítem de la consulta, o su ficha propia de familiares (si no hay, una de la app copiada de la vigente). */
+    private suspend fun destinoDeLaTransicion(fichas: Collection<FichaAntecedente>, categoria: String, consultaId: Id?, pacienteId: Id): FichaAntecedente? {
+        val consulta = consultaId?.let { hq.consultaPorId(it).uno { c -> c.toModel() } } ?: return null
+        val deLaCategoria = fichas.filter { it.categoria == categoria }
+        if (categoria == FichaAntecedente.PERSONALES) return itemDeLaConsulta(deLaCategoria, consulta.id, consulta.remotoId)
+        deLaCategoria.firstOrNull { it.rol == FichaAntecedente.ROL_PROPIA && esDeLaConsulta(it, consulta.id, consulta.remotoId) }?.let { return it }
+        val vigente = deLaCategoria.firstOrNull { it.rol == FichaAntecedente.ROL_VIGENTE }
+        return FichaAntecedente(
+            id = newId(), pacienteId = pacienteId, especialidad = especialidad, categoria = FichaAntecedente.FAMILIARES,
+            consultaId = consulta.id, consultaRemota = consulta.remotoId, origen = FichaAntecedente.ORIGEN_APP, rol = FichaAntecedente.ROL_PROPIA,
+            campos = vigente?.campos.orEmpty(),
+        )
+    }
+
+    private suspend fun avisar(antecedenteId: Id, pacienteId: Id, origen: String, texto: String, ahora: Long) {
+        fq.insertarAviso(AvisoParaCopiar("transicion-$antecedenteId", pacienteId, especialidad, origen, texto, compararConVigente = false, creadoEn = ahora).toRow())
+    }
+
+    /**
+     * Spec 011 (RF-56): con un servidor viejo, lo de antecedentes de esta consulta se guarda aparte, tal como vino, solo para
+     * mostrarlo en ella: no se mezcla con la copia ni con `antecedente`, y no borra nada. La próxima lectura con el servidor
+     * actualizado lo reemplaza.
+     */
+    private suspend fun guardarLeidosDeServidorViejo(consultaLocalId: Id, secciones: Map<String, Map<String, String>>, ahora: Long) {
+        val consulta = hq.consultaPorId(consultaLocalId).uno { it.toModel() } ?: return
+        for ((seccion, categoria) in CATEGORIAS) {
+            val id = "hcp-vieja-$categoria-$consultaLocalId"
+            val valores = secciones[seccion]
+            if (valores.isNullOrEmpty()) {
+                fq.eliminarFicha(id)
+                continue
+            }
+            val ficha = FichaAntecedente(
+                id = id, pacienteId = consulta.pacienteId, especialidad = especialidad, categoria = categoria, consultaId = consultaLocalId,
+                consultaRemota = consulta.remotoId, origen = FichaAntecedente.ORIGEN_WEB, rol = FichaAntecedente.ROL_LEIDA_SERVIDOR_VIEJO,
+                campos = camposDesdeFormatoViejo(categoria, valores),
+            )
+            fq.upsertFichaAntecedente(ficha.toRow(ahora, dirty = false))
+        }
     }
 
     /**
@@ -270,11 +607,22 @@ class HcPediatriaBackend internal constructor(
                 .copy(
                     consultaId = local?.consultaId ?: consultaDeOrigen(remoto, consultaLocalId),
                     fecha = remoto.fecha?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: local?.fecha,
-                    campos = remoto.campos,
+                    campos = remoto.campos + itemDeLaInternacion(remoto),
                     remotoId = remoto.id,
                 )
             hq.upsertRegistro(registro.toRow(ahora, dirty = false))
         }
+    }
+
+    /**
+     * Spec 011 (RF-35): de qué ítem de personales cuelga una internación. `_item_remoto` es el id del ítem en la web y `_item` el
+     * de su ficha en el dispositivo; si el ítem no está entre los del paciente (por ejemplo, de una consulta dada de baja), va
+     * solo el remoto y la pantalla la muestra en «Otras internaciones». Sin `item_id` (servidor viejo), nada.
+     */
+    private suspend fun itemDeLaInternacion(remoto: HcRegistroRemoto): Map<String, String> {
+        if (remoto.itemId.isBlank()) return emptyMap()
+        val local = fq.fichaPorRemotoId(especialidad, FichaAntecedente.PERSONALES, remoto.itemId).uno { it.id }
+        return mapOf(CAMPO_ITEM_REMOTO to remoto.itemId) + listOfNotNull(local?.let { CAMPO_ITEM to it })
     }
 
     /**
@@ -293,25 +641,6 @@ class HcPediatriaBackend internal constructor(
         val origen = remoto.consultaId.takeIf { it.isNotBlank() && it != "0" } ?: return consultaLocalId
         val local = hq.consultaPorRemotoId(especialidad, origen).uno { it.id }
         return local
-    }
-
-    /**
-     * Antecedentes que vienen de pediatría. Llegan como si fueran una sección —un campo por clave, con
-     * el valor `"<tilde>|<detalle>"`— pero en el dispositivo son filas de `antecedente`, del paciente
-     * y no de la consulta. Lo que el médico todavía no pudo enviar gana: no se pisa.
-     */
-    private suspend fun guardarAntecedentes(consultaLocalId: Id, categoria: String, campos: Map<String, String>, ahora: Long) {
-        val consulta = hq.consultaPorId(consultaLocalId).uno { it.toModel() } ?: return
-        val pendientes = hq.antecedentesDirty().lista { "${it.paciente_id}|${it.categoria}|${it.clave}" }.toSet()
-        val actuales = hq.antecedentesDeCategoria(consulta.pacienteId, especialidad, categoria).lista { it.toModel() }
-        for ((clave, valor) in campos) {
-            if ("${consulta.pacienteId}|$categoria|$clave" in pendientes) continue
-            val partes = valor.split("|", limit = 2)
-            val a = (actuales.firstOrNull { it.clave == clave }
-                ?: Antecedente(newId(), consulta.pacienteId, especialidad, categoria, clave))
-                .copy(flag = partes.getOrNull(0) == "1", detalle = partes.getOrNull(1).orEmpty(), consultaId = consultaLocalId)
-            hq.upsertAntecedente(a.toRow(ahora, dirty = false))
-        }
     }
 
     // ------------------------------------------------------------------
@@ -581,6 +910,12 @@ class HcPediatriaBackend internal constructor(
         private val SERIALIZER_CAMPOS = MapSerializer(String.serializer(), String.serializer())
         private val SERIALIZER_SECCIONES = MapSerializer(String.serializer(), SERIALIZER_CAMPOS)
         private val SERIALIZER_IDS = ListSerializer(String.serializer())
+        private val SERIALIZER_TOPES = MapSerializer(String.serializer(), Int.serializer())
+        private val jsonDeTopes = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+        /** Spec 011: en los campos de una internación, el id local de la ficha de su ítem y el id del ítem en la web. */
+        const val CAMPO_ITEM = "_item"
+        const val CAMPO_ITEM_REMOTO = "_item_remoto"
 
         /** La de [PacientesHcRepository]: es la misma clave. */
         const val EXTRA_HC_PACIENTE_ID = PacientesHcRepository.EXTRA_HC_PACIENTE_ID
@@ -590,6 +925,9 @@ class HcPediatriaBackend internal constructor(
 
         /** Código con el que el servidor rechaza al médico cuya licencia está vencida o dada de baja. */
         private const val CODIGO_LICENCIA_VENCIDA = "licencia_vencida"
+
+        /** El endpoint nuevo responde así cuando falta la marca de versión: servidor viejo (spec 011, §1.4). */
+        private const val CODIGO_NO_DISPONIBLES = "antecedentes_no_disponibles"
 
         /** Listas cuyas filas aceptan adjuntos: la foto cuelga de la fila, no de la consulta. */
         val TIPOS_DE_REGISTRO = setOf("examen_complementario", "internacion")

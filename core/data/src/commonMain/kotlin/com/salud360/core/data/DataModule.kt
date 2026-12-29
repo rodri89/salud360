@@ -114,10 +114,14 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // que todavía no usa (el motor de envío es `HcClinicaEnvio`, T24). Sin URL de la HC general en el entorno no se registra y todo
     // queda como antes (sin API).
     single {
+        val auth = lazy { get<AuthRepository>() }
         HcBackends(
             get<HcApiClients>().porEspecialidad.mapNotNull { (codigo, cliente) ->
                 when (codigo) {
-                    "pediatria" -> codigo to HcPediatriaBackend(get(), cliente)
+                    "pediatria" -> codigo to HcPediatriaBackend(
+                        get(), cliente, almacen = get<Settings>().comoAlmacenDeTexto(),
+                        medicoDeLaSesion = { auth.value.sesion.value?.let(::medicoParaEnfermedades) },
+                    )
                     CodigosHc.GENERAL -> codigo to HcClinicaBackend(get(), cliente, get<PacientesHcRepository>(), turnos = get())
                     // Spec 102: odontología, de solo lectura (sin URL en el entorno, no se registra y queda como en la 101).
                     OdontologiaRepository.ESPECIALIDAD -> codigo to OdontologiaBackend(get(), cliente, get<PacientesHcRepository>(), cola = get())
@@ -215,7 +219,7 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // Spec 009 (RF-16, RF-18): qué ficha gemela se abre y la elegida por médico en este dispositivo.
     single { EleccionDeFicha(get()) }
     // Con la cola de envío de la HC general: cerrar y anular una consulta propia piden el envío, y reabrir y anular miran si el cierre viaja.
-    single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>()) }
+    single { HcRepository(get(), get<HcBackends>().porEspecialidad, get<HcClinicaEnvio>(), almacen = get<Settings>().comoAlmacenDeTexto()) }
     // Spec 102: con backend de odontología (URL en el entorno) se lee solo lo de la web; sin él, la 101 como siempre.
     // Spec 104: el motor de envío de odontología (cola propia; `HcApiSync` no la atiende). Sin URL de odontología no manda nada.
     single {
