@@ -8,6 +8,8 @@ import com.salud360.core.data.mappers.toRow
 import com.salud360.core.data.network.TobbException
 import com.salud360.core.data.network.hc.AlertaWebDto
 import com.salud360.core.data.network.hc.ConsultaOdontologiaWebDto
+import com.salud360.core.data.network.hc.CuotaWebDto
+import com.salud360.core.data.network.hc.OrtodonciaWebDto
 import com.salud360.core.data.network.hc.HcLicenciaPropia
 import com.salud360.core.data.network.hc.HcPacienteFicha
 import com.salud360.core.data.network.hc.HistoriaOdontologiaDto
@@ -26,6 +28,8 @@ import com.salud360.core.data.odontologia.ColaOdontologia
 import com.salud360.core.data.odontologia.EnvioOdontologia
 import com.salud360.core.data.odontologia.EstadoEnvioOdontologia
 import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
+import com.salud360.core.data.odontologia.SECCIONES_QUE_ESCRIBEN
+import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA_ORTODONCIA
 import com.salud360.core.data.odontologia.ColorCara
 import com.salud360.core.data.odontologia.TextosVinculoOdontologia
 import com.salud360.core.data.odontologia.odontogramaDesdeCampos
@@ -594,15 +598,18 @@ class OdontologiaBackendTest {
         PerfilOdontologiaDto(licencia = HcLicenciaPropia(vence = "2027-01-31", avisoDesde = "2027-01-01"), seccionesEscritura = secciones.toList())
 
     @Test
-    fun con_la_api_de_escritura_escriben_siempre_las_cinco_aunque_el_perfil_no_informe_ninguna() = conBackend(escritura = true) {
-        // Cambio del 2026-12-01 (RF-3, RF-3b): sin habilitación por sección; ni el perfil ni un .env deciden.
-        assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value)
+    fun con_la_api_de_escritura_escriben_siempre_las_cinco_y_las_de_ortodoncia_aunque_el_perfil_no_informe_ninguna() = conBackend(escritura = true) {
+        // Cambio del 2026-12-01 (RF-3, RF-3b): sin habilitación por sección; ni el perfil ni un .env deciden. Spec 108 (A5): la
+        // lista de la pantalla («Solo lectura») suma las cuatro de ortodoncia.
+        assertEquals(SECCIONES_QUE_ESCRIBEN, backend.seccionesQueEscriben.value)
         assertFalse(backend.soloLectura)
         api.perfilRespuesta = { perfilConSecciones() }
         backend.licenciaDelServidor()
-        assertEquals(SECCIONES_ESCRITURA, backend.seccionesQueEscriben.value)
+        assertEquals(SECCIONES_QUE_ESCRIBEN, backend.seccionesQueEscriben.value)
         assertTrue(SECCIONES_ESCRITURA.all { backend.escribe(it) })
         assertFalse(backend.escribe("deudores"))
+        assertTrue(SECCIONES_ESCRITURA_ORTODONCIA.all { backend.escribe(it) })
+        assertTrue(backend.seccionesQueEscriben.value.all { backend.escribe(it) }, "la pantalla y la cola dicen lo mismo")
     }
 
     @Test
@@ -610,6 +617,7 @@ class OdontologiaBackendTest {
         api.perfilRespuesta = { perfilConSecciones("alerta") }
         backend.licenciaDelServidor()
         assertEquals(emptyList(), backend.seccionesQueEscriben.value)
+        assertFalse(backend.escribe("historia_medica"))
         assertTrue(backend.soloLectura)
     }
 
@@ -690,6 +698,413 @@ class OdontologiaBackendTest {
         backend.traerConsultas(paciente, medico)
         assertNull(registro("odw-t26")!!.campos[OdontologiaBackend.CAMPO_DEL_MEDICO])
         assertNull(registro("odw-t26")!!.campos[OdontologiaBackend.CAMPO_DEL_MEDICO_DE])
+    }
+
+    // ---------- Spec 105 (T4): consultas de ortodoncia y el bloque `ortodoncia` (RF-1, RF-3, RF-20, RF-30, RF-38 a RF-40) ----------
+
+    private fun conTipos() = completa().copy(
+        consultas = listOf(
+            ConsultaOdontologiaWebDto(id = 42, estado = "en_curso", activo = 2, fecha = "2026-11-20", creada = "2026-11-20 10:00:00", tipo = 5),
+            ConsultaOdontologiaWebDto(id = 40, estado = "cerrada", activo = 1, fecha = "2026-03-01", creada = "2026-03-01 09:00:00", tipo = 1),
+            ConsultaOdontologiaWebDto(id = 36, estado = "cerrada", activo = 1, fecha = "2025-10-14", creada = "2025-10-14 09:00:00", tipo = 5),
+        ),
+        ortodoncia = bloque(),
+    )
+
+    private fun casillas(nombres: List<String>, marcadas: Set<String> = emptySet()) = nombres.joinToString(",") { "\"$it\": ${it in marcadas}" }
+
+    private fun bloque(
+        historia: String = """{"sin_cargar": false, "id": 12, ${casillas(com.salud360.core.data.odontologia.CASILLAS_HISTORIA_MEDICA, setOf("check1"))},
+            "tratamiento_medico": "si", "comentario_historia_medica": "Ibuprofeno", "consulta_id": 40}""",
+        clinico: String = """{"sin_cargar": false, "id": 3, ${casillas(com.salud360.core.data.odontologia.CASILLAS_EXAMEN_CLINICO)}, "consulta_id": null}""",
+        intrabucal: String = """{"sin_cargar": true}""",
+        cuotas: List<CuotaWebDto> = listOf(
+            CuotaWebDto(id = 7, cuota = "1", valor = "15000.50", descripcion = "Seña", fecha = "2026-03-01", pagado = true, consultaId = 40),
+            CuotaWebDto(id = 8, cuota = "2", valor = "-250.50", fecha = "2026-04-01"),
+        ),
+    ) = OrtodonciaWebDto(
+        historiaMedica = Json.parseToJsonElement(historia).jsonObject,
+        examenClinico = Json.parseToJsonElement(clinico).jsonObject,
+        examenIntrabucal = Json.parseToJsonElement(intrabucal).jsonObject,
+        planPagos = cuotas,
+    )
+
+    private suspend fun Contexto.extras(): List<PacienteExtra> = db.pacientesQueries.extrasDePaciente(paciente, ODO).lista { it.toModel() }
+
+    @Test
+    fun las_consultas_de_ortodoncia_se_guardan_como_las_demas_con_su_marca() = conBackend {
+        api.respuesta = { conTipos() }
+        val consultas = backend.traerConsultas(paciente, medico)
+        assertEquals(setOf("odw-c42", "odw-c40", "odw-c36"), consultas.map { it.id }.toSet())
+        val orto = consulta("odw-c40")!!
+        // D1: el tipo de consulta de la app (no uno nuevo) y la marca aparte.
+        assertEquals("consulta", orto.tipo); assertEquals("40", orto.remotoId); assertEquals(EstadoConsulta.CERRADA, orto.estado)
+        assertEquals(setOf("odw-c40"), backend.consultasDeOrtodoncia(paciente))
+        assertEquals("1", extras().single { it.clave == "odo_ortodoncia_odw-c40" }.valor)
+        nadaDirty()
+    }
+
+    @Test
+    fun la_marca_de_ortodoncia_sigue_al_tipo_que_manda_la_web_y_sin_tipo_no_se_toca() = conBackend {
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = { conTipos().copy(consultas = conTipos().consultas.map { if (it.id == 40L) it.copy(tipo = 5) else it }) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertTrue(backend.consultasDeOrtodoncia(paciente).isEmpty())
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-c40"), backend.consultasDeOrtodoncia(paciente))
+        api.respuesta = { conTipos().copy(consultas = conTipos().consultas.map { it.copy(tipo = null) }) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-c40"), backend.consultasDeOrtodoncia(paciente))
+        nadaDirty()
+    }
+
+    @Test
+    fun el_bloque_queda_guardado_en_registro_clinico_sin_pendiente_de_envio() = conBackend {
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        assertTrue(backend.llegoElBloqueDeOrtodoncia(paciente))
+
+        val historia = assertNotNull(registro("odw-historia_medica-1"))
+        assertEquals("odo_historia_medica", historia.tipo); assertEquals("12", historia.remotoId); assertEquals("odw-c40", historia.consultaId)
+        assertEquals("1", historia.campos["check1"]); assertEquals("0", historia.campos["check2"])
+        assertEquals("si", historia.campos["tratamiento_medico"]); assertEquals("Ibuprofeno", historia.campos["comentario_historia_medica"])
+        assertEquals("1", historia.campos[OdontologiaBackend.CAMPO_FICHA])
+
+        // Fila con todas las casillas sin marcar: se guarda (no es «sin cargar»).
+        val clinico = assertNotNull(registro("odw-examen_clinico-1"))
+        assertEquals("odo_examen_clinico", clinico.tipo); assertNull(clinico.consultaId)
+        assertTrue(com.salud360.core.data.odontologia.CASILLAS_EXAMEN_CLINICO.all { clinico.campos[it] == "0" })
+        // Sin cargar y nunca traída: nada guardado y sin marca (la pantalla dice «Sin datos cargados en la web», RF-36).
+        assertNull(registro("odw-examen_intrabucal-1"))
+
+        val cuota = assertNotNull(registro("odw-q7"))
+        assertEquals("odo_plan_pagos", cuota.tipo); assertEquals("7", cuota.remotoId); assertEquals("odw-c40", cuota.consultaId)
+        assertEquals(LocalDate(2026, 3, 1), cuota.fecha); assertEquals("1500050", cuota.campos["valor_c"]); assertEquals("1", cuota.campos["pagado"])
+        assertEquals("-25050", registro("odw-q8")!!.campos["valor_c"])
+
+        assertTrue(backend.marcasAusentes(paciente).isEmpty())
+        nadaDirty()
+    }
+
+    @Test
+    fun sin_bloque_no_guarda_nada_nuevo_y_no_dice_que_llego() = conBackend {
+        backend.traerConsultas(paciente, medico)
+        assertFalse(backend.llegoElBloqueDeOrtodoncia(paciente))
+        assertTrue(backend.consultasDeOrtodoncia(paciente).isEmpty())
+        assertEquals(0L, contar("SELECT count(*) FROM registro_clinico WHERE tipo IN ('odo_historia_medica','odo_examen_clinico','odo_examen_intrabucal','odo_plan_pagos')"))
+    }
+
+    @Test
+    fun sin_bloque_despues_de_haberlo_traido_no_marca_ni_borra_nada() = conBackend {
+        // RF-38c: un servidor viejo (sin `ortodoncia`, sin tipo y sin las consultas tipo 1).
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = listOf(bloque().planPagos.first()))) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q8"), backend.marcasAusentes(paciente).keys)
+
+        api.respuesta = { completa() }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q8"), backend.marcasAusentes(paciente).keys, "ni marca lo que no vino ni quita la marca que había")
+        assertNotNull(registro("odw-historia_medica-1")); assertNotNull(registro("odw-q7")); assertNotNull(consulta("odw-c40"))
+        assertEquals(setOf("odw-c40"), backend.consultasDeOrtodoncia(paciente))
+        assertTrue(backend.llegoElBloqueDeOrtodoncia(paciente), "lo último traído sigue valiendo")
+        nadaDirty()
+    }
+
+    @Test
+    fun la_seccion_de_una_fila_que_pasa_a_sin_cargar_se_conserva_y_se_marca_y_se_desmarca_si_vuelve() = conBackend {
+        // RF-38b.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(historia = """{"sin_cargar": true}""")) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-historia_medica-1"), backend.marcasAusentes(paciente).keys)
+        assertEquals("Ibuprofeno", registro("odw-historia_medica-1")!!.campos["comentario_historia_medica"])
+        assertTrue(registro("odw-historia_medica-1")!!.activo)
+
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertTrue(backend.marcasAusentes(paciente).isEmpty())
+        nadaDirty()
+    }
+
+    @Test
+    fun la_cuota_y_la_consulta_de_ortodoncia_que_dejan_de_venir_se_marcan() = conBackend {
+        // RF-38.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = {
+            conTipos().copy(consultas = conTipos().consultas.filter { it.id != 40L }, ortodoncia = bloque(cuotas = listOf(bloque().planPagos.last())))
+        }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q7", "odw-c40"), backend.marcasAusentes(paciente).keys)
+        assertNotNull(registro("odw-q7")); assertNotNull(consulta("odw-c40"))
+        assertEquals(setOf("odw-c40"), backend.consultasDeOrtodoncia(paciente), "sigue siendo de ortodoncia")
+
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertTrue(backend.marcasAusentes(paciente).isEmpty())
+        nadaDirty()
+    }
+
+    // Spec 108 (RF-16b, cambio del 2026-12-12): en las cuatro secciones de ortodoncia «la web manda»; en las de la 104, RF-57.
+
+    private val historiaVaciada = """{"sin_cargar": false, "id": 12, ${casillas(com.salud360.core.data.odontologia.CASILLAS_HISTORIA_MEDICA, setOf("check2"))},
+        "tratamiento_medico": "no", "comentario_historia_medica": "", "consulta_id": 40}"""
+
+    @Test
+    fun una_fila_completa_de_ortodoncia_reemplaza_todo_tambien_los_textos_vacios() = conBackend {
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = listOf(bloque().planPagos.first().copy(extra = "Efectivo"), bloque().planPagos.last()))) }
+        backend.traerConsultas(paciente, medico)
+        assertEquals("Seña" to "Efectivo", registro("odw-q7")!!.campos.let { it["descripcion"] to it["extra"] })
+        api.respuesta = {
+            conTipos().copy(
+                ortodoncia = bloque(
+                    historia = historiaVaciada,
+                    cuotas = listOf(bloque().planPagos.first().copy(pagado = false, descripcion = "", extra = ""), bloque().planPagos.last()),
+                ),
+                alerta = AlertaWebDto(id = 1, alerta = "si", alertaDescripcion = ""),
+            )
+        }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        val h = registro("odw-historia_medica-1")!!.campos
+        assertEquals("0", h["check1"]); assertEquals("1", h["check2"]); assertEquals("no", h["tratamiento_medico"])
+        assertEquals("", h["comentario_historia_medica"], "RF-16b: la medicación vaciada en la web se vacía")
+        val q7 = registro("odw-q7")!!.campos
+        assertEquals(Triple("0", "", ""), Triple(q7["pagado"], q7["descripcion"], q7["extra"]), "RF-16b: también en la cuota")
+        assertEquals("Alérgica a la penicilina", registro("odw-alerta-1")!!.campos["descripcion"], "las secciones de la 104 siguen con RF-57")
+        nadaDirty()
+    }
+
+    @Test
+    fun con_un_envio_pendiente_o_rechazado_un_texto_vaciado_en_la_web_no_pisa() = conBackend {
+        // RF-30.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        cola.guardar(EnvioOdontologia("k1", AccionOdontologia.HISTORIA_MEDICA, paciente, "odw-historia_medica-1", "odw-c40", orden = 1))
+        cola.guardar(EnvioOdontologia("k2", AccionOdontologia.CUOTA_EDITAR, paciente, "odw-q7", "odw-c40", orden = 2, estado = EstadoEnvioOdontologia.Rechazado("x")))
+        api.respuesta = {
+            conTipos().copy(ortodoncia = bloque(historia = historiaVaciada, cuotas = listOf(bloque().planPagos.first().copy(descripcion = ""), bloque().planPagos.last())))
+        }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals("Ibuprofeno", registro("odw-historia_medica-1")!!.campos["comentario_historia_medica"])
+        assertEquals("Seña", registro("odw-q7")!!.campos["descripcion"])
+        nadaDirty()
+    }
+
+    @Test
+    fun una_clave_que_no_vino_o_una_fila_que_no_se_entiende_no_vacia_nada() = conBackend {
+        // RF-16b: «un vacío no pisa» (102 RF-57) sigue para las claves ausentes y las filas mal formadas.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        val sinDescripcion = Json.decodeFromString(CuotaWebDto.serializer(), """{"id": 7, "cuota": "1", "valor": "15000.50", "fecha": "2026-03-01", "pagado": false}""")
+        api.respuesta = {
+            conTipos().copy(
+                ortodoncia = bloque(
+                    historia = """{"sin_cargar": false, "id": 12, ${casillas(com.salud360.core.data.odontologia.CASILLAS_HISTORIA_MEDICA)}, "tratamiento_medico": "no", "consulta_id": 40}""",
+                    cuotas = listOf(sinDescripcion, bloque().planPagos.last().copy(valor = "1,5", descripcion = "")),
+                ),
+            )
+        }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        val h = registro("odw-historia_medica-1")!!.campos
+        assertEquals("no" to "Ibuprofeno", h["tratamiento_medico"] to h["comentario_historia_medica"], "sin la clave, la medicación queda")
+        assertEquals("0" to "Seña", registro("odw-q7")!!.campos.let { it["pagado"] to it["descripcion"] }, "sin la clave, la descripción queda")
+        assertEquals("-25050", registro("odw-q8")!!.campos["valor_c"], "la cuota que no se entiende no se toca")
+        nadaDirty()
+    }
+
+    @Test
+    fun lo_que_no_se_entiende_del_bloque_no_se_guarda_ni_se_marca() = conBackend {
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = {
+            conTipos().copy(ortodoncia = bloque(historia = """{"sin_cargar": false}""", cuotas = bloque().planPagos.map { if (it.id == 8L) it.copy(valor = "1,5") else it }))
+        }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertTrue(backend.marcasAusentes(paciente).isEmpty())
+        assertEquals("Ibuprofeno", registro("odw-historia_medica-1")!!.campos["comentario_historia_medica"])
+        assertEquals("-25050", registro("odw-q8")!!.campos["valor_c"])
+    }
+
+    @Test
+    fun un_error_no_toca_lo_ultimo_traido_de_ortodoncia() = conBackend {
+        // RF-40.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        val antes = listOf("odw-historia_medica-1", "odw-examen_clinico-1", "odw-q7", "odw-q8").map { registro(it) }
+        api.fallo = TobbException(503, "tobb_caido", "x")
+        assertFailsWith<TobbException> { backend.traerConsultas(paciente, medico, forzar = true) }
+        assertEquals(antes, listOf("odw-historia_medica-1", "odw-examen_clinico-1", "odw-q7", "odw-q8").map { registro(it) })
+        assertTrue(backend.llegoElBloqueDeOrtodoncia(paciente)); assertEquals(setOf("odw-c40"), backend.consultasDeOrtodoncia(paciente))
+        assertTrue(backend.marcasAusentes(paciente).isEmpty())
+    }
+
+    // ---------- Spec 108 (A4): lo que escribe la app frente a la lectura (RF-11b, RF-28, RF-28b, RF-28c, RF-30) ----------
+
+    @Test
+    fun la_lectura_no_pisa_la_seccion_ni_la_cuota_con_envio_y_lo_generado_en_el_dispositivo_no_se_marca() = conBackend {
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        val hq = db.historiaClinicaQueries
+        val historia = registro("odw-historia_medica-1")!!
+        hq.upsertRegistro(historia.copy(campos = historia.campos + ("tratamiento_medico" to "no")).toRow(2, dirty = false))
+        val q7 = registro("odw-q7")!!
+        hq.upsertRegistro(q7.copy(campos = q7.campos + ("descripcion" to "Del dispositivo")).toRow(2, dirty = false))
+        val generada = RegistroClinico("odp-qnueva", paciente, "odw-c40", ODO, "odo_plan_pagos", LocalDate(2026, 12, 1),
+            mapOf("cuota" to "Cuota inicial 1", "valor_c" to "1000", OdontologiaBackend.CAMPO_FICHA to "1"))
+        hq.upsertRegistro(generada.toRow(2, dirty = false))
+        cola.guardar(EnvioOdontologia("k1", AccionOdontologia.HISTORIA_MEDICA, paciente, "odw-historia_medica-1", "odw-c40", orden = 1))
+        cola.guardar(EnvioOdontologia("k2", AccionOdontologia.CUOTA_EDITAR, paciente, "odw-q7", "odw-c40", orden = 2, estado = EstadoEnvioOdontologia.Rechazado("x")))
+        cola.guardar(
+            EnvioOdontologia(
+                "k3", AccionOdontologia.CUOTAS_GENERAR, paciente, "odp-gnueva", "odw-c40",
+                com.salud360.core.data.odontologia.datosDeGenerar(listOf(com.salud360.core.data.odontologia.CuotaDelEnvio("odp-qnueva", emptyMap()))),
+                orden = 3, estado = EstadoEnvioOdontologia.EnEspera("x", porPermiso = false),
+            ),
+        )
+
+        pasarMinutos(2)
+        backend.traerConsultas(paciente, medico)
+
+        assertEquals("no", registro("odw-historia_medica-1")!!.campos["tratamiento_medico"], "RF-30: pendiente, lo del dispositivo")
+        assertEquals("Del dispositivo", registro("odw-q7")!!.campos["descripcion"], "rechazado, también")
+        assertEquals(generada, registro("odp-qnueva"))
+        assertTrue(backend.marcasAusentes(paciente).isEmpty())
+        nadaDirty()
+    }
+
+    @Test
+    fun el_borrador_de_la_historia_medica_no_frena_la_lectura() = conBackend {
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        val clave = com.salud360.core.data.odontologia.claveDelBorradorDeHistoria(paciente)
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(paciente, ODO, clave, "{}").toRow(2, dirty = false))
+        api.respuesta = {
+            conTipos().copy(
+                ortodoncia = bloque(
+                    historia = """{"sin_cargar": false, "id": 12, ${casillas(com.salud360.core.data.odontologia.CASILLAS_HISTORIA_MEDICA)},
+                        "tratamiento_medico": "no", "comentario_historia_medica": "Paracetamol", "consulta_id": 40}""",
+                ),
+            )
+        }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals("no" to "Paracetamol", registro("odw-historia_medica-1")!!.campos.let { it["tratamiento_medico"] to it["comentario_historia_medica"] })
+        assertEquals("{}", extras().single { it.clave == clave }.valor, "RF-11b: el borrador sigue, aparte")
+        nadaDirty()
+    }
+
+    @Test
+    fun la_cuota_borrada_en_la_web_sin_envio_se_marca_y_la_borrada_desde_la_app_no() = conBackend {
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        // RF-28b: lo que deja el motor al confirmar la baja de la q7 (la fila sale del dispositivo, sin envío).
+        db.historiaClinicaQueries.upsertRegistro(registro("odw-q7")!!.toRow(2, deleted = true, dirty = false))
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = emptyList())) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q8"), backend.marcasAusentes(paciente).keys, "RF-28c: la q8 la borró la web")
+        assertTrue(registro("odw-q8")!!.activo, "se conserva y se sigue mostrando")
+        assertNull(registro("odw-q7"))
+        nadaDirty()
+    }
+
+    @Test
+    fun la_cuota_que_la_web_ya_no_tiene_con_un_cambio_rechazado_queda_inactiva_y_sin_marca() = conBackend {
+        // RF-28: aunque una lectura anterior ya la hubiera marcado «Ya no figura en la web».
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = listOf(bloque().planPagos.first()))) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q8"), backend.marcasAusentes(paciente).keys)
+        cola.guardar(EnvioOdontologia("k1", AccionOdontologia.CUOTA_EDITAR, paciente, "odw-q8", "odw-c40", mapOf("pagado" to "1"), orden = 1,
+            estado = EstadoEnvioOdontologia.Rechazado("Esa cuota ya no existe en la web", yaNoExiste = true)))
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(false, registro("odw-q8")!!.activo)
+        assertEquals(EstadoEnvioOdontologia.Descartado, cola.envio(paciente, "k1")!!.estado)
+        assertTrue(backend.marcasAusentes(paciente).isEmpty(), "sin la marca")
+        nadaDirty()
+    }
+
+    /** Lo que deja `OdontologiaEnvio.descartar` de un envío rechazado por «ya no existe»: la fila inactiva y el envío descartado. */
+    private suspend fun Contexto.descartadaPorqueYaNoExiste(clave: String, accion: AccionOdontologia, id: String) {
+        db.historiaClinicaQueries.upsertRegistro(registro(id)!!.copy(activo = false).toRow(2, dirty = false))
+        cola.guardar(EnvioOdontologia(clave, accion, paciente, id, "odw-c40", orden = 1, estado = EstadoEnvioOdontologia.Descartado))
+    }
+
+    @Test
+    fun la_cuota_que_la_web_ya_no_tiene_descartada_y_releida_queda_inactiva_y_sin_marca() = conBackend {
+        // RF-28 (vuelta 1 de la validación): rechazada por «ya no existe», descartada y recién después releída.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        descartadaPorqueYaNoExiste("k1", AccionOdontologia.CUOTA_EDITAR, "odw-q8")
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = listOf(bloque().planPagos.first()))) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(false, registro("odw-q8")!!.activo)
+        assertTrue(backend.marcasAusentes(paciente).isEmpty(), "sin la marca")
+        assertEquals(EstadoEnvioOdontologia.Descartado, cola.envio(paciente, "k1")!!.estado)
+        nadaDirty()
+    }
+
+    @Test
+    fun la_cuota_marcada_antes_descartada_y_releida_pierde_la_marca() = conBackend {
+        // RF-28: una lectura anterior la marcó; el cambio se rechazó por «ya no existe» y se descartó antes de releer.
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = listOf(bloque().planPagos.first()))) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q8"), backend.marcasAusentes(paciente).keys)
+        descartadaPorqueYaNoExiste("k1", AccionOdontologia.CUOTA_EDITAR, "odw-q8")
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(false, registro("odw-q8")!!.activo)
+        assertTrue(backend.marcasAusentes(paciente).isEmpty(), "sin la marca")
+        nadaDirty()
+    }
+
+    @Test
+    fun la_cuota_con_un_cambio_descartado_que_sigue_visible_se_marca_igual() = conBackend {
+        // RF-28c: descartar otro rechazo no oculta la fila; si después la web la borra, se conserva con «Ya no figura en la web».
+        api.respuesta = { conTipos() }
+        backend.traerConsultas(paciente, medico)
+        cola.guardar(EnvioOdontologia("k1", AccionOdontologia.CUOTA_EDITAR, paciente, "odw-q8", "odw-c40", orden = 1, estado = EstadoEnvioOdontologia.Descartado))
+        api.respuesta = { conTipos().copy(ortodoncia = bloque(cuotas = listOf(bloque().planPagos.first()))) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(setOf("odw-q8"), backend.marcasAusentes(paciente).keys)
+        assertTrue(registro("odw-q8")!!.activo)
+        nadaDirty()
+    }
+
+    @Test
+    fun el_trabajo_realizado_que_la_web_ya_no_tiene_descartado_y_releido_queda_inactivo_y_sin_marca() = conBackend {
+        // Spec 104 (RF-41), mismo camino que la cuota.
+        backend.traerConsultas(paciente, medico)
+        descartadaPorqueYaNoExiste("k1", AccionOdontologia.TRABAJO_EDITAR, "odw-t26")
+        api.respuesta = { completa().copy(trabajoRealizado = completa().trabajoRealizado.filter { it.id != 26L }) }
+        backend.traerConsultas(paciente, medico, forzar = true)
+        assertEquals(false, registro("odw-t26")!!.activo)
+        assertTrue(backend.marcasAusentes(paciente).keys.none { it == "odw-t26" }, "sin la marca")
+        nadaDirty()
+    }
+
+    @Test
+    fun el_bloque_se_lee_del_json_de_la_api_y_sin_la_clave_es_sin_bloque() {
+        val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
+        val base = """"paciente_id": 1, "alerta": null, "odontograma": null, "plan_tratamiento": [], "trabajo_realizado": [], "radiografias": []"""
+        val viejo = json.decodeFromString(HistoriaOdontologiaDto.serializer(), """{$base, "consultas": [{"id": 1, "fecha": "2026-01-01"}]}""")
+        assertNull(viejo.ortodoncia); assertNull(viejo.consultas.single().tipo)
+        val nuevo = json.decodeFromString(
+            HistoriaOdontologiaDto.serializer(),
+            """{$base, "consultas": [{"id": 1, "fecha": "2026-01-01", "tipo": 1}], "ortodoncia": {"historia_medica": {"sin_cargar": true},
+               "examen_clinico": {"sin_cargar": true}, "examen_intrabucal": {"sin_cargar": false, "id": 2, "encias_normal": true},
+               "plan_pagos": [{"id": 7, "cuota": null, "valor": "10.00", "descripcion": null, "extra": "", "fecha": null, "pagado": false, "consulta_id": null}]}}""",
+        )
+        assertEquals(1, nuevo.consultas.single().tipo)
+        val o = assertNotNull(nuevo.ortodoncia)
+        assertEquals("", o.planPagos.single().cuota); assertEquals("10.00", o.planPagos.single().valor)
+        // Spec 108 RF-16b: `null` (la web no lo manda) o sin la clave = no vino, no vacía; `""` sí.
+        assertNull(o.planPagos.single().descripcion); assertEquals("", o.planPagos.single().extra)
     }
 
     private companion object {

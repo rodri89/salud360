@@ -26,6 +26,7 @@ fun hcFeatureModule(contribuciones: List<EspecialidadContribution>) = module {
             catalogos = contribuciones.mapNotNull { c -> c.catalogo?.let { c.definicion.codigo to it } }.toMap(),
             vistasSinConsulta = contribuciones.mapNotNull { c -> c.vistaSinConsulta?.let { c.definicion.codigo to it } }.toMap(),
             escrituras = contribuciones.mapNotNull { c -> c.escritura?.let { c.definicion.codigo to it(this) } }.toMap(),
+            armadores = contribuciones.mapNotNull { c -> c.armador?.let { c.definicion.codigo to it } }.toMap(),
         )
     }
     single { DefinicionesHc(get(), get()) }

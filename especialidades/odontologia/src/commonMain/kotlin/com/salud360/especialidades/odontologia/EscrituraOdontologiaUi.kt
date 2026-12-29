@@ -46,6 +46,10 @@ import com.salud360.features.hc.EscrituraDeLaHc
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.salud360.core.data.hcgeneral.DefinicionResuelta
+import com.salud360.core.data.odontologia.EnvioQueNoSeVe
+import com.salud360.core.data.repos.HcRepository
 import com.salud360.core.data.repos.hoy
 import org.koin.compose.koinInject
 
@@ -61,7 +65,10 @@ class EscrituraDeLaHcOdontologia(
     private val repo: OdontologiaRepository,
     private val envio: OdontologiaEnvio,
     private val pacientes: PacientesHcRepository,
+    /** Spec 107 (RF-22): las consultas del paciente, para describir el alta de una consulta en la lista del contador. */
+    private val hc: HcRepository? = null,
 ) : EscrituraDeLaHc {
+    private val acciones = AccionesDeEnvioOdontologia(envio, backend)
     override fun observar(pacienteId: String): Flow<EstadoDeEscrituraHc> {
         val b = backend ?: return flowOf(EstadoDeEscrituraHc())
         return combine(b.seccionesQueEscriben, cola.observar(pacienteId)) { secciones, envios -> estadoDeEscrituraHc(secciones, envios) }
@@ -90,6 +97,33 @@ class EscrituraDeLaHcOdontologia(
         if (backend == null) return ResultadoDeGuardar.GUARDADO
         envio.enviar(pacienteId, conPermisos = true)
         return resultadoDeOdontologia(cola.envios(pacienteId))
+    }
+
+    /**
+     * Spec 107 (RF-21, RF-22, RF-33): los rechazados o en conflicto de secciones que no se ven, con el dato de cada uno buscado en lo
+     * que muestran las secciones del dispositivo. Sin backend, ninguno (la cabecera ni muestra el contador).
+     */
+    override fun observarEnviosQueNoSeVen(pacienteId: String, resuelta: DefinicionResuelta?, ocultas: Set<String>): Flow<List<EnvioQueNoSeVe>> {
+        if (backend == null || resuelta == null || !resuelta.porPerfil) return flowOf(emptyList())
+        val filas = combine(
+            repo.observarPlan(pacienteId),
+            repo.observarTrabajosRealizados(pacienteId),
+            repo.observarRadiografias(pacienteId),
+            hc?.observarConsultas(pacienteId, OdontologiaRepository.ESPECIALIDAD) ?: flowOf(emptyList()),
+            repo.observarOrtodoncia(pacienteId),
+        ) { plan, trabajos, radiografias, consultas, ortodoncia ->
+            FilasDelPaciente(plan, trabajos, radiografias, consultas, ortodoncia.cuotas)
+        }
+        return combine(cola.observar(pacienteId), filas) { envios, f -> enviosQueNoSeVenDelPaciente(envios, resuelta, ocultas, f) }
+            .distinctUntilChanged()
+    }
+
+    /** Spec 107 (RF-21, RF-23): cada acción va al dato con `clavesDeLaAccion`, como desde su fila; «Ver lo de la web» no muestra nada. */
+    @Composable
+    override fun ListaDelContador(pacienteId: String, medicoId: String, lista: List<EnvioQueNoSeVe>, alCerrar: () -> Unit) {
+        ListaDelContadorOdontologia(lista, hacer = { item, accion ->
+            acciones.hacer(accion, pacienteId, medicoId, item.datoId, cola.envios(pacienteId))
+        }, alCerrar = alCerrar)
     }
 }
 
@@ -132,14 +166,18 @@ internal fun datoDeLaAccion(envios: List<EnvioOdontologia>, accion: AccionOdonto
  */
 internal class AccionesDeEnvioOdontologia(private val envio: OdontologiaEnvio, private val backend: OdontologiaBackend?) {
     suspend fun hacer(accion: AccionDeEnvio, d: EnvioDeDato) {
-        val pacienteId = d.entorno.pacienteId
-        val claves = d.datoId?.let { clavesDeLaAccion(it, d.envios, accion) }.orEmpty()
+        hacer(accion, d.entorno.pacienteId, d.entorno.medicoId, d.datoId, d.envios)
+        d.alTerminar()
+    }
+
+    /** Spec 107 (RF-21, RF-23): lo mismo para un dato sin sección a la vista (la lista del contador), con [medicoId] de la consulta. */
+    suspend fun hacer(accion: AccionDeEnvio, pacienteId: String, medicoId: String?, datoId: String?, envios: List<EnvioOdontologia>) {
+        val claves = datoId?.let { clavesDeLaAccion(it, envios, accion) }.orEmpty()
         when (accion) {
             AccionDeEnvio.REINTENTAR -> claves.forEach { envio.reintentar(pacienteId, it) }
             AccionDeEnvio.ENVIAR_IGUAL -> claves.forEach { envio.enviarIgual(pacienteId, it) }
             AccionDeEnvio.DESCARTAR, AccionDeEnvio.VER_LO_DE_LA_WEB -> {
                 claves.forEach { envio.descartar(pacienteId, it) }
-                val medicoId = d.entorno.medicoId
                 if (backend != null && medicoId != null) {
                     try {
                         backend.traerConsultas(pacienteId, medicoId, forzar = true)
@@ -151,7 +189,6 @@ internal class AccionesDeEnvioOdontologia(private val envio: OdontologiaEnvio, p
                 }
             }
         }
-        d.alTerminar()
     }
 }
 

@@ -11,6 +11,9 @@ import com.salud360.core.data.admin.motivoDeTurnosConsultorio
 import com.salud360.core.data.admin.motivoDeTurnos
 import com.salud360.core.data.admin.AccionDeCatalogo
 import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
+import com.salud360.core.data.hcgeneral.AsignacionDelAlta
+import com.salud360.core.data.hcgeneral.avisoDeAlta
+import com.salud360.core.data.hcgeneral.historiasConPerfilDelMedico
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.repos.AdminRepository
@@ -20,7 +23,7 @@ import com.salud360.core.data.repos.ConfigTiposEditor
 import com.salud360.core.data.repos.EstadoTiposDelMedico
 import com.salud360.core.data.repos.EstadoAgenda
 import com.salud360.core.data.repos.MOTIVO_SIN_MEDICO_DEL_USUARIO
-import com.salud360.core.data.repos.PerfilesHcRepository
+import com.salud360.core.data.repos.PerfilesHcRepos
 import com.salud360.core.data.repos.TurnosRepository
 import com.salud360.core.data.repos.avisoDeAgendaGuardada
 import com.salud360.core.data.repos.avisoDeLicenciaConFechaInvalida
@@ -88,8 +91,8 @@ class AdminViewModel(
     private val admin: AdminRepository,
     private val turnos: TurnosRepository,
     private val sync: SyncEngine,
-    /** Para asignar el perfil de la HC general en el alta de un médico (RF-18). */
-    private val perfilesHc: PerfilesHcRepository,
+    /** Para asignar el perfil de cada HC con perfiles en el alta de un médico (RF-18; spec 106, RF-26). */
+    private val perfilesHc: PerfilesHcRepos,
     /** Códigos y nombres de las historias clínicas disponibles en la app. */
     val especialidadesHc: List<Pair<String, String>>,
 ) : ViewModel() {
@@ -308,6 +311,11 @@ class AdminViewModel(
          * secretarias y administradores no lo necesite: para ellos no viaja (`null`, D-P5).
          */
         tieneAgenda: Boolean = false,
+        /**
+         * Spec 106 (RF-26): el perfil elegido de cada HC con perfiles, por código (null o sin entrada = sin perfil). Solo
+         * cuentan las HC de [historiasClinicas]; el de clínica también puede venir en [perfilId].
+         */
+        perfiles: Map<String, Long?> = emptyMap(),
         /** Spec 007: se llama solo si el alta salió (así el formulario no se vacía si se frenó o falló). */
         alCrear: () -> Unit = {},
     ) = viewModelScope.launch {
@@ -329,14 +337,22 @@ class AdminViewModel(
         alCrear()
         val email = creado.usuario.email
         val numero = creado.medicoIdTobb
-        // El perfil va por número de médico de turnos: hclinica lo guarda aunque todavía no tenga el usuario
-        // vinculado. Si no se puede, el usuario ya existe en turnos: se avisa qué falta, no que falló el alta.
-        if (perfilId == null || CodigosHc.GENERAL !in historiasClinicas) avisar("Usuario $email creado")
-        else if (numero == null) avisarError("Usuario $email creado; falta asignarle el perfil: turnos no devolvió su número de médico")
-        else runCatching { perfilesHc.asignar(numero, perfilId) }.fold(
-            onSuccess = { avisar("Usuario $email creado, con su perfil de la historia clínica general") },
-            onFailure = { avisarError("Usuario $email creado; falta asignarle el perfil: ${it.message ?: "sin conexión"}") },
-        )
+        // Cada perfil va por número de médico de turnos a la API de su HC, que lo guarda aunque todavía no tenga el usuario
+        // vinculado. Si uno no se puede, el usuario ya existe en turnos y los otros se asignan igual: se avisa qué falta,
+        // no que falló el alta (106 RF-26b).
+        val elegidos = (perfiles + listOfNotNull(perfilId?.let { CodigosHc.GENERAL to it }))
+        val resultados = historiasConPerfilDelMedico(historiasClinicas).mapNotNull { codigo ->
+            val elegido = elegidos[codigo] ?: return@mapNotNull null
+            codigo to when (numero) {
+                null -> AsignacionDelAlta.Fallida("turnos no devolvió su número de médico")
+                else -> runCatching { perfilesHc.deHc(codigo).asignar(numero, elegido) }.fold(
+                    onSuccess = { AsignacionDelAlta.Asignada },
+                    onFailure = { AsignacionDelAlta.Fallida(it.message ?: "sin conexión") },
+                )
+            }
+        }.toMap()
+        val aviso = avisoDeAlta(email, resultados)
+        if (aviso.esError) avisarError(aviso.texto) else avisar(aviso.texto)
     }
 
     /**

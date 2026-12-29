@@ -32,6 +32,7 @@ import androidx.lifecycle.viewModelScope
 import com.salud360.core.data.hcgeneral.DefinicionResuelta
 import com.salud360.core.data.hcgeneral.mostrarTodas
 import com.salud360.core.data.hcgeneral.seccionesDelPerfil
+import com.salud360.core.data.odontologia.seccionesParaElegir
 import com.salud360.core.data.repos.HcRepository
 import com.salud360.core.model.Id
 import com.salud360.core.model.especialidad.EspecialidadDefinition
@@ -115,13 +116,13 @@ class ConfigSeccionesHcViewModel(
     fun cargando(codigo: String) = _resueltas.value[codigo] == null && definiciones.catalogo(codigo) != null
 
     /**
-     * Secciones del cuerpo de la consulta de una especialidad, en orden: las del perfil en la HC general; en las demás,
-     * la unión de todos los tipos sin las pestañas, como siempre (RF-33).
+     * Secciones del cuerpo de la consulta de una especialidad, en orden: las del perfil en la HC general y en odontología (spec 107,
+     * RF-40, con los nombres del perfil); en las demás, la unión de todos los tipos sin las pestañas, como siempre (RF-33).
      */
     fun secciones(codigo: String): List<SeccionDef> {
         val r = _resueltas.value[codigo] ?: return emptyList()
         val def = r.definicion
-        if (r.porPerfil) return seccionesDelPerfil(def).mapNotNull { def.seccion(it) }
+        if (r.porPerfil) return seccionesParaElegir(r)
         val pestanias = def.tiposConsulta.flatMap { it.pestanias }.toSet()
         return def.tiposConsulta.flatMap { it.secciones }.distinct().filter { it !in pestanias }.mapNotNull { def.seccion(it) }
     }

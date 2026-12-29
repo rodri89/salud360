@@ -39,5 +39,9 @@ tasks.withType<Test>().configureEach {
         "salud360.test.hc.odontologia.licencia",
         // Spec 104 (T23): `HcOdontologiaEscrituraE2ETest` escribe en la web; solo con `.escritura=si` y contra la copia local.
         "salud360.test.hc.odontologia.escritura", "salud360.test.hc.odontologia.dni.nuevo", "salud360.test.hc.odontologia.dni.completar",
+        // Spec 105 (T9): ortodoncia en `HcOdontologiaE2ETest` y `HcOdontologiaEscrituraE2ETest`.
+        "salud360.test.hc.odontologia.dni.ortodoncia", "salud360.test.hc.odontologia.dni.sin.ortodoncia",
+        // Spec 108 (A8): escritura de las cuatro secciones de ortodoncia en `HcOdontologiaEscrituraE2ETest`.
+        "salud360.test.hc.odontologia.dni.ortodoncia.escritura",
     ).forEach { clave -> providers.gradleProperty(clave).orNull?.let { systemProperty(clave, it) } }
 }

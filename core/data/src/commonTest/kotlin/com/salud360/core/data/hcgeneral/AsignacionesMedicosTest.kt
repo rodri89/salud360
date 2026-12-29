@@ -32,7 +32,8 @@ class AsignacionesMedicosTest {
         assertEquals(
             listOf(
                 MedicoAsignable(TobbIds.medico(7), 7, "Siete, Prueba", perfilId = 1, vinculado = false),
-                MedicoAsignable(TobbIds.medico(8), 8, "Ocho, Prueba", perfilId = 2, vinculado = true),
+                // Spec 106: trae también el perfil de la web (en clínica la pantalla no lo muestra).
+                MedicoAsignable(TobbIds.medico(8), 8, "Ocho, Prueba", perfilId = 2, vinculado = true, perfilWeb = 2),
             ),
             medicosParaAsignar(medicos, asignaciones),
         )

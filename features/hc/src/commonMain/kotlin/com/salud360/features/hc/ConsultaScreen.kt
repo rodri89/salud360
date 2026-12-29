@@ -9,7 +9,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.foundation.layout.Box
 import com.salud360.core.data.odontologia.textoDePendientes
+import com.salud360.core.data.odontologia.abreLaListaDelContador
+import androidx.compose.foundation.clickable
+import kotlinx.coroutines.flow.flowOf
 import com.salud360.core.data.odontologia.marcasDeConsultaDeOdontologia
+import com.salud360.core.data.odontologia.LugarDelAviso
+import com.salud360.core.data.odontologia.TITULO_SIN_PERFIL
+import com.salud360.core.data.odontologia.textoSinPerfil
+import com.salud360.core.data.odontologia.seccionesParaElegir as seccionesDelPerfilParaElegir
 import com.salud360.core.ui.components.EmptyState
 import com.salud360.core.data.hcgeneral.TEXTO_CONSULTA_OCULTA
 import androidx.compose.foundation.layout.Arrangement
@@ -156,7 +163,10 @@ fun ConsultaScreen(
     // Primera vez que el médico abre una consulta de esta historia clínica: se le pregunta qué secciones quiere ver. Las
     // preferencias llegan en la misma emisión que la consulta, así que acá ya están leídas. `preguntaResuelta` tapa el
     // instante entre tocar un botón y que la base devuelva la preferencia guardada.
-    val seccionesParaElegir = remember(def) { seccionesConfigurables(def) }
+    // Spec 107 (RF-41, RF-43): odontología elige entre las de su perfil (sin perfil, ninguna: no hay modal); las demás HC, como siempre.
+    val seccionesParaElegir = remember(def, ui.resuelta) {
+        ui.resuelta?.takeIf { !it.muestraFueraDelPerfil }?.let(::seccionesDelPerfilParaElegir) ?: seccionesConfigurables(def)
+    }
     var preguntaResuelta by remember(consulta.id) { mutableStateOf(false) }
     val preguntarSecciones = !preguntaResuelta && debePreguntarSecciones(
         configGuardada = hayConfigDeSecciones(ui.preferencias, clavePreferenciaSeccionesOcultas(def.codigo)),
@@ -188,6 +198,18 @@ fun ConsultaScreen(
     }
     AvisoSeccionesDesconocidas(ui.resuelta)
 
+    // Spec 107 (RF-21, RF-24, RF-33): los envíos de secciones que no se ven se resuelven desde el contador; la lista vacía se cierra.
+    val escrituraDeLaHc = remember(registry, consulta.especialidad) { registry.escritura(consulta.especialidad) }
+    val ocultasDelMedico = seccionesOcultasDe(ui.preferencias, def.codigo)
+    val enviosQueNoSeVen by remember(escrituraDeLaHc, consulta.pacienteId, ui.resuelta, ocultasDelMedico) {
+        escrituraDeLaHc?.observarEnviosQueNoSeVen(consulta.pacienteId, ui.resuelta, ocultasDelMedico) ?: flowOf(emptyList())
+    }.collectAsState(emptyList())
+    var mostrarListaDelContador by remember(consulta.id) { mutableStateOf(false) }
+    LaunchedEffect(enviosQueNoSeVen) { if (!abreLaListaDelContador(enviosQueNoSeVen)) mostrarListaDelContador = false }
+    if (mostrarListaDelContador && abreLaListaDelContador(enviosQueNoSeVen)) escrituraDeLaHc?.ListaDelContador(consulta.pacienteId, consulta.medicoId, enviosQueNoSeVen) {
+        mostrarListaDelContador = false
+    }
+
     val guardando by vm.guardando.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm) { vm.avisosDeGuardado.collect { snackbar.showSnackbar(it) } }
@@ -215,8 +237,10 @@ fun ConsultaScreen(
                                     Color.White,
                                 )
                             }
+                            // Spec 107 (RF-21, RF-24): con envíos rechazados o en conflicto de secciones que no se ven, tocarlo abre su lista.
                             CabeceraDeConsulta.PENDIENTES_DE_ENVIO -> StatusChip(
                                 if (falloLocal) "Error al guardar" else textoDePendientes(ui.escritura.pendientes), Color.White,
+                                modifier = if (abreLaListaDelContador(enviosQueNoSeVen)) Modifier.clickable { mostrarListaDelContador = true } else Modifier,
                             )
                             CabeceraDeConsulta.INDICADOR_DE_GUARDADO ->
                                 StatusChip(if (falloLocal) "Error al guardar" else guardadoEn?.let { "Guardado" } ?: "En edición", Color.White)
@@ -226,7 +250,8 @@ fun ConsultaScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         DateField("Fecha de consulta", consulta.fecha, { it?.let(vm::cambiarFecha) }, Modifier.width(220.dp), readOnly = soloLectura, sobreMarca = true)
                         // Spec 102 (RF-41b): una consulta de la web de odontología dice «De la web» y, si sigue allá, «En curso».
-                        if (soloLecturaConLaWeb && ui.soloLecturaWeb) marcasDeConsultaDeOdontologia(consulta).forEach { StatusChip(it, Color.White, pequeno = true) }
+                        // Spec 105 (RF-21): la de ortodoncia, además «Ortodoncia».
+                        if (soloLecturaConLaWeb && ui.soloLecturaWeb) marcasDeConsultaDeOdontologia(consulta, ui.deOrtodoncia).forEach { StatusChip(it, Color.White, pequeno = true) }
                         if (pendientesPrevios.isNotEmpty()) {
                             Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = Salud360Colors.Warning)
                             Text("Con pendientes", color = Color.White)
@@ -274,8 +299,9 @@ fun ConsultaScreen(
 
                 // Sin perfil (RF-19) o sin la configuración la primera vez (RF-26): no hay secciones, solo "Datos" (C10).
                 ui.resuelta?.let { r ->
-                    if (r.sinPerfil) SectionCard("Falta que el administrador te asigne un perfil", collapsible = false) {
-                        Text(if (soloLectura) "Las consultas anteriores se pueden leer." else "Podés seguir esta consulta en \"Datos\" y cerrarla, o anularla desde la historia clínica.")
+                    // Spec 107 (RF-30, RF-31): en odontología la consulta se ve sin secciones.
+                    textoSinPerfil(r, LugarDelAviso.CONSULTA, soloLectura)?.let { texto ->
+                        SectionCard(TITULO_SIN_PERFIL, collapsible = false) { Text(texto) }
                     }
                     r.primeraVezSinConexion?.let { p ->
                         SectionCard("La primera vez hace falta conexión", icon = Icons.Default.CloudOff, collapsible = false) {

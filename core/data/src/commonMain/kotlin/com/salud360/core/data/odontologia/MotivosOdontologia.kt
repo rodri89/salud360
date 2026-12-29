@@ -52,19 +52,23 @@ fun motivoDeLaCartera(especialidad: String, nombreHc: String, e: TobbException):
 const val ETIQUETA_DE_LA_WEB = "De la web"
 const val ETIQUETA_EN_CURSO = "En curso"
 
+/** Spec 105 (RF-20, RF-21): la consulta de la web es de ortodoncia (tipo 1, marca `odo_ortodoncia_<id>`). */
+const val ETIQUETA_ORTODONCIA = "Ortodoncia"
+
 /** Spec 104 (RF-14): la consulta creada desde la app mientras su alta no esté confirmada. */
 const val TEXTO_FALTA_ENVIAR_CONSULTA = "Falta enviar"
 
 /** Debajo del motivo de RF-60: lo del dispositivo sigue oculto (RF-52), lo que se ve es lo traído de la web. */
 const val TEXTO_BAJO_EL_MOTIVO = "Lo ya traído de la web se sigue viendo."
 
-/** Una consulta de la lista: la fecha dd/mm/aaaa y sus etiquetas («En curso», «Ya no figura en la web»). */
+/** Una consulta de la lista: la fecha dd/mm/aaaa y sus etiquetas («Falta enviar», «Ortodoncia», «En curso», «Ya no figura en la web»). */
 data class FilaDeConsultaWeb(val consulta: Consulta, val fecha: String, val etiquetas: List<String>)
 
 /**
  * RF-41: las consultas de la web del médico de la sesión ([medicoSesionId]) con ese paciente, de la más nueva a la más vieja (a
  * igual fecha, la creada después: mayor id de la web), con «En curso» y la marca de RF-58. Las del dispositivo (RF-53), las de
  * otros médicos y las anuladas no se listan; sin vínculo con una ficha ([extras] de odontología), ninguna (RF-26, RF-29c).
+ * Spec 105 (RF-20): de los dos tipos de la web, para todo médico; las de ortodoncia con «Ortodoncia».
  */
 fun listaDeConsultasDeOdontologia(consultas: List<Consulta>, medicoSesionId: Id, extras: List<PacienteExtra>): List<FilaDeConsultaWeb> {
     val deOdontologia = extras.filter { it.especialidad == OdontologiaRepository.ESPECIALIDAD }
@@ -74,6 +78,7 @@ fun listaDeConsultasDeOdontologia(consultas: List<Consulta>, medicoSesionId: Id,
     }
     val ausentes = deOdontologia.filter { it.clave.startsWith(OdontologiaBackend.PREFIJO_MARCA) }
         .map { it.clave.removePrefix(OdontologiaBackend.PREFIJO_MARCA) }.toSet()
+    val deOrtodoncia = consultasDeOrtodoncia(deOdontologia)
     // Spec 104 (RF-14): también la creada desde la app (`odp-c…`) mientras espera su alta, primero a igual fecha y con «Falta enviar».
     return consultas
         .filter { (esDeLaWebOdontologia(it.id) || esPropioOdontologia(it.id)) && it.medicoId == medicoSesionId && it.estado != EstadoConsulta.ANULADA }
@@ -84,7 +89,7 @@ fun listaDeConsultasDeOdontologia(consultas: List<Consulta>, medicoSesionId: Id,
             FilaDeConsultaWeb(
                 c, fechaParaMostrar(c.fecha),
                 listOfNotNull(
-                    TEXTO_FALTA_ENVIAR_CONSULTA.takeIf { esPropioOdontologia(c.id) },
+                    TEXTO_FALTA_ENVIAR_CONSULTA.takeIf { esPropioOdontologia(c.id) }, ETIQUETA_ORTODONCIA.takeIf { c.id in deOrtodoncia },
                     ETIQUETA_EN_CURSO.takeIf { c.estado == EstadoConsulta.ABIERTA }, YA_NO_FIGURA_EN_LA_WEB.takeIf { c.id in ausentes },
                 ),
             )
@@ -101,6 +106,12 @@ fun textoSinConsultas(leyendo: Boolean, conMotivo: Boolean): String? = when {
     else -> "Todavía no hay consultas de odontología en la web"
 }
 
-/** RF-41b: las marcas de una consulta de la web abierta, junto a «Solo lectura»: «De la web» y, si sigue en curso, «En curso». */
-fun marcasDeConsultaDeOdontologia(consulta: Consulta): List<String> =
-    listOfNotNull(ETIQUETA_DE_LA_WEB, ETIQUETA_EN_CURSO.takeIf { consulta.estado == EstadoConsulta.ABIERTA })
+/**
+ * RF-41b: las marcas de una consulta de la web abierta, junto a «Solo lectura»: «De la web» y, si sigue en curso, «En curso».
+ * Spec 105 (RF-21): entre las dos, «Ortodoncia» si es de ortodoncia ([deOrtodoncia], [esConsultaAbiertaDeOrtodoncia]).
+ */
+fun marcasDeConsultaDeOdontologia(consulta: Consulta, deOrtodoncia: Boolean = false): List<String> =
+    listOfNotNull(ETIQUETA_DE_LA_WEB, ETIQUETA_ORTODONCIA.takeIf { deOrtodoncia }, ETIQUETA_EN_CURSO.takeIf { consulta.estado == EstadoConsulta.ABIERTA })
+
+/** Spec 105 (RF-21): la consulta [consultaId] tiene la marca de ortodoncia entre los [extras] de odontología del paciente. */
+fun esConsultaAbiertaDeOrtodoncia(consultaId: Id, extras: List<PacienteExtra>): Boolean = consultaId in consultasDeOrtodoncia(extras)

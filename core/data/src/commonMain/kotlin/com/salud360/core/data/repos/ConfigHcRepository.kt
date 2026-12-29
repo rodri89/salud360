@@ -5,6 +5,7 @@ import com.salud360.core.data.hcgeneral.ConfigGuardada
 import com.salud360.core.data.hcgeneral.ConfigRemota
 import com.salud360.core.data.hcgeneral.EstadoConfigHc
 import com.salud360.core.data.hcgeneral.estadoConfig
+import com.salud360.core.data.hcgeneral.nombreDeHcEnMensajes
 import com.salud360.core.data.mappers.json
 import com.salud360.core.data.network.TobbException
 import com.salud360.core.data.network.hc.HcApiClient
@@ -40,15 +41,24 @@ class ConfigHcApiRemota(private val cliente: HcApiClient) : ConfigHcApi {
  * en `hc_config` como copia sin vencimiento. El dueño es hclinica: la fila nunca queda `dirty` ni pasa por
  * `HcApiSync`/`SyncEngine`, y nunca se pide desde el autoguardado.
  *
- * @param api null cuando el entorno no tiene URL de hclinica (dev sin `hc.clinica`): se trata como sin conexión.
+ * Spec 107 (RF-1 a RF-3): la de odontología es otra instancia con [codigoHc] `odontologia`, en la misma tabla (otra fila por
+ * médico) y con la misma regla; ver [ConfigsHc].
+ *
+ * @param api null cuando el entorno no tiene URL de la HC (dev sin `hc.clinica`): se trata como sin conexión.
+ * @param nombreHc cómo se nombra la HC en los avisos («Sin conexión con la …»).
  */
-class ConfigHcRepository(private val db: Salud360Db, private val api: ConfigHcApi?) {
+class ConfigHcRepository(
+    private val db: Salud360Db,
+    private val api: ConfigHcApi?,
+    val codigoHc: String = CodigosHc.GENERAL,
+    private val nombreHc: String = nombreDeHcEnMensajes(codigoHc),
+) {
     private val q get() = db.hcConfigQueries
     private val serializer = PerfilHc.serializer().nullable
 
     /** Pide la configuración y la guarda. Si falla lanza [TobbException] y deja lo guardado como estaba. */
     suspend fun refrescar(medicoId: Id): PerfilHc? {
-        val api = api ?: throw TobbException(0, "red", "Este entorno no tiene configurada la historia clínica general")
+        val api = api ?: throw TobbException(0, "red", "Este entorno no tiene configurada la $nombreHc")
         val perfil = try {
             api.config()
         } catch (e: CancellationException) {
@@ -58,13 +68,13 @@ class ConfigHcRepository(private val db: Salud360Db, private val api: ConfigHcAp
         } catch (e: Throwable) {
             throw TobbException(0, "respuesta", "No se pudo leer la configuración de la historia clínica: ${e.message ?: "error"}")
         }
-        q.guardarConfig(medicoId, CodigosHc.GENERAL, json.encodeToString(serializer, perfil), ahoraMillis())
+        q.guardarConfig(medicoId, codigoHc, json.encodeToString(serializer, perfil), ahoraMillis())
         return perfil
     }
 
     /** Lo guardado en el dispositivo, o null si nunca se recibió (o la copia no se puede leer). */
     suspend fun guardada(medicoId: Id): ConfigGuardada? {
-        val texto = q.configGuardada(medicoId, CodigosHc.GENERAL).uno { it.config_json } ?: return null
+        val texto = q.configGuardada(medicoId, codigoHc).uno { it.config_json } ?: return null
         return runCatching { ConfigGuardada(json.decodeFromString(serializer, texto)) }.getOrNull()
     }
 
@@ -74,7 +84,7 @@ class ConfigHcRepository(private val db: Salud360Db, private val api: ConfigHcAp
      */
     suspend fun estado(medicoId: Id, conRed: Boolean): EstadoConfigHc {
         val remota = if (!conRed) {
-            ConfigRemota.Fallida("red", "Sin conexión con la historia clínica general")
+            ConfigRemota.Fallida("red", "Sin conexión con la $nombreHc")
         } else {
             try {
                 ConfigRemota.Recibida(refrescar(medicoId))
@@ -96,4 +106,16 @@ class ConfigHcRepository(private val db: Salud360Db, private val api: ConfigHcAp
         /** Lo que espera la historia clínica a que llegue la configuración antes de usar la guardada. */
         val ESPERA = 5.seconds
     }
+}
+
+/**
+ * La configuración del médico de cada historia clínica con perfiles (spec 107, RF-1): clínica siempre (el mismo
+ * [ConfigHcRepository] que se registra solo, con o sin URL, como hoy) y odontología si el entorno tiene su URL. Va envuelto
+ * en un tipo propio porque Koin borra los genéricos (como [PerfilesHcRepos]).
+ */
+class ConfigsHc(private val db: Salud360Db, val porHc: Map<String, ConfigHcRepository>) {
+    operator fun get(codigoHc: String): ConfigHcRepository? = porHc[codigoHc]
+
+    /** El de [codigoHc] o, si el entorno no tiene su URL, uno sin API que se comporta como sin conexión nombrando esa HC. */
+    fun deHc(codigoHc: String): ConfigHcRepository = porHc[codigoHc] ?: ConfigHcRepository(db, null, codigoHc)
 }

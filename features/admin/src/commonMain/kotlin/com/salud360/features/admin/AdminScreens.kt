@@ -5,6 +5,7 @@ import com.salud360.core.data.admin.valorDelSelector
 import com.salud360.core.data.admin.opcionesDelSelector
 import com.salud360.core.data.admin.idDeEtiqueta
 import com.salud360.core.data.admin.avisoSinElegibles
+import com.salud360.core.data.hcgeneral.historiasConPerfilDelMedico
 import com.salud360.core.data.odontologia.TextosLicenciaOdontologia
 import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
 import com.salud360.core.data.odontologia.LicenciaOdontologiaDelPanel
@@ -71,7 +72,6 @@ import com.salud360.core.model.auth.Licencia
 import com.salud360.core.model.auth.Medico
 import com.salud360.core.model.auth.Rol
 import com.salud360.core.model.auth.Secretaria
-import com.salud360.core.model.especialidad.CodigosHc
 import com.salud360.core.model.turnos.CondicionTipoTurno
 import com.salud360.core.ui.components.AcceptButton
 import com.salud360.core.ui.components.ActionRow
@@ -162,7 +162,8 @@ private class AvisoVisible(override val message: String, val esError: Boolean) :
 private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
     val usuarios by vm.usuarios.collectAsState()
     val perfiles by perfilesVm.state.collectAsState()
-    var perfilId by remember { mutableStateOf<Long?>(null) }
+    // Spec 106 (RF-26): el perfil elegido de cada HC con perfiles, por código.
+    var perfilIds by remember { mutableStateOf(emptyMap<String, Long?>()) }
     val guardandoUsuarios by vm.guardandoUsuarios.collectAsState()
     var nombre by remember { mutableStateOf("") }
     var apellido by remember { mutableStateOf("") }
@@ -213,8 +214,11 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
                     CheckboxField(nombreHc, codigo in hcElegidas, { marcada -> hcElegidas = if (marcada) hcElegidas + codigo else hcElegidas - codigo })
                 }
             }
-            if (CodigosHc.GENERAL in hcElegidas) {
-                PerfilHcGeneral(perfiles, perfilId, "Sin conexión con la historia clínica general: el perfil se le asigna después, en Perfiles HC.") { perfilId = it }
+            historiasConPerfilDelMedico(hcElegidas).forEach { codigo ->
+                val hc = perfiles.de(codigo)
+                PerfilDeHc(hc, perfiles.cargando, perfilIds[codigo], "Sin conexión con la ${hc.nombre}: el perfil se le asigna después, en Perfiles HC.") {
+                    perfilIds = perfilIds + (codigo to it)
+                }
             }
             CheckboxField("Tiene agenda de turnos", tieneAgenda, { tieneAgenda = it; mostrarEnTurnos = mostrarEnTurnosEnElAlta(esMedico, it, mostrarEnTurnos) })
             // Ofrecerse para pedir turno solo tiene sentido con agenda (RF-14): la regla está en AgendaDelMedico.
@@ -222,11 +226,15 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
         }
         ActionRow {
             PillButton("Crear usuario", enabled = completo, onClick = {
-                val perfil = perfilId.takeIf { esMedico && CodigosHc.GENERAL in hcElegidas }
+                // Solo los de las HC tildadas (el VM también lo controla).
+                val elegidos = if (esMedico) perfilIds.filterKeys { it in hcElegidas } else emptyMap()
                 // Spec 007: el formulario se vacía solo si el alta salió (si se frenó por RF-11 o falló, queda lo escrito).
-                vm.crearUsuario(nombre, apellido, email, password, rol, especialidadId, consultorioId, mostrarEnTurnos, hcElegidas.toList(), perfil, tieneAgenda) {
+                vm.crearUsuario(
+                    nombre, apellido, email, password, rol, especialidadId, consultorioId, mostrarEnTurnos, hcElegidas.toList(),
+                    tieneAgenda = tieneAgenda, perfiles = elegidos,
+                ) {
                     nombre = ""; apellido = ""; email = ""; password = ""
-                    especialidadId = null; consultorioId = null; tieneAgenda = false; mostrarEnTurnos = false; hcElegidas = emptySet(); perfilId = null
+                    especialidadId = null; consultorioId = null; tieneAgenda = false; mostrarEnTurnos = false; hcElegidas = emptySet(); perfilIds = emptyMap()
                 }
             })
         }
@@ -258,22 +266,25 @@ private fun MedicosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel, onCo
     val avisoDeOtroTurnos by vm.avisoDeOtroTurnos.collectAsState()
     avisoDeOtroTurnos?.let { Text(it, color = Salud360Colors.Danger) }
     val perfiles by perfilesVm.state.collectAsState()
-    // Lo que respondió hclinica al cambiar un perfil desde una ficha (RF-13).
-    perfiles.mensaje?.let { Text(it, color = Salud360Colors.Indigo) }
+    // Lo que respondió cada HC al cambiar un perfil desde una ficha (RF-13).
+    perfiles.mensajes.forEach { Text(it, color = Salud360Colors.Indigo) }
     if (medicos.isEmpty()) EmptyState("No hay médicos activos. Creá un usuario con rol Médico.")
     medicos.forEach { m ->
         MedicoCard(m, vm, perfiles, perfilesVm, opcionesConsultorio, opcionesEspecialidad, nombres, onConfig, onHorarios)
     }
 }
 
-/** Perfil de la HC general en el alta y en la ficha del médico (RF-18); sin conexión no se puede elegir (RF-14). */
+/**
+ * Perfil de una HC en el alta y en la ficha del médico (RF-18; spec 106, RF-26: uno por HC con perfiles); sin conexión, o
+ * sin esa HC en el entorno, no se puede elegir (RF-14, 106 RF-18).
+ */
 @Composable
-private fun PerfilHcGeneral(perfiles: PerfilesHcUi, actual: Long?, avisoSinConexion: String, onElegir: (Long?) -> Unit) {
+private fun PerfilDeHc(hc: PerfilesDeHc, cargando: Boolean, actual: Long?, avisoSinConexion: String, onElegir: (Long?) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Perfil de la historia clínica general", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SelectorPerfil(actual, perfiles.perfiles, !perfiles.cargando && !perfiles.sinConexion, onElegir)
+        Text("Perfil de la ${hc.nombre}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SelectorPerfil(actual, hc.perfiles, !cargando && !hc.sinConexion, onElegir)
     }
-    if (perfiles.sinConexion) Text(avisoSinConexion, style = MaterialTheme.typography.bodyMedium, color = Salud360Colors.Warning)
+    if (hc.sinConexion) Text(avisoSinConexion, style = MaterialTheme.typography.bodyMedium, color = Salud360Colors.Warning)
 }
 
 @Composable
@@ -304,12 +315,15 @@ private fun MedicoCard(
                 CheckboxField(nombre, codigo in m.especialidadesHc, { vm.setEspecialidadHc(m, codigo, it) }, enabled = m.id !in guardandoHc)
             }
         }
-        if (CodigosHc.GENERAL in m.especialidadesHc) {
-            // El mismo de "Perfiles HC": por número de turnos, también si hclinica todavía no lo tiene vinculado.
-            perfiles.medicos.firstOrNull { it.medicoId == m.id }?.let { asignable ->
-                PerfilHcGeneral(perfiles, asignable.perfilId, "Sin conexión con la historia clínica general: el perfil no se puede cambiar ahora.") {
-                    perfilesVm.asignar(asignable, it)
+        // Uno por HC con perfiles, cada uno con lo suyo (106 RF-26): cambiar uno no toca el otro.
+        historiasConPerfilDelMedico(m.especialidadesHc).forEach { codigo ->
+            // El mismo de "Perfiles HC": por número de turnos, también si la web todavía no lo tiene vinculado.
+            perfiles.medicosDe(codigo).firstOrNull { it.medicoId == m.id }?.let { asignable ->
+                val hc = perfiles.de(codigo)
+                PerfilDeHc(hc, perfiles.cargando, asignable.perfilId, "Sin conexión con la ${hc.nombre}: el perfil no se puede cambiar ahora.") {
+                    perfilesVm.asignar(codigo, asignable, it)
                 }
+                PerfilWeb(codigo, asignable.perfilWeb)
             }
         }
         HorizontalDivider()

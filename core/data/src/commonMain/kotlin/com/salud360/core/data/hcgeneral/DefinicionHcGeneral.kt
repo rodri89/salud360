@@ -120,13 +120,17 @@ private fun indicePestania(id: String) = id.removePrefix("pestania_").toIntOrNul
  * Las secciones del perfil en todos los tipos, para que el médico elija cuáles ve (RF-21, RF-28): por pestaña en el
  * orden del perfil y, dentro de cada una, juntando Consulta y Telemedicina sin perder el orden de ninguna (una
  * sección de un solo tipo va antes de la siguiente que está en los dos). Sin legadas ni desconocidas, que no están en
- * los grupos; vacío sin perfil.
+ * los grupos; vacío sin perfil. Sin ningún grupo (odontología, spec 107), las secciones de sus tipos en orden: en clínica
+ * eso también da vacío (sus tipos sin grupos no tienen secciones).
  */
-fun seccionesDelPerfil(def: EspecialidadDefinition): List<String> =
-    def.tiposConsulta.flatMap { it.grupos }
+fun seccionesDelPerfil(def: EspecialidadDefinition): List<String> {
+    val grupos = def.tiposConsulta.flatMap { it.grupos }
+    if (grupos.isEmpty()) return def.tiposConsulta.flatMap { it.secciones }.distinct()
+    return grupos
         .groupBy { it.id }.entries
         .sortedBy { indicePestania(it.key) }
-        .flatMap { (_, grupos) -> grupos.map { it.secciones }.fold(emptyList<String>(), ::juntarEnOrden) }
+        .flatMap { (_, g) -> g.map { it.secciones }.fold(emptyList<String>(), ::juntarEnOrden) }
+}
 
 /** [a] con lo de [b] que le falta, cada una justo antes de la siguiente de [b] que ya está en [a] (o al final). */
 private fun juntarEnOrden(a: List<String>, b: List<String>): List<String> {
@@ -170,12 +174,23 @@ data class DefinicionResuelta(
     val desconocidas: List<String> = emptyList(),
     /** Armada con un perfil (HC general): los tipos sin pestañas no se ofrecen. */
     val porPerfil: Boolean = false,
+    /**
+     * Odontología (spec 107): sus tipos no tienen grupos (la pantalla de siempre) y con perfil se ofrecen todos, aunque el perfil
+     * no tenga ninguna sección que la app sepa mostrar (RF-13).
+     */
+    val tiposSinGrupos: Boolean = false,
+    /**
+     * Como [com.salud360.core.model.especialidad.CatalogoHc.muestraFueraDelPerfil]: false en odontología (spec 107, DW-107-1), donde
+     * el médico sin perfil ve sus consultas sin secciones y «Nueva consulta» le muestra el aviso en lugar de no estar.
+     */
+    val muestraFueraDelPerfil: Boolean = true,
 ) {
     /** Tipos para una consulta nueva: con perfil, solo los que tienen pestañas (nunca "HC digitalizada"). */
     val tiposNuevos: List<TipoConsultaDef>
         get() = when {
             !porPerfil -> definicion.tiposConsulta
             sinPerfil || primeraVezSinConexion != null -> emptyList()
+            tiposSinGrupos -> definicion.tiposConsulta
             else -> definicion.tiposConsulta.filter { it.grupos.isNotEmpty() }
         }
 

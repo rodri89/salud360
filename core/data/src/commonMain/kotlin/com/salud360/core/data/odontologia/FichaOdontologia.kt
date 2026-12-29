@@ -88,6 +88,9 @@ const val CODIGO_FICHA_PENDIENTE = "ficha_pendiente"
 object IdsFichaPendiente {
     fun alerta(pacienteId: Id): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}alerta-$pacienteId"
     fun odontograma(pacienteId: Id): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}odontograma-$pacienteId"
+
+    /** Spec 108: una sección de una fila de ortodoncia; al confirmarse su envío pasa al id de la ficha (`OdontologiaEnvio`). */
+    fun seccion(seccion: SeccionDeUnaFila, pacienteId: Id): Id = "${PREFIJO_ODONTOLOGIA_PROPIO}${seccion.name.lowercase()}-$pacienteId"
 }
 
 /** RF-76: la ficha del paciente en la cola que todavía vale (una por paciente); la descartada no. */

@@ -34,7 +34,10 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.salud360.core.data.hcgeneral.SeccionCatalogoAdmin
+import com.salud360.core.data.hcgeneral.etiquetaDeHcDelPanel
+import com.salud360.core.data.hcgeneral.perfilWebEnElPanel
 import com.salud360.core.data.hcgeneral.seccionesParaAgregar
+import com.salud360.core.data.hcgeneral.textoNoVinculado
 import com.salud360.core.model.especialidad.PerfilHc
 import com.salud360.core.model.especialidad.ResumenPerfil
 import com.salud360.core.model.especialidad.SeccionPerfil
@@ -47,12 +50,16 @@ import com.salud360.core.ui.components.ConfirmDialog
 import com.salud360.core.ui.components.EmptyState
 import com.salud360.core.ui.components.PillButton
 import com.salud360.core.ui.components.PlainCard
+import com.salud360.core.ui.components.RadioGroupField
 import com.salud360.core.ui.components.SectionCard
 import com.salud360.core.ui.components.StatusChip
 import com.salud360.core.ui.components.TextField
 import com.salud360.core.ui.theme.Salud360Colors
 
-/** Perfiles de la HC general (spec 001): lista con Editar, Duplicar y Borrar, el perfil de cada médico y el editor de un perfil. */
+/**
+ * Perfiles de cada historia clínica (spec 001; spec 106: selector de HC): lista con Editar, Duplicar y Borrar, el perfil de
+ * cada médico y el editor de un perfil. Con una sola HC configurada no hay selector y se ve como siempre.
+ */
 @Composable
 internal fun PerfilesHcTab(vm: PerfilesHcViewModel) {
     val state by vm.state.collectAsState()
@@ -62,8 +69,15 @@ internal fun PerfilesHcTab(vm: PerfilesHcViewModel) {
     }
     var aBorrar by remember { mutableStateOf<ResumenPerfil?>(null) }
     val habilitado = !state.cargando && !state.sinConexion
-    Text("Cada médico con la historia clínica general ve las pestañas y secciones de su perfil, con los nombres que se le pongan acá.", style = MaterialTheme.typography.bodyMedium)
-    if (state.sinConexion) AvisoSinConexion("Sin conexión con la historia clínica general: los perfiles no se pueden cambiar.")
+    val hc = state.actual
+    if (state.historias.size > 1) {
+        // Por etiqueta: «Clínica» / «Odontología» (RF-20).
+        val etiquetas = state.historias.associateBy { etiquetaDeHcDelPanel(it) }
+        RadioGroupField("Historia clínica", etiquetaDeHcDelPanel(state.hc), etiquetas.keys.toList(), { e -> etiquetas[e]?.let(vm::elegirHc) }, enabled = !state.cargando)
+    }
+    val queVe = if (hc.reglas.editaPestanias) "las pestañas y secciones de su perfil" else "las secciones de su perfil"
+    Text("Cada médico con la ${hc.nombre} ve $queVe, con los nombres que se le pongan acá.", style = MaterialTheme.typography.bodyMedium)
+    if (state.sinConexion) AvisoSinConexion("Sin conexión con la ${hc.nombre}: los perfiles no se pueden cambiar.")
     state.mensaje?.let { Text(it, color = Salud360Colors.Indigo, fontWeight = FontWeight.SemiBold) }
     if (state.sinConexion || (state.perfiles.isEmpty() && !state.cargando)) {
         TextButton(onClick = vm::reintentar, enabled = !state.cargando) { Text("Reintentar") }
@@ -101,24 +115,34 @@ internal fun PerfilesHcTab(vm: PerfilesHcViewModel) {
     }
 }
 
-/** Perfil de cada médico con la HC general (RF-17); sin conexión los selectores no se abren (RF-14). */
+/** Perfil de cada médico con la HC elegida (RF-17; 106 RF-20); sin conexión los selectores no se abren (RF-14). */
 @Composable
 private fun MedicosConPerfil(state: PerfilesHcUi, habilitado: Boolean, vm: PerfilesHcViewModel) {
+    val hc = state.actual
     SectionCard("Médicos", collapsible = false) {
-        Text("Médicos con la historia clínica general habilitada en turnos y el perfil que ve cada uno.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Médicos con la ${hc.nombre} habilitada en turnos y el perfil que ve cada uno.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val medicos = state.medicos
-        if (medicos.isEmpty()) Text("Ningún médico tiene la historia clínica general habilitada.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (medicos.isEmpty()) Text("Ningún médico tiene la ${hc.nombre} habilitada.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         medicos.forEach { m ->
             HorizontalDivider()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text(m.nombre, fontWeight = FontWeight.SemiBold)
-                    // La asignación se guarda igual y vale cuando hclinica tenga el usuario con ese número.
-                    if (!m.vinculado) StatusChip("Todavía sin usuario en la historia clínica general", Salud360Colors.Warning, pequeno = true)
+                    // La asignación se guarda igual y vale cuando la web tenga el usuario con ese número (106 RF-27).
+                    if (!m.vinculado) StatusChip(textoNoVinculado(hc.codigo, m.motivo), Salud360Colors.Warning, pequeno = true)
+                    PerfilWeb(hc.codigo, m.perfilWeb)
                 }
                 SelectorPerfil(m.perfilId, state.perfiles, habilitado) { vm.asignar(m, it) }
             }
         }
+    }
+}
+
+/** El perfil de la web como dato informativo (106 RF-26); en clínica no se muestra (como siempre). */
+@Composable
+internal fun PerfilWeb(codigoHc: String, perfilWeb: Int?) {
+    perfilWebEnElPanel(codigoHc, perfilWeb)?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -142,23 +166,27 @@ internal fun SelectorPerfil(actual: Long?, perfiles: List<ResumenPerfil>, habili
 
 /**
  * Editor de un perfil (RF-3 a RF-9): nombre, pestañas y sus secciones, con cada error junto a su campo. Sin conexión
- * se ve pero no se edita (RF-14); Guardar sigue disponible para reintentar con el mismo borrador (RF-13).
+ * se ve pero no se edita (RF-14); Guardar sigue disponible para reintentar con el mismo borrador (RF-13). En odontología
+ * (106 RF-13) la única pestaña, «Consulta», no se nombra, mueve ni quita, y las secciones no eligen tipo.
  */
 @Composable
 private fun EditorPerfil(state: PerfilesHcUi, vm: PerfilesHcViewModel) {
     val editor = state.editor ?: return
     val perfil = editor.borrador
     val errores = editor.errores
-    val editable = !state.cargando && !state.sinConexion
+    val hc = state.de(editor.codigoHc)
+    val reglas = editor.reglas
+    val editable = !state.cargando && !hc.sinConexion
     var confirmarSalida by remember { mutableStateOf(false) }
 
-    Text(if (editor.nuevo) "Nuevo perfil" else "Editar perfil", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    if (state.sinConexion) {
-        AvisoSinConexion("Sin conexión con la historia clínica general: no se puede editar. Lo que está en pantalla se conserva; Guardar lo vuelve a intentar.")
+    val de = if (state.historias.size > 1) " de ${etiquetaDeHcDelPanel(editor.codigoHc)}" else ""
+    Text(if (editor.nuevo) "Nuevo perfil$de" else "Editar perfil$de", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    if (hc.sinConexion) {
+        AvisoSinConexion("Sin conexión con la ${hc.nombre}: no se puede editar. Lo que está en pantalla se conserva; Guardar lo vuelve a intentar.")
         TextButton(onClick = vm::reintentar, enabled = !state.cargando) { Text("Reintentar") }
     }
     if (state.cargando) Text("Guardando...", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    state.mensaje?.let { Text(it, color = Salud360Colors.Indigo, fontWeight = FontWeight.SemiBold) }
+    hc.mensaje?.let { Text(it, color = Salud360Colors.Indigo, fontWeight = FontWeight.SemiBold) }
     Errores(errores.generales)
 
     TextField(
@@ -167,30 +195,37 @@ private fun EditorPerfil(state: PerfilesHcUi, vm: PerfilesHcViewModel) {
     )
 
     perfil.pestanias.forEachIndexed { i, pestania ->
-        SectionCard(pestania.nombre.ifBlank { "Pestaña sin nombre" }, collapsible = false) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextField(
-                    "Nombre de la pestaña", pestania.nombre, { vm.renombrarPestania(i, it) }, Modifier.weight(1f), readOnly = !editable,
-                    isError = errores.pestania(i).isNotEmpty(), supportingText = errores.pestania(i).unidos(),
-                )
-                Flechas(i, perfil.pestanias.size, editable, "pestaña") { vm.moverPestania(i, it) }
-                IconButton(onClick = { vm.quitarPestania(i) }, enabled = editable) { Icon(Icons.Default.Delete, contentDescription = "Quitar pestaña") }
+        val titulo = if (reglas.editaPestanias) pestania.nombre.ifBlank { "Pestaña sin nombre" } else "Secciones"
+        SectionCard(titulo, collapsible = false) {
+            if (reglas.editaPestanias) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextField(
+                        "Nombre de la pestaña", pestania.nombre, { vm.renombrarPestania(i, it) }, Modifier.weight(1f), readOnly = !editable,
+                        isError = errores.pestania(i).isNotEmpty(), supportingText = errores.pestania(i).unidos(),
+                    )
+                    Flechas(i, perfil.pestanias.size, editable, "pestaña") { vm.moverPestania(i, it) }
+                    IconButton(onClick = { vm.quitarPestania(i) }, enabled = editable) { Icon(Icons.Default.Delete, contentDescription = "Quitar pestaña") }
+                }
+            } else {
+                Errores(errores.pestania(i))
             }
             if (pestania.secciones.isEmpty()) {
                 Text("Sin secciones.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             pestania.secciones.forEachIndexed { j, seccion ->
                 HorizontalDivider()
-                SeccionDelPerfil(perfil, i, j, seccion, state.catalogo, editor, editable, vm)
+                SeccionDelPerfil(perfil, i, j, seccion, hc.catalogo, editor, editable, vm)
             }
-            AgregarSeccion(seccionesParaAgregar(state.catalogo, perfil), editable) { vm.agregarSeccion(i, it) }
+            AgregarSeccion(seccionesParaAgregar(hc.catalogo, perfil), editable) { vm.agregarSeccion(i, it) }
         }
     }
-    ActionRow {
-        PillButton("Agregar pestaña", onClick = vm::agregarPestania, enabled = editable, icon = Icons.Default.Add)
+    if (reglas.editaPestanias) {
+        ActionRow {
+            PillButton("Agregar pestaña", onClick = vm::agregarPestania, enabled = editable, icon = Icons.Default.Add)
+        }
     }
 
-    CatalogoSecciones(state.catalogo, perfil)
+    CatalogoSecciones(hc.catalogo, perfil)
 
     ActionRow {
         CancelButton("Volver", onClick = { if (editor.hayCambios) confirmarSalida = true else vm.cerrarEditor() }, enabled = !state.cargando)
@@ -244,11 +279,16 @@ private fun SeccionDelPerfil(
                 !delCatalogo.soportada -> StatusChip("Requiere actualizar la app", Salud360Colors.Warning, pequeno = true)
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TipoConsultaHc.entries.forEach { tipo ->
-                CheckboxField(tipo.etiqueta(), tipo in seccion.tipos, { vm.marcarTipo(i, j, tipo, it) }, enabled = editable)
+        // Odontología: todas solo en Consulta y en su única pestaña (106 RF-13).
+        if (editor.reglas.eligeTipos || editor.reglas.editaPestanias) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (editor.reglas.eligeTipos) {
+                    TipoConsultaHc.entries.forEach { tipo ->
+                        CheckboxField(tipo.etiqueta(), tipo in seccion.tipos, { vm.marcarTipo(i, j, tipo, it) }, enabled = editable)
+                    }
+                }
+                if (editor.reglas.editaPestanias) MoverAPestania(perfil, i, editable) { vm.moverSeccionAPestania(i, j, it) }
             }
-            MoverAPestania(perfil, i, editable) { vm.moverSeccionAPestania(i, j, it) }
         }
         Errores(errores.seccion(i, j))
     }

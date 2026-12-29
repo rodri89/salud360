@@ -10,6 +10,7 @@ import com.salud360.core.model.pacientes.PacienteExtra
 import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -140,5 +141,26 @@ class MotivosOdontologiaTest {
     fun la_consulta_de_la_web_abierta_dice_de_la_web_y_en_curso() {
         assertEquals(listOf("De la web", "En curso"), marcasDeConsultaDeOdontologia(c("odw-c42", LocalDate(2026, 11, 20), EstadoConsulta.ABIERTA)))
         assertEquals(listOf("De la web"), marcasDeConsultaDeOdontologia(c("odw-c36", LocalDate(2025, 10, 14))))
+    }
+
+    @Test
+    fun la_consulta_de_ortodoncia_abierta_dice_tambien_ortodoncia() {
+        // Spec 105 (RF-21): «De la web», «Ortodoncia» y «En curso», en ese orden.
+        assertEquals(
+            listOf("De la web", "Ortodoncia", "En curso"),
+            marcasDeConsultaDeOdontologia(c("odw-c40", LocalDate(2026, 11, 20), EstadoConsulta.ABIERTA), deOrtodoncia = true),
+        )
+        assertEquals(listOf("De la web", "Ortodoncia"), marcasDeConsultaDeOdontologia(c("odw-c40", LocalDate(2026, 11, 20)), deOrtodoncia = true))
+        assertEquals(listOf("De la web"), marcasDeConsultaDeOdontologia(c("odw-c36", LocalDate(2025, 10, 14)), deOrtodoncia = false))
+    }
+
+    @Test
+    fun la_consulta_abierta_es_de_ortodoncia_solo_con_su_marca_de_odontologia() {
+        val marca = PacienteExtra("p1", "odontologia", claveDeConsultaDeOrtodoncia("odw-c40"), "1")
+        assertTrue(esConsultaAbiertaDeOrtodoncia("odw-c40", listOf(marca)))
+        assertFalse(esConsultaAbiertaDeOrtodoncia("odw-c42", listOf(marca)))
+        // La misma clave en otra HC no cuenta.
+        assertFalse(esConsultaAbiertaDeOrtodoncia("odw-c40", listOf(marca.copy(especialidad = "clinica"))))
+        assertFalse(esConsultaAbiertaDeOrtodoncia("odw-c40", emptyList()))
     }
 }

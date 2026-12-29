@@ -36,9 +36,15 @@ object IdsOdontologiaWeb {
     fun archivoRadiografia(remotoId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}f$remotoId"
     fun alerta(fichaWebId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}alerta-$fichaWebId"
     fun odontograma(fichaWebId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}odontograma-$fichaWebId"
+
+    /** Spec 105: las secciones de ortodoncia de una sola fila, como la alerta, van por ficha; cada cuota, por su id de la web. */
+    fun historiaMedica(fichaWebId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}historia_medica-$fichaWebId"
+    fun examenClinico(fichaWebId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}examen_clinico-$fichaWebId"
+    fun examenIntrabucal(fichaWebId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}examen_intrabucal-$fichaWebId"
+    fun cuota(remotoId: Long): Id = "${PREFIJO_ODONTOLOGIA_WEB}q$remotoId"
 }
 
-private val TIPOS_DE_FILA = setOf('c', 'p', 't', 'r', 'f')
+private val TIPOS_DE_FILA = setOf('c', 'p', 't', 'r', 'f', 'q')
 
 fun esDeLaWebOdontologia(id: Id): Boolean = id.startsWith(PREFIJO_ODONTOLOGIA_WEB)
 

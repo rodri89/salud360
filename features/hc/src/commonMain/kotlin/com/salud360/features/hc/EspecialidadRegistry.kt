@@ -1,10 +1,14 @@
 package com.salud360.features.hc
 
+import com.salud360.core.data.hcgeneral.DefinicionResuelta
+import com.salud360.core.data.hcgeneral.EstadoConfigHc
 import com.salud360.core.data.repos.ResultadoDeGuardar
 import androidx.compose.runtime.Composable
 import com.salud360.core.data.odontologia.EstadoDeEscrituraHc
 import com.salud360.core.model.hc.Consulta
+import com.salud360.core.data.odontologia.EnvioQueNoSeVe
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import org.koin.core.scope.Scope
 import com.salud360.core.model.especialidad.CatalogoHc
 import com.salud360.core.model.especialidad.EspecialidadDefinition
@@ -38,9 +42,10 @@ typealias SeccionRenderer = @Composable (SeccionDef, SeccionContext) -> Unit
 
 /**
  * Spec 102 (RF-54): la vista que abre «Nueva consulta» en una HC que se lee entera de la web (hoy odontología), sin crear ninguna
- * consulta: recibe el paciente y cómo volver a la historia clínica.
+ * consulta: recibe el paciente, la definición con la que se muestra la HC (spec 107: solo las secciones del perfil, RF-10, RF-11), las
+ * secciones que el médico ocultó para sí en esa HC (spec 107, RF-40) y cómo volver a la historia clínica.
  */
-typealias VistaSinConsulta = @Composable (pacienteId: String, alVolver: () -> Unit) -> Unit
+typealias VistaSinConsulta = @Composable (pacienteId: String, resuelta: DefinicionResuelta?, ocultas: Set<String>, alVolver: () -> Unit) -> Unit
 
 /**
  * Spec 104: cómo escribe en la web una HC que se lee de ella (hoy odontología). Lo usan la cabecera de la consulta (RF-30, RF-51)
@@ -61,7 +66,28 @@ interface EscrituraDeLaHc {
 
     /** El botón «Guardar» de la consulta: manda ya lo pendiente del paciente con su envío de siempre y dice cómo quedó. */
     suspend fun enviarYa(pacienteId: String): ResultadoDeGuardar = ResultadoDeGuardar.GUARDADO
+
+    /**
+     * Spec 107 (RF-21, RF-24, RF-33): los envíos rechazados o en conflicto del paciente de secciones que el médico no ve (fuera de su
+     * perfil, [resuelta], u ocultas para sí, [ocultas]). Vacía: tocar el contador no hace nada distinto de hoy (las demás HC).
+     */
+    fun observarEnviosQueNoSeVen(pacienteId: String, resuelta: DefinicionResuelta?, ocultas: Set<String>): Flow<List<EnvioQueNoSeVe>> =
+        flowOf(emptyList())
+
+    /**
+     * Spec 107 (RF-21, RF-23): la lista que abre el contador con [lista], cada envío con sus acciones de la 104; [medicoId] es el de la
+     * consulta (para volver a leer la web). Sin lista propia, nada.
+     */
+    @Composable
+    fun ListaDelContador(pacienteId: String, medicoId: String, lista: List<EnvioQueNoSeVe>, alCerrar: () -> Unit) {
+    }
 }
+
+/**
+ * Spec 107: cómo arma una HC con perfiles la definición del médico con su catálogo y el estado de su configuración (odontología,
+ * `resolverDefinicionOdontologia`). Sin armador propio, el de clínica (`resolverDefinicion`).
+ */
+typealias ArmadorDeDefinicion = (CatalogoHc, EstadoConfigHc) -> DefinicionResuelta
 
 /**
  * Registro de historias clínicas disponibles. Cada módulo de `especialidades` aporta su
@@ -77,7 +103,10 @@ class EspecialidadRegistry(
     vistasSinConsulta: Map<String, VistaSinConsulta> = emptyMap(),
     /** Spec 104: la escritura de las HC que se leen de la web y escriben (hoy odontología). */
     escrituras: Map<String, EscrituraDeLaHc> = emptyMap(),
+    /** Spec 107: el armador propio de las HC con perfiles que no se arman como clínica (hoy odontología). */
+    armadores: Map<String, ArmadorDeDefinicion> = emptyMap(),
 ) {
+    private val armadoresPorCodigo = armadores
     private val escriturasPorCodigo = escrituras
     private val porCodigo = definiciones.associateBy { it.codigo }
     private val custom = renderers
@@ -90,7 +119,7 @@ class EspecialidadRegistry(
     fun renderer(key: String): SeccionRenderer? = custom[key]
     fun existe(codigo: String) = codigo in porCodigo
 
-    /** Catálogo de secciones de una HC con perfiles (hoy solo la general), o null si es de definición fija. */
+    /** Catálogo de secciones de una HC con perfiles (clínica y, spec 107, odontología), o null si es de definición fija. */
     fun catalogo(codigo: String): CatalogoHc? = catalogosPorCodigo[codigo]
 
     /** La vista sin consulta que aporta la HC (spec 102), o null (todas menos odontología). */
@@ -98,6 +127,9 @@ class EspecialidadRegistry(
 
     /** La escritura que aporta la HC (spec 104), o null (todas menos odontología). */
     fun escritura(codigo: String): EscrituraDeLaHc? = escriturasPorCodigo[codigo]
+
+    /** El armador propio de la HC (spec 107), o null: se arma como clínica. */
+    fun armador(codigo: String): ArmadorDeDefinicion? = armadoresPorCodigo[codigo]
 }
 
 /** Aporte de un módulo de especialidad al registro. */
@@ -110,4 +142,9 @@ data class EspecialidadContribution(
     val vistaSinConsulta: VistaSinConsulta? = null,
     /** Spec 104: su escritura, armada con lo que tiene registrado la app (Koin). */
     val escritura: (Scope.() -> EscrituraDeLaHc)? = null,
+    /**
+     * Spec 107: con [catalogo], cómo se arma la definición del médico si no es como clínica. Con armador propio, sin la URL de la
+     * HC en el entorno no se usa el perfil: queda la [definicion] fija.
+     */
+    val armador: ArmadorDeDefinicion? = null,
 )

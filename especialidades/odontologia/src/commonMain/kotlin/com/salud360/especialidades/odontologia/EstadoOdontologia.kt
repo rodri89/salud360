@@ -139,6 +139,17 @@ class Autoguardado<T>(
         guardarPendiente(pendiente as T, version)
     }
 
+    /** Spec 108 (RF-11b): lo que esperaba guardarse ya no se guarda (el borrador se descartó); lo que se ve vuelve a la base. */
+    fun descartarPendiente() {
+        jobGuardar?.cancel()
+        jobAviso?.cancel()
+        version++
+        generacion++
+        hayCambiosSinGuardar = false
+        hayPendiente = false
+        pendiente = null
+    }
+
     private suspend fun guardarPendiente(valor: T, estaVersion: Int) {
         try {
             guardar(valor)

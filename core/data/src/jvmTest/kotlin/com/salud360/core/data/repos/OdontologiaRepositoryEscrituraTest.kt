@@ -30,6 +30,43 @@ import com.salud360.core.data.odontologia.OdontogramaPaciente
 import com.salud360.core.data.odontologia.ResultadoEdicion
 import com.salud360.core.data.odontologia.SECCIONES_ESCRITURA
 import com.salud360.core.data.odontologia.Cara
+import com.salud360.core.data.odontologia.consultasDeOrtodoncia
+import com.salud360.core.data.network.hc.CuotaWebDto
+import com.salud360.core.data.network.hc.OrtodonciaWebDto
+import com.salud360.core.data.odontologia.CAMPO_ALTA_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_DESCRIPCION_CUOTA
+import com.salud360.core.data.odontologia.CAMPO_MEDICACION
+import com.salud360.core.data.odontologia.CAMPO_PAGADO
+import com.salud360.core.data.odontologia.CAMPO_TRATAMIENTO_MEDICO
+import com.salud360.core.data.odontologia.CAMPO_VALOR_CENTAVOS
+import com.salud360.core.data.odontologia.CASILLAS_EXAMEN_CLINICO
+import com.salud360.core.data.odontologia.CASILLAS_EXAMEN_INTRABUCAL
+import com.salud360.core.data.odontologia.CASILLAS_HISTORIA_MEDICA
+import com.salud360.core.data.odontologia.CuotaEnPantalla
+import com.salud360.core.data.odontologia.DatosDeCuota
+import com.salud360.core.data.odontologia.FormularioDeUnaFila
+import com.salud360.core.data.odontologia.HistoriaParaEnviar
+import com.salud360.core.data.odontologia.PREFIJO_REEMPLAZO
+import com.salud360.core.data.odontologia.RespuestaTratamiento
+import com.salud360.core.data.odontologia.SECCIONES_QUE_ESCRIBEN
+import com.salud360.core.data.odontologia.SeccionDeUnaFila
+import com.salud360.core.data.odontologia.TIPO_EXAMEN_INTRABUCAL
+import com.salud360.core.data.odontologia.TextosEscrituraOrtodoncia
+import com.salud360.core.data.odontologia.camposDeCuotaNueva
+import com.salud360.core.data.odontologia.cuotaAdicional
+import com.salud360.core.data.odontologia.cuotasDelEnvio
+import com.salud360.core.data.odontologia.cuotasGeneradas
+import com.salud360.core.data.odontologia.cuotasOrdenadas
+import com.salud360.core.data.odontologia.datosDeCuota
+import com.salud360.core.data.odontologia.formularioDeCuota
+import com.salud360.core.data.odontologia.formularioDeLaFila
+import com.salud360.core.data.odontologia.formularioVacio
+import com.salud360.core.data.odontologia.historiaParaEnviar
+import com.salud360.core.model.hc.RegistroClinico
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.assertFalse
 import com.salud360.core.database.DriverFactory
 import com.salud360.core.database.Salud360Db
 import com.salud360.core.model.Id
@@ -58,7 +95,10 @@ class OdontologiaRepositoryEscrituraTest {
     private val ficha = 7L
     private val consulta = "odw-c42"
 
-    private class WebFalsa : OdontologiaApi {
+    private class WebFalsa(
+        /** Spec 108: el bloque `ortodoncia` que manda la web (null = servidor sin la 105). */
+        var ortodoncia: OrtodonciaWebDto? = null,
+    ) : OdontologiaApi {
         override suspend fun perfil(): PerfilOdontologiaDto = PerfilOdontologiaDto()
         override suspend fun pagina(desde: Int, limite: Int): PaginaCartera = PaginaCartera(emptyList(), false)
         override suspend fun buscarPorDni(dni: String): List<HcPacienteFicha> = listOf(HcPacienteFicha(id = 7, dni = "30111222"))
@@ -70,13 +110,21 @@ class OdontologiaRepositoryEscrituraTest {
             planTratamiento = listOf(PlanWebDto(id = 5, trabajoRealizar = "Plan de la web", fecha = "2026-06-05", consultaId = 42)),
             trabajoRealizado = listOf(TrabajoWebDto(id = 26, fecha = "2025-10-14", trabajoRealizado = "Trabajo de la web", debe = "1500.50", haber = "-250.50", consultaId = 42)),
             radiografias = listOf(RadiografiaWebDto(id = 9001, titulo = "Placa de la web", nombreOriginal = "placa.png", esImagen = true, createdAt = "2026-11-20 13:00:00")),
-            consultas = listOf(ConsultaOdontologiaWebDto(id = 42, estado = "cerrada", activo = 1, fecha = "2026-11-20")),
+            consultas = listOf(
+                ConsultaOdontologiaWebDto(id = 42, estado = "cerrada", activo = 1, fecha = "2026-11-20", tipo = 5),
+                // Spec 105: una consulta de ortodoncia (tipo 1) del médico, en curso en la web.
+                ConsultaOdontologiaWebDto(id = 50, estado = "en_curso", activo = 1, fecha = "2026-11-21", tipo = 1),
+            ),
+            ortodoncia = ortodoncia,
         )
     }
 
-    private class Contexto(val db: Salud360Db, val repo: OdontologiaRepository, val repo101: OdontologiaRepository, val cola: ColaOdontologia, val avisos: MutableList<Id>)
+    private class Contexto(
+        val db: Salud360Db, val repo: OdontologiaRepository, val repo101: OdontologiaRepository, val cola: ColaOdontologia, val avisos: MutableList<Id>,
+        val web: WebFalsa, val backend: OdontologiaBackend,
+    )
 
-    private fun conEscritura(secciones: List<String> = SECCIONES_ESCRITURA, bloque: suspend Contexto.() -> Unit) {
+    private fun conEscritura(secciones: List<String> = SECCIONES_ESCRITURA, ortodoncia: OrtodonciaWebDto? = null, bloque: suspend Contexto.() -> Unit) {
         val archivo = File.createTempFile("salud360-odo-escritura", ".db").also { it.delete() }
         val adjuntos = File.createTempFile("salud360-odo-escritura", "").also { it.delete() }
         try {
@@ -94,13 +142,15 @@ class OdontologiaRepositoryEscrituraTest {
                         db, PacientesHcApis(mapOf(OdontologiaRepository.ESPECIALIDAD to PacientesOdontologiaApi(WebFalsa()))), emptyMap(),
                         estrategias = mapOf(OdontologiaRepository.ESPECIALIDAD to EstrategiaCartera.POR_DNI),
                     )
-                    OdontologiaBackend(db, WebFalsa(), pacientes).traerConsultas(paciente, medico)
+                    val web = WebFalsa(ortodoncia)
                     val cola = ColaOdontologia(db)
+                    val backend = OdontologiaBackend(db, web, pacientes, cola = cola)
+                    backend.traerConsultas(paciente, medico)
                     val avisos = mutableListOf<Id>()
                     var n = 0L
                     val escritura = EscrituraDelRepositorio(cola, escribe = { it in secciones }, dispositivo = "disp", avisar = { avisos += it }, secuencia = { ++n }, medicoDeLaSesion = { medico })
                     val repo = OdontologiaRepository(db, store, lecturaDeLaWeb = true, escritura = escritura)
-                    Contexto(db, repo, repo101, cola, avisos).bloque()
+                    Contexto(db, repo, repo101, cola, avisos, web, backend).bloque()
                 } finally {
                     driver.close()
                 }
@@ -374,5 +424,405 @@ class OdontologiaRepositoryEscrituraTest {
     fun cada_envio_se_encola_con_el_medico_de_la_sesion() = conEscritura {
         repo.guardarAlerta(paciente, consulta, AlertaMedica(alerta = true, descripcion = "Penicilina"))
         assertEquals(medico, envios().single().medicoId)
+    }
+
+    // ---------- Spec 105 (T7, RF-7, RF-23): escribir desde una consulta de ortodoncia ----------
+
+    private val ortodoncia = "odw-c50"
+
+    @Test
+    fun desde_una_consulta_de_ortodoncia_las_cinco_secciones_se_encolan_con_esa_consulta_de_referencia() = conEscritura {
+        val extras = db.pacientesQueries.extrasDePaciente(paciente, OdontologiaRepository.ESPECIALIDAD).lista { it.toModel() }
+        assertEquals(setOf(ortodoncia), consultasDeOrtodoncia(extras), "la consulta tipo 1 llegó con su marca (T4)")
+        repo.guardarAlerta(paciente, ortodoncia, AlertaMedica(alerta = true, descripcion = "Penicilina"))
+        repo.guardarOdontograma(paciente, ortodoncia, OdontogramaPaciente(tiempoEstimado = "18 meses").cambiarPieza(16) { it.tocarCara(Cara.CENTRO) })
+        val plan = repo.agregarTrabajoPlan(paciente, ortodoncia, hoy, "Brackets")
+        val trabajo = repo.agregarTrabajoRealizado(paciente, ortodoncia, hoy, "Cuota", debe = 0, haber = 30000)
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarTrabajoRealizado("odw-t26", LocalDate.parse("2025-10-14"), "Editado", debe = 150050, haber = -25050, consultaId = ortodoncia))
+        val placa = repo.agregarRadiografia(paciente, ortodoncia, "Telerradiografía", "", "tele.png", byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3), hoy).getOrThrow()
+
+        assertEquals(
+            listOf(
+                AccionOdontologia.ALERTA, AccionOdontologia.ODONTOGRAMA, AccionOdontologia.PLAN_ALTA,
+                AccionOdontologia.TRABAJO_ALTA, AccionOdontologia.TRABAJO_EDITAR, AccionOdontologia.RADIOGRAFIA_ALTA,
+            ),
+            envios().map { it.accion },
+        )
+        assertTrue(envios().all { it.consultaId == ortodoncia }, "cada envío va con la consulta de ortodoncia: ${envios().map { it.consultaId }}")
+        // La referencia en el dispositivo, como en la 104: la alerta y la edición del trabajo pasan a esta consulta; lo nuevo cuelga de ella.
+        suspend fun referencia(id: Id) = db.historiaClinicaQueries.registroPorId(id).lista { it.toModel() }.single().consultaId
+        assertEquals(ortodoncia, referencia("odw-alerta-7"))
+        assertEquals(ortodoncia, referencia("odw-t26"))
+        assertEquals(listOf(ortodoncia, ortodoncia, ortodoncia), listOf(plan.id, trabajo.id, placa.id).map { referencia(it) })
+        assertEquals("consulta", db.historiaClinicaQueries.consultaPorId(ortodoncia).lista { it.toModel() }.single().tipo, "D1: con el tipo de siempre")
+        // Los saldos se recalculan igual (el haber de la cuota resta).
+        assertEquals(listOf(175100L, 145100L), repo.trabajosRealizados(paciente).map { it.saldo })
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun de_tus_trabajos_cuenta_lo_cargado_en_una_consulta_de_ortodoncia_del_medico() = conEscritura {
+        val t = db.historiaClinicaQueries.registroPorId("odw-t26").lista { it.toModel() }.single()
+        db.historiaClinicaQueries.upsertRegistro(t.copy(campos = t.campos + mapOf(OdontologiaBackend.CAMPO_DEL_MEDICO to "1", OdontologiaBackend.CAMPO_DEL_MEDICO_DE to medico)).toRow(1, dirty = false))
+        repo.agregarTrabajoRealizado(paciente, ortodoncia, hoy, "Cuota", debe = 0, haber = 30000)
+        assertEquals(DeTusTrabajos(175100 - 30000, conCambiosSinEnviar = true), repo.observarDeTusTrabajos(paciente, medico).first())
+    }
+
+    // ---------- Spec 108 (A4): Historia médica, exámenes y plan de pagos ----------
+
+    private fun casillasJson(nombres: List<String>, marcadas: Set<String> = emptySet()) = nombres.joinToString(",") { "\"$it\": ${it in marcadas}" }
+
+    private fun bloqueOrtodoncia(
+        medicacion: String = "Ibuprofeno",
+        clinicoMarcadas: Set<String> = emptySet(),
+        cuotas: List<CuotaWebDto> = listOf(
+            CuotaWebDto(id = 7, cuota = "Cuota inicial 1", valor = "15000.50", descripcion = "Seña", fecha = "2026-03-01", pagado = true, consultaId = 42),
+            CuotaWebDto(id = 8, cuota = "Cuota mensual 1", valor = "-250.50", fecha = "2026-04-01"),
+        ),
+        historiaSinCargar: Boolean = false,
+    ) = OrtodonciaWebDto(
+        historiaMedica = Json.parseToJsonElement(
+            if (historiaSinCargar) """{"sin_cargar": true}"""
+            else """{"sin_cargar": false, "id": 12, ${casillasJson(CASILLAS_HISTORIA_MEDICA, setOf("check1"))}, "tratamiento_medico": "si",
+               "comentario_historia_medica": "$medicacion", "consulta_id": 42}""",
+        ).jsonObject,
+        examenClinico = Json.parseToJsonElement("""{"sin_cargar": false, "id": 3, ${casillasJson(CASILLAS_EXAMEN_CLINICO, clinicoMarcadas)}, "consulta_id": 42}""").jsonObject,
+        examenIntrabucal = Json.parseToJsonElement("""{"sin_cargar": true}""").jsonObject,
+        planPagos = cuotas,
+    )
+
+    private fun conOrtodoncia(bloque: suspend Contexto.() -> Unit) = conEscritura(SECCIONES_QUE_ESCRIBEN, bloqueOrtodoncia(), bloque)
+
+    private suspend fun Contexto.fila(id: Id): RegistroClinico? = db.historiaClinicaQueries.registroPorId(id).lista { it.toModel() }.firstOrNull()
+
+    private suspend fun Contexto.releer() = backend.traerConsultas(paciente, medico, forzar = true)
+
+    private val historiaWeb = "odw-historia_medica-7"
+
+    @Test
+    fun la_historia_medica_con_si_o_no_cambia_en_el_dispositivo_y_sale_entera_con_la_consulta_desde_la_que_se_guardo() = conOrtodoncia {
+        val form = FormularioDeUnaFila(setOf("check2", "check8"), RespuestaTratamiento.NO, "Enalapril")
+        assertEquals(historiaParaEnviar(form), repo.guardarHistoriaMedica(paciente, ortodoncia, form))
+        val h = fila(historiaWeb)!!
+        assertEquals(ortodoncia, h.consultaId, "RF-10: la referencia pasa a la consulta desde la que se guardó")
+        assertEquals(listOf("0", "1", "0", "0", "0", "0", "0", "1"), CASILLAS_HISTORIA_MEDICA.map { h.campos[it] })
+        assertEquals("no" to "Enalapril", h.campos[CAMPO_TRATAMIENTO_MEDICO] to h.campos[CAMPO_MEDICACION])
+        assertEquals("7", h.campos[OdontologiaBackend.CAMPO_FICHA])
+        val e = envios().single()
+        assertEquals(Triple(AccionOdontologia.HISTORIA_MEDICA, historiaWeb, ortodoncia), Triple(e.accion, e.datoId, e.consultaId))
+        assertEquals((historiaParaEnviar(form) as HistoriaParaEnviar.Envio).datos, e.datos, "entera (RF-13)")
+        assertEquals(listOf(paciente), avisos)
+
+        // RF-15: otro cambio antes de salir se junta; guardar lo mismo no manda nada.
+        val otro = form.copy(tratamiento = RespuestaTratamiento.SI)
+        repo.guardarHistoriaMedica(paciente, consulta, otro)
+        repo.guardarHistoriaMedica(paciente, consulta, otro)
+        assertEquals("si", envios().single().datos[CAMPO_TRATAMIENTO_MEDICO])
+        assertEquals(consulta, envios().single().consultaId)
+        assertNull(repo.borradorHistoriaMedica(paciente))
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun abrir_la_historia_medica_y_guardarla_sin_cambios_no_manda_nada() = conOrtodoncia {
+        val web = formularioDeLaFila(SeccionDeUnaFila.HISTORIA_MEDICA, fila(historiaWeb)!!.campos)
+        repo.guardarHistoriaMedica(paciente, ortodoncia, web)
+        repo.guardarExamen(paciente, ortodoncia, SeccionDeUnaFila.EXAMEN_CLINICO, FormularioDeUnaFila())
+        assertTrue(envios().isEmpty())
+        assertEquals("odw-c42", fila(historiaWeb)!!.consultaId, "sin cambios tampoco se toca la referencia")
+    }
+
+    @Test
+    fun sin_si_ni_no_queda_un_borrador_que_no_se_envia_no_tapa_la_lectura_y_se_descarta() = conOrtodoncia {
+        val borrador = FormularioDeUnaFila(setOf("check3"), RespuestaTratamiento.NINGUNA, "Aspirina")
+        assertEquals(HistoriaParaEnviar.Borrador(TextosEscrituraOrtodoncia.FALTA_SI_NO), repo.guardarHistoriaMedica(paciente, ortodoncia, borrador))
+        assertTrue(envios().isEmpty(), "RF-11b: no es un envío ni suma al contador")
+        assertEquals(borrador, repo.borradorHistoriaMedica(paciente))
+        assertEquals(borrador, repo.observarOrtodoncia(paciente).first().borradorHistoria)
+        assertEquals("Ibuprofeno", fila(historiaWeb)!!.campos[CAMPO_MEDICACION], "lo de la web queda como estaba")
+
+        // La lectura se sigue guardando por debajo.
+        web.ortodoncia = bloqueOrtodoncia(medicacion = "Paracetamol")
+        releer()
+        assertEquals("Paracetamol", fila(historiaWeb)!!.campos[CAMPO_MEDICACION])
+        assertEquals(borrador, repo.borradorHistoriaMedica(paciente), "y el borrador sigue")
+
+        repo.descartarBorradorHistoriaMedica(paciente)
+        assertNull(repo.borradorHistoriaMedica(paciente))
+        assertNull(repo.observarOrtodoncia(paciente).first().borradorHistoria)
+
+        // Al elegir SI o NO el borrador pasa a ser un envío normal.
+        repo.guardarHistoriaMedica(paciente, ortodoncia, borrador)
+        repo.guardarHistoriaMedica(paciente, ortodoncia, borrador.copy(tratamiento = RespuestaTratamiento.SI))
+        assertNull(repo.borradorHistoriaMedica(paciente))
+        assertEquals(listOf(AccionOdontologia.HISTORIA_MEDICA), envios().map { it.accion })
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun los_examenes_salen_enteros_y_uno_sin_cargar_se_crea_con_todo_en_no() = conOrtodoncia {
+        val intrabucal = "odw-examen_intrabucal-7"
+        assertNull(fila(intrabucal), "la web lo manda sin cargar")
+        repo.guardarExamen(paciente, ortodoncia, SeccionDeUnaFila.EXAMEN_INTRABUCAL, formularioVacio(SeccionDeUnaFila.EXAMEN_INTRABUCAL))
+        val creado = fila(intrabucal)!!
+        assertEquals(TIPO_EXAMEN_INTRABUCAL to ortodoncia, creado.tipo to creado.consultaId)
+        assertTrue(CASILLAS_EXAMEN_INTRABUCAL.all { creado.campos[it] == "0" }, "RF-17: lo no marcado queda en «no»")
+        repo.guardarExamen(paciente, ortodoncia, SeccionDeUnaFila.EXAMEN_CLINICO, FormularioDeUnaFila(setOf("perfil_recto", "perfil_concavo")))
+        assertEquals("1", fila("odw-examen_clinico-7")!!.campos["perfil_recto"])
+        val (i, c) = envios()
+        assertEquals(AccionOdontologia.EXAMEN_INTRABUCAL to intrabucal, i.accion to i.datoId)
+        assertEquals(CASILLAS_EXAMEN_INTRABUCAL.associateWith { "0" }, i.datos)
+        assertEquals(AccionOdontologia.EXAMEN_CLINICO, c.accion)
+        assertEquals(CASILLAS_EXAMEN_CLINICO.associateWith { if (it == "perfil_recto" || it == "perfil_concavo") "1" else "0" }, c.datos, "casillas independientes")
+        assertFailsWith<IllegalArgumentException> { repo.guardarExamen(paciente, ortodoncia, SeccionDeUnaFila.HISTORIA_MEDICA, FormularioDeUnaFila()) }
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun mientras_la_seccion_tiene_su_envio_la_lectura_no_la_pisa() = conOrtodoncia {
+        repo.guardarExamen(paciente, ortodoncia, SeccionDeUnaFila.EXAMEN_CLINICO, FormularioDeUnaFila(setOf("nariz_grande")))
+        web.ortodoncia = bloqueOrtodoncia(clinicoMarcadas = setOf("nariz_pequena"))
+        releer()
+        assertEquals("1" to "0", fila("odw-examen_clinico-7")!!.campos.let { it["nariz_grande"] to it["nariz_pequena"] }, "RF-30: la del dispositivo")
+        cola.envios(paciente).forEach { e -> cola.actualizar(paciente, e.clave) { it.copy(estado = EstadoEnvioOdontologia.Descartado) } }
+        releer()
+        assertEquals("0" to "1", fila("odw-examen_clinico-7")!!.campos.let { it["nariz_grande"] to it["nariz_pequena"] }, "descartado: lo de la web")
+    }
+
+    // ---------- A10, vuelta 1 (RF-15, RF-17b): volver a lo de antes antes de que salga el envío ----------
+
+    private val intrabucalWeb = "odw-examen_intrabucal-7"
+    private val clinicoWeb = "odw-examen_clinico-7"
+
+    private suspend fun Contexto.ponerEstado(estado: EstadoEnvioOdontologia, intentos: Int = 0) =
+        envios().forEach { e -> cola.actualizar(paciente, e.clave) { it.copy(estado = estado, intentos = intentos) } }
+
+    @Test
+    fun rf17b_desmarcar_una_sin_cargar_antes_del_envio_no_crea_nada_ni_deja_envio_ni_fila_local() = conOrtodoncia {
+        val s = SeccionDeUnaFila.EXAMEN_INTRABUCAL
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila(setOf("encias_normal")))
+        assertEquals(1, envios().size)
+        assertEquals("1", fila(intrabucalWeb)!!.campos["encias_normal"], "pasados los 600 ms ya está en el dispositivo")
+
+        repo.guardarExamen(paciente, ortodoncia, s, formularioVacio(s))
+        assertTrue(envios().isEmpty(), "el envío sale de la cola")
+        assertNull(fila(intrabucalWeb), "sin la fila provisoria")
+        assertNull(repo.observarOrtodoncia(paciente).first().examenIntrabucal)
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun rf15_desmarcar_una_con_fila_antes_del_envio_no_manda_nada_y_la_referencia_no_cambia() = conOrtodoncia {
+        val s = SeccionDeUnaFila.EXAMEN_CLINICO
+        val antes = fila(clinicoWeb)!!
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila(setOf("nariz_grande")))
+        assertEquals(ortodoncia, fila(clinicoWeb)!!.consultaId)
+
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila())
+        assertTrue(envios().isEmpty())
+        assertEquals(antes, fila(clinicoWeb), "la fila de la web tal cual, con su consulta de referencia")
+        assertEquals(consulta, fila(clinicoWeb)!!.consultaId)
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun rf15_tambien_se_deshace_un_envio_en_espera() = conOrtodoncia {
+        val s = SeccionDeUnaFila.EXAMEN_CLINICO
+        val antes = fila(clinicoWeb)!!
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila(setOf("nariz_grande")))
+        ponerEstado(EstadoEnvioOdontologia.EnEspera("sin conexión", porPermiso = false), intentos = 1)
+        // Un segundo cambio no se junta con el que ya intentó salir: queda otro envío detrás.
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila(setOf("nariz_grande", "perfil_recto")))
+        assertEquals(2, envios().size)
+
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila(setOf("nariz_grande")))
+        assertEquals(1, envios().size, "vuelve al estado del primero: sale solo el segundo")
+        assertEquals("1" to "0", fila(clinicoWeb)!!.campos.let { it["nariz_grande"] to it["perfil_recto"] })
+
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila())
+        assertTrue(envios().isEmpty())
+        assertEquals(antes, fila(clinicoWeb))
+    }
+
+    @Test
+    fun rf15_si_el_envio_ya_salio_volver_a_lo_de_antes_si_se_manda() = conOrtodoncia {
+        val s = SeccionDeUnaFila.EXAMEN_CLINICO
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila(setOf("nariz_grande")))
+        ponerEstado(EstadoEnvioOdontologia.Enviando)
+        repo.guardarExamen(paciente, ortodoncia, s, FormularioDeUnaFila())
+        assertEquals(listOf(EstadoEnvioOdontologia.Enviando, EstadoEnvioOdontologia.Pendiente), envios().map { it.estado })
+        assertEquals("0", envios().last().datos["nariz_grande"])
+        assertEquals("0", fila(clinicoWeb)!!.campos["nariz_grande"])
+        assertEquals(ortodoncia, fila(clinicoWeb)!!.consultaId, "como antes de la A10")
+    }
+
+    @Test
+    fun rf11b_la_historia_sin_cargar_marcada_y_desmarcada_no_deja_borrador() = conEscritura(SECCIONES_QUE_ESCRIBEN, bloqueOrtodoncia(historiaSinCargar = true)) {
+        assertNull(fila(historiaWeb))
+        repo.guardarHistoriaMedica(paciente, ortodoncia, FormularioDeUnaFila(setOf("check3")))
+        assertEquals(FormularioDeUnaFila(setOf("check3")), repo.borradorHistoriaMedica(paciente))
+
+        repo.guardarHistoriaMedica(paciente, ortodoncia, FormularioDeUnaFila())
+        assertNull(repo.borradorHistoriaMedica(paciente), "sin borrador vacío con «Falta elegir SI o NO»")
+        assertTrue(envios().isEmpty())
+        assertNull(fila(historiaWeb))
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun rf17b_la_historia_sin_cargar_con_si_y_vuelta_atras_no_crea_nada() = conEscritura(SECCIONES_QUE_ESCRIBEN, bloqueOrtodoncia(historiaSinCargar = true)) {
+        repo.guardarHistoriaMedica(paciente, ortodoncia, FormularioDeUnaFila(setOf("check3"), RespuestaTratamiento.SI))
+        assertEquals(1, envios().size)
+        assertTrue(fila(historiaWeb) != null)
+
+        repo.guardarHistoriaMedica(paciente, ortodoncia, FormularioDeUnaFila())
+        assertTrue(envios().isEmpty())
+        assertNull(fila(historiaWeb))
+        assertNull(repo.borradorHistoriaMedica(paciente))
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun rf15_la_historia_con_fila_vuelta_atras_no_manda_nada() = conOrtodoncia {
+        val antes = fila(historiaWeb)!!
+        val web = formularioDeLaFila(SeccionDeUnaFila.HISTORIA_MEDICA, antes.campos)
+        repo.guardarHistoriaMedica(paciente, ortodoncia, web.copy(medicacion = "Otra"))
+        assertEquals(1, envios().size)
+        repo.guardarHistoriaMedica(paciente, ortodoncia, web)
+        assertTrue(envios().isEmpty())
+        assertEquals(antes, fila(historiaWeb))
+    }
+
+    @Test
+    fun guardar_despues_de_releer_no_manda_un_texto_que_la_web_vacio() = conOrtodoncia {
+        // RF-16b: la relectura vacía la medicación y la descripción; lo que la app manda después no las reescribe.
+        web.ortodoncia = bloqueOrtodoncia(
+            medicacion = "",
+            cuotas = listOf(
+                CuotaWebDto(id = 7, cuota = "Cuota inicial 1", valor = "15000.50", descripcion = "", fecha = "2026-03-01", pagado = true, consultaId = 42),
+                CuotaWebDto(id = 8, cuota = "Cuota mensual 1", valor = "-250.50", fecha = "2026-04-01"),
+            ),
+        )
+        releer()
+        val leida = formularioDeLaFila(SeccionDeUnaFila.HISTORIA_MEDICA, fila(historiaWeb)!!.campos)
+        assertEquals("", leida.medicacion)
+        repo.guardarHistoriaMedica(paciente, ortodoncia, leida.copy(marcadas = leida.marcadas + "check5"))
+        assertEquals("", envios().single().datos[CAMPO_MEDICACION], "no vuelve la medicación vieja")
+        assertEquals("", formularioDeCuota(datosDeCuota(fila("odw-q7")!!)!!).descripcion)
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun sin_la_escritura_de_ortodoncia_las_secciones_no_se_cargan() = conEscritura(ortodoncia = bloqueOrtodoncia()) {
+        assertFailsWith<IllegalStateException> { repo.guardarHistoriaMedica(paciente, ortodoncia, FormularioDeUnaFila(tratamiento = RespuestaTratamiento.SI)) }
+        assertFailsWith<IllegalStateException> { repo.agregarCuota(paciente, ortodoncia, cuotaAdicional(hoy).copy(valor = "10")) }
+        assertTrue(envios().isEmpty())
+    }
+
+    // ---------- Plan de pagos ----------
+
+    private suspend fun Contexto.cuotas() = cuotasOrdenadas(repo.observarOrtodoncia(paciente).first().cuotas)
+
+    @Test
+    fun una_cuota_agregada_queda_odp_se_ordena_como_las_demas_y_sale_con_sus_campos() = conOrtodoncia {
+        val c = CuotaEnPantalla("Cuota adicional", "1500,5", "Ortodoncia", "", LocalDate.parse("2026-03-01"), false)
+        val id = repo.agregarCuota(paciente, ortodoncia, c)
+        assertTrue(id.startsWith("odp-q"), id)
+        assertEquals(listOf("odw-q7", id, "odw-q8"), cuotas().map { it.id }, "RF-29: misma fecha, después de la de la web")
+        val nueva = fila(id)!!
+        assertEquals(Triple("150050", "0", ortodoncia), Triple(nueva.campos[CAMPO_VALOR_CENTAVOS], nueva.campos[CAMPO_PAGADO], nueva.consultaId))
+        assertEquals(DatosDeCuota("Cuota adicional", 150050, "Ortodoncia", "", LocalDate.parse("2026-03-01"), false), datosDeCuota(nueva))
+        val e = envios().single()
+        assertEquals(Triple(AccionOdontologia.CUOTA_ALTA, id, ortodoncia), Triple(e.accion, e.datoId, e.consultaId))
+        assertEquals(camposDeCuotaNueva(c), e.datos)
+        // Inválida: no escribe nada.
+        assertFailsWith<IllegalArgumentException> { repo.agregarCuota(paciente, ortodoncia, c.copy(valor = "10,555")) }
+        assertEquals(3, cuotas().size)
+        assertEquals(1, envios().size)
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun generar_cuotas_es_un_solo_envio_y_no_toca_las_que_ya_hay() = conOrtodoncia {
+        val antes = listOf(fila("odw-q7"), fila("odw-q8"))
+        val ids = repo.generarCuotas(paciente, ortodoncia, "1", "20000", "2", "5000,5", hoy)
+        assertEquals(3, ids.size)
+        assertTrue(ids.all { it.startsWith("odp-q") })
+        assertEquals(antes, listOf(fila("odw-q7"), fila("odw-q8")), "RF-23")
+        assertEquals(listOf("odw-q7", "odw-q8") + ids, cuotas().map { it.id })
+        assertEquals(listOf("Cuota inicial 1", "Cuota mensual 1", "Cuota mensual 2"), ids.map { fila(it)!!.campos[CAMPO_CUOTA] })
+        val e = envios().single()
+        assertEquals(AccionOdontologia.CUOTAS_GENERAR, e.accion)
+        assertTrue(e.datoId.startsWith("odp-g"))
+        assertEquals(ids, cuotasDelEnvio(e).map { it.id })
+        assertEquals(cuotasGeneradas("1", "20000", "2", "5000,5", hoy).map(::camposDeCuotaNueva), cuotasDelEnvio(e).map { it.campos })
+        assertFailsWith<IllegalArgumentException> { repo.generarCuotas(paciente, ortodoncia, "0", "", "121", "10", hoy) }
+        assertEquals(5, cuotas().size)
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun editar_una_cuota_manda_solo_lo_cambiado_y_su_referencia_pasa_a_esa_consulta() = conOrtodoncia {
+        val saldos = repo.trabajosRealizados(paciente)
+        val q8 = datosDeCuota(fila("odw-q8")!!)!!
+        // RF-21b: el valor negativo de la web, sin tocar, no se valida ni viaja.
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarCuota("odw-q8", formularioDeCuota(q8).copy(descripcion = "Ajuste"), ortodoncia))
+        val e = envios().single()
+        assertEquals(Triple(AccionOdontologia.CUOTA_EDITAR, "odw-q8", ortodoncia), Triple(e.accion, e.datoId, e.consultaId))
+        assertEquals(mapOf("descripcion" to "Ajuste"), e.datos)
+        val f = fila("odw-q8")!!
+        assertEquals(Triple("Ajuste", "-25050", ortodoncia), Triple(f.campos[CAMPO_DESCRIPCION_CUOTA], f.campos[CAMPO_VALOR_CENTAVOS], f.consultaId))
+        assertEquals(ResultadoEdicion.SIN_CAMBIOS, repo.editarCuota("odw-q8", formularioDeCuota(datosDeCuota(f)!!), ortodoncia))
+
+        // RF-24, RF-25: la pagada se edita igual; «Pagado» es un cambio de la cuota.
+        val q7 = datosDeCuota(fila("odw-q7")!!)!!
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.editarCuota("odw-q7", formularioDeCuota(q7).copy(valor = "16000", fecha = LocalDate.parse("2026-03-05")), consulta))
+        assertEquals(mapOf("valor" to "16000.00", "fecha" to "2026-03-05"), envios().last().datos)
+        assertEquals("1600000" to LocalDate.parse("2026-03-05"), fila("odw-q7")!!.let { it.campos[CAMPO_VALOR_CENTAVOS] to it.fecha })
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.marcarCuotaPagada("odw-q7", false, ortodoncia))
+        assertEquals(mapOf("pagado" to "0"), envios().last().datos)
+        assertEquals(ResultadoEdicion.SIN_CAMBIOS, repo.marcarCuotaPagada("odw-q7", false, ortodoncia))
+        assertFailsWith<IllegalArgumentException> { repo.editarCuota("odw-q7", formularioDeCuota(q7).copy(valor = "-1"), ortodoncia) }
+        assertEquals(ResultadoEdicion.YA_NO_EXISTE, repo.editarCuota("odw-q999", formularioDeCuota(q7), ortodoncia))
+
+        assertEquals(saldos, repo.trabajosRealizados(paciente), "RF-29b: el plan de pagos no cambia saldos")
+        nadaDirtyNuevo()
+    }
+
+    @Test
+    fun una_cuota_del_dispositivo_ya_confirmada_se_edita_y_se_borra_por_su_id_de_la_web() = conOrtodoncia {
+        val id = repo.agregarCuota(paciente, ortodoncia, cuotaAdicional(hoy).copy(valor = "100"))
+        // Lo que deja el motor al confirmar el alta (C3): la fila de la web, la marca de reemplazo y la cola sin el alta.
+        val confirmada = fila(id)!!.copy(id = "odw-q99", remotoId = "99", campos = fila(id)!!.campos + (CAMPO_ALTA_CUOTA to "99"))
+        db.historiaClinicaQueries.upsertRegistro(confirmada.toRow(1, dirty = false))
+        db.historiaClinicaQueries.upsertRegistro(fila(id)!!.toRow(1, deleted = true, dirty = false))
+        db.pacientesQueries.upsertPacienteExtra(PacienteExtra(paciente, OdontologiaRepository.ESPECIALIDAD, PREFIJO_REEMPLAZO + id, "odw-q99").toRow(1, dirty = false))
+        envios().forEach { cola.quitar(paciente, it.clave) }
+
+        assertEquals(ResultadoEdicion.ACTUALIZADO, repo.marcarCuotaPagada(id, true, ortodoncia))
+        assertTrue(repo.eliminarCuota(id))
+        assertEquals(listOf(AccionOdontologia.CUOTA_EDITAR to "odw-q99", AccionOdontologia.CUOTA_BAJA to "odw-q99"), envios().map { it.accion to it.datoId })
+        assertTrue(cuotas().none { it.id == "odw-q99" })
+    }
+
+    @Test
+    fun borrar_una_cuota_de_la_web_deja_su_baja_y_una_que_no_salio_no_manda_nada() = conOrtodoncia {
+        assertTrue(repo.eliminarCuota("odw-q7"))
+        assertEquals(AccionOdontologia.CUOTA_BAJA to "odw-q7", envios().single().let { it.accion to it.datoId })
+        assertEquals(false, fila("odw-q7")!!.activo)
+        assertFalse(repo.eliminarCuota("odw-q7"), "ya no está")
+
+        val suelta = repo.agregarCuota(paciente, ortodoncia, cuotaAdicional(hoy).copy(valor = "100"))
+        val generadas = repo.generarCuotas(paciente, ortodoncia, "2", "10", "0", "", hoy)
+        assertTrue(repo.eliminarCuota(suelta))
+        assertTrue(repo.eliminarCuota(generadas[0]))
+        assertEquals(listOf(AccionOdontologia.CUOTA_BAJA, AccionOdontologia.CUOTAS_GENERAR), envios().map { it.accion })
+        assertEquals(listOf(generadas[1]), cuotasDelEnvio(envios().last()).map { it.id })
+        assertEquals(listOf("odw-q8", generadas[1]), cuotas().map { it.id })
+
+        // Mientras la baja de la web espera, la lectura no la vuelve a mostrar.
+        releer()
+        assertEquals(false, fila("odw-q7")!!.activo)
+        nadaDirtyNuevo()
     }
 }

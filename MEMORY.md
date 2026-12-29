@@ -7,6 +7,36 @@ registros de personas): el repo es público.
 - Commits (2026-12-07, pedido del usuario): en salud360, en los repos de las HC (odontología, pediatría, clínica) y en turnos siempre como
   `rodri89 <banegasrodrigo89@gmail.com>`, configurado por repo (la global de la máquina es otra cuenta: no usarla ni tocarla).
 - Odontología (rama hc_odontologia, specs 1xx): estado y siguiente paso en memoria/odontologia.md.
+  Spec 108 (escritura de las cuatro secciones de ortodoncia) aprobada con plan y tareas el 2026-12-12; en curso: S1 hecha
+  (A `c93302c` sin push, reglas puras), S2 (A `61963de`, PUT de las tres secciones de una fila), S3 (A `a71dfe7`, plan de pagos)
+  y S4 (A `6b1c512`, doc; curl 32/32; lista de producción en plan §7.1, sin ejecutar): **tanda S cerrada**; A1 hecha (`odontologia/EscrituraOrtodoncia.kt`, reglas puras); A2 hecha (acciones en la cola y API); A3 hecha (motor de envío); A4 hecha (repositorio y lectura); A4b hecha («la web manda» en la lectura de las cuatro secciones, RF-16b); A5 hecha (pantallas editables de las tres secciones de una fila; `seccionesQueEscriben` ya con las nueve); A6 hecha (plan de pagos editable, `EstadoPlanDePagos`); A7 hecha (descripción de los envíos de ortodoncia en el contador); A8 hecha (E2E contra la copia local, verde); A9 hecha (2026-12-14): **108 implementada** (`core:data` 3572, `core:ui` 18,
+  clínica 38, odontología 242, Unit de A 612; sin commit en salud360, sin push). Falta la prueba manual del usuario (108 tasks.md,
+  A9) y el despliegue (plan §7.1, sin ejecutar; API antes que la app). Corregida (2026-12-14, vuelta 1 de la validación) la marca
+  invisible de RF-28; queda un pendiente sin corregir (cambio de una fila cuya alta quedó rechazada) en memoria/odontologia.md.
+  A10 hecha (2026-12-15, cambio de requisitos): sin «Cargar»; formulario vacío directo con «Sin datos cargados en la web» y la
+  fila se crea solo con el primer cambio (`queGuardarDeUnaFila`); corregido (vuelta 1) el límite de RF-15: volver a lo de antes
+  con el envío sin salir lo saca de la cola y restaura la fila (`EnvioOdontologia.anterior`); `core:data` 3583, odontología 247,
+  clínica 38; prueba manual en 108 tasks.md, A10.
+  Specs 106 → 107 → 105 (perfiles HC de odontología) aprobadas el 2026-12-10; 106 implementada (T1–T8, 2026-12-10, sin commit en salud360; A con commits locales sin push): panel por HC con `CatalogosHc` en Koin,
+  `PerfilesHcRepos`, reglas en `hcgeneral/PanelPerfiles.kt` y `ReglasPerfil`; falta la prueba manual del usuario (106 tasks.md, T8). 107 T1 hecha (`ConfigsHc`, config por HC en `hc_config`), T2 (`armarDefinicionOdontologia`, puro) y T3 (`DefinicionesHc` por código con `EspecialidadContribution.armador`, `CatalogoHc.muestraFueraDelPerfil`; sin URL de odontología, la definición fija, confirmado por el usuario el 2026-12-11) y T4 («Nueva consulta» y médico sin perfil, `odontologia/PerfilEnLaConsulta.kt`; transversal: `VistaSinConsulta` de features/hc recibe la `DefinicionResuelta` y `DefinicionResuelta.muestraFueraDelPerfil`) y T5 (ocultas dentro del perfil; transversal: `VistaSinConsulta` recibe también las `ocultas`) y T6 (reglas puras de la lista del contador, `odontologia/EnviosQueNoSeVen.kt`) y T7 (lista del contador; transversal aditivo:
+  `EscrituraDeLaHc.observarEnviosQueNoSeVen` y `@Composable ListaDelContador` con implementación por defecto vacía) y T8 (cierre, 2026-12-11):
+  **107 implementada**, falta la prueba manual del usuario (107 tasks.md, T8). 105 en curso: T1 hecha (2026-12-11, A `ce8e6b5`
+  sin push: historia con consultas tipo 1 y bloque `ortodoncia`) y T2 hecha (A `4002549` sin push: escritura con referencia
+  tipo 1, regla única `seListaEnLaHistoria`) y T3 hecha (A `cedae9a` sin push: doc de la API, curl 106 + 105 44/44, lista de
+  despliegue con MD5 en el plan §8) y T4 hecha (app, sin commit: DTOs y lectura, `odontologia/LecturaOrtodoncia.kt`; marcas
+  `odo_ortodoncia_<id>` y `odo_bloque_ortodoncia` en `paciente_extra`, secciones en `registro_clinico`, sin migración) y T5 hecha
+  (reglas puras de las secciones nuevas, `odontologia/SeccionesOrtodoncia.kt`) y T6 hecha (marca «Ortodoncia» en
+  `listaDeConsultasDeOdontologia`; Deudores ya abría la más reciente de los dos tipos) y T7 hecha (escritura desde una
+  consulta de ortodoncia y rechazo 422 de un servidor sin la T2: ya funcionaba, solo tests) y T8 hecha (pantallas de las cuatro
+  secciones en solo lectura, en el catálogo de odontología y no en la definición fija; transversal aditivo `ConsultaUi.deOrtodoncia`
+  para «Ortodoncia» en la cabecera) y T9 hecha (E2E de lectura de ortodoncia y escritura desde una consulta de ortodoncia,
+  `.dni.ortodoncia`/`.dni.sin.ortodoncia`, verdes una vez contra la copia local, base restaurada) y T10 hecha (2026-12-11):
+  **105, 106 y 107 implementadas**, batería en verde (`core:data` 3490, `core:ui` 18, clínica 38, odontología 186, Unit de A 556).
+  Falta la prueba manual conjunta del usuario (105 tasks.md, T10, reemplaza las de la 106/107) y el despliegue del plan §8 de la
+  105 (sin ejecutar, aprobación aparte). **Orden obligatorio: API de odontología antes que la app** (`main` ya apunta a la API
+  de producción; sin `GET config` el médico de odontología queda sin secciones).
+- Gradle 9: `--rerun` solo vale para la tarea que lo precede (repetirlo tras cada tarea). Tests inestables conocidos (no bloquean):
+  `OdontologiaEnvioTest.el_trabajo_recien_agregado…` y `HcClinicaEnvioAdjuntosTest.un_5xx_deja_en_espera…` (detalle en memoria/odontologia.md).
 - Botón «Guardar» al final de la consulta (2026-12-05, todas las HC, sin spec): `ConsultaViewModel.guardarYa` vuelca lo pendiente
   (`LocalGuardandoConsulta` hace que las secciones con su propia espera guarden ya), espera los guardados y manda ya con el envío de
   cada HC (`HcApiSync.enviarYa`, `HcRepository.enviarYa`, `EscrituraDeLaHc.enviarYa`); el snackbar sale de `repos/GuardarConsulta.kt`.

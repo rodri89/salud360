@@ -4,12 +4,14 @@ import com.salud360.core.data.network.hc.AlertaWebDto
 import com.salud360.core.data.network.hc.BajaConSaldosDto
 import com.salud360.core.data.network.hc.CambioDelPlan
 import com.salud360.core.data.network.hc.ConsultaOdontologiaWebDto
+import com.salud360.core.data.network.hc.CuotaWebDto
 import com.salud360.core.data.network.hc.OdontogramaWebDto
 import com.salud360.core.data.network.hc.OdontologiaEscrituraApi
 import com.salud360.core.data.network.hc.PlanWebDto
 import com.salud360.core.data.network.hc.RadiografiaWebDto
 import com.salud360.core.data.network.hc.TrabajoEscritoDto
 import com.salud360.core.data.odontologia.MontoAEnviar
+import com.salud360.core.data.odontologia.SeccionDeUnaFila
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.json.JsonObject
 
@@ -33,4 +35,9 @@ class EscrituraOdontologiaQueNoSeLlama : OdontologiaEscrituraApi {
     override suspend fun borrarTrabajo(clave: String, trabajoWebId: Long): BajaConSaldosDto = llamado("borrarTrabajo")
     override suspend fun subirRadiografia(clave: String, pacienteWebId: Long, nombre: String, bytes: ByteArray, titulo: String, descripcion: String, consultaWebId: Long): RadiografiaWebDto = llamado("subirRadiografia")
     override suspend fun borrarRadiografia(clave: String, radiografiaWebId: Long): Long = llamado("borrarRadiografia")
+    override suspend fun guardarSeccionDeUnaFila(clave: String, seccion: SeccionDeUnaFila, pacienteWebId: Long, datos: Map<String, String>, consultaWebId: Long): JsonObject = llamado("guardarSeccionDeUnaFila")
+    override suspend fun agregarCuota(clave: String, pacienteWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto = llamado("agregarCuota")
+    override suspend fun generarCuotas(clave: String, pacienteWebId: Long, cuotas: List<Map<String, String>>, consultaWebId: Long): List<CuotaWebDto> = llamado("generarCuotas")
+    override suspend fun cambiarCuota(clave: String, cuotaWebId: Long, campos: Map<String, String>, consultaWebId: Long): CuotaWebDto = llamado("cambiarCuota")
+    override suspend fun borrarCuota(clave: String, cuotaWebId: Long): Long = llamado("borrarCuota")
 }

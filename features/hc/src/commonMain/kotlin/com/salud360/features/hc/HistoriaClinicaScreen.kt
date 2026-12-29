@@ -2,6 +2,11 @@ package com.salud360.features.hc
 
 import com.salud360.core.data.odontologia.textoSinConsultas
 import com.salud360.core.data.odontologia.TEXTO_BAJO_EL_MOTIVO
+import com.salud360.core.data.odontologia.LugarDelAviso
+import com.salud360.core.data.odontologia.NuevaConsultaPorPerfil
+import com.salud360.core.data.odontologia.TITULO_SIN_PERFIL
+import com.salud360.core.data.odontologia.queHaceNuevaConsultaPorPerfil
+import com.salud360.core.data.odontologia.textoSinPerfil
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -121,6 +126,7 @@ fun HistoriaClinicaScreen(
     var anular by remember { mutableStateOf<Consulta?>(null) }
     // Spec 102 (RF-54): la vista sin consulta de odontología con la lectura de la web; no se guarda en la ruta (no crea nada).
     val vistaSinConsulta = vm.vistaSinConsulta
+    val seccionesOcultas by vm.seccionesOcultas.collectAsState()
     var enVistaSinConsulta by remember { mutableStateOf(false) }
     // Spec 104 (RF-10 a RF-12): con alguna sección que escribe, «Nueva consulta» crea una consulta; sin ninguna, la vista de la 102.
     val escritura by vm.estadoDeEscritura.collectAsState()
@@ -188,7 +194,7 @@ fun HistoriaClinicaScreen(
         val r = resuelta
         if (enVistaSinConsulta && vistaSinConsulta != null) {
             // Spec 102 (RF-54, RF-54b): arriba quedan el paciente y el motivo si la lectura falló; la vista trae su «Volver».
-            vistaSinConsulta(pacienteId) { enVistaSinConsulta = false }
+            vistaSinConsulta(pacienteId, r, seccionesOcultas) { enVistaSinConsulta = false }
         } else if (!vm.existe) {
             EmptyState("La especialidad \"$especialidad\" no está disponible en esta versión de la app.")
         } else if (r == null || (vm.soloLectura && vista == null)) {
@@ -201,8 +207,9 @@ fun HistoriaClinicaScreen(
             // Con backend de solo lectura (HC general) los grupos, las etiquetas y los avisos salen de `vistaDeLaHistoria`.
             val lectura = vista.takeIf { vm.soloLectura }
             // Sin perfil (RF-19) o sin la configuración la primera vez (RF-26): no hay consulta nueva, lo guardado se lee.
-            if (r.sinPerfil) SectionCard("Falta que el administrador te asigne un perfil", collapsible = false) {
-                Text("Hasta entonces no podés cargar consultas nuevas. Las anteriores se pueden abrir para leerlas.")
+            // Spec 107 (RF-30, RF-31): en odontología el texto dice que las consultas se ven sin secciones.
+            textoSinPerfil(r, LugarDelAviso.HISTORIA_CLINICA)?.let { texto ->
+                SectionCard(TITULO_SIN_PERFIL, collapsible = false) { Text(texto) }
             }
             r.primeraVezSinConexion?.let { p ->
                 SectionCard("La primera vez hace falta conexión", icon = Icons.Default.CloudOff, collapsible = false) {
@@ -236,9 +243,11 @@ fun HistoriaClinicaScreen(
                         }
                     }
                 }
-            } else if (!elegirTipo && !iniciarNueva && tipos.isNotEmpty()) {
+            } else if (!elegirTipo && !iniciarNueva && (tipos.isNotEmpty() || queHaceNuevaConsultaPorPerfil(r) == NuevaConsultaPorPerfil.AVISO)) {
                 PillButton("Nueva consulta", icon = Icons.Default.Add, modifier = if (lectura != null) Modifier.heightIn(min = 48.dp) else Modifier, enabled = !creandoConsulta, onClick = {
-                    if (escritura.escribeAlguna) vm.nuevaConsultaPropia(onAbrirConsulta) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
+                    // Spec 107 (RF-32): odontología sin perfil no crea nada (ni la ficha): la vista sin consulta, con el aviso y sin secciones.
+                    if (queHaceNuevaConsultaPorPerfil(r) == NuevaConsultaPorPerfil.AVISO) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
+                    else if (escritura.escribeAlguna) vm.nuevaConsultaPropia(onAbrirConsulta) { if (vistaSinConsulta != null) enVistaSinConsulta = true }
                     else if (vistaSinConsulta != null) enVistaSinConsulta = true
                     else if (tipos.size == 1) vm.nuevaConsulta(tipos.first().codigo, onAbrirConsulta) else elegirTipo = true
                 })

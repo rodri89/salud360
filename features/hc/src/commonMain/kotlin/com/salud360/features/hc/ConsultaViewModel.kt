@@ -7,6 +7,8 @@ import com.salud360.core.data.repos.peorResultado
 import com.salud360.core.data.repos.ResultadoDeGuardar
 import com.salud360.core.data.odontologia.listaDeConsultasDeOdontologia
 import com.salud360.core.data.odontologia.FilaDeConsultaWeb
+import com.salud360.core.data.odontologia.NuevaConsultaPorPerfil
+import com.salud360.core.data.odontologia.queHaceNuevaConsultaPorPerfil
 import com.salud360.core.data.repos.nuevaConsultaAbreVista
 import com.salud360.core.data.repos.UnaALaVez
 import androidx.lifecycle.ViewModel
@@ -46,6 +48,7 @@ import com.salud360.core.data.hcgeneral.edicionConLaWeb
 import com.salud360.core.data.odontologia.EstadoDeEscrituraHc
 import com.salud360.core.data.hcgeneral.seEnviaALaWeb
 import com.salud360.core.data.hcgeneral.extrasDeLectura
+import com.salud360.core.data.odontologia.esConsultaAbiertaDeOrtodoncia
 import com.salud360.core.data.hcgeneral.layoutConsulta
 import com.salud360.core.data.hcgeneral.limiteExcedido
 import com.salud360.core.data.hcgeneral.masConsultas
@@ -95,6 +98,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -137,6 +141,8 @@ data class ConsultaUi(
     val leeDeLaWeb: Boolean = false,
     /** Spec 104: las secciones que escriben y los envíos que faltan del paciente (odontología con la web); en las demás, ninguna. */
     val escritura: EstadoDeEscrituraHc = EstadoDeEscrituraHc(),
+    /** Spec 105 (RF-21): la consulta de la web es de ortodoncia (su marca de odontología); en las demás HC, siempre `false`. */
+    val deOrtodoncia: Boolean = false,
 ) {
     /**
      * Spec 102 (RF-50, RF-50b): la HC pasó entera a solo lectura porque se lee de la web y su definición lo declara
@@ -304,8 +310,9 @@ class ConsultaViewModel(
             // Las especialidades de siempre, la registrada, como hasta ahora (RF-33).
             val resuelta = definiciones.estatica(c.especialidad) ?: general
             val def = resuelta?.definicion
-            // Solo la HC general mira lo cargado fuera del perfil; las demás no piden nada más (RF-33).
-            val catalogo = if (resuelta?.porPerfil == true) definiciones.catalogo(c.especialidad) else null
+            // Solo la HC general mira lo cargado fuera del perfil; las demás no piden nada más (RF-33). Odontología tampoco: no
+            // muestra nada fuera del perfil, ni para leer (spec 107, RF-11, `muestraFueraDelPerfil`).
+            val catalogo = if (resuelta?.porPerfil == true) definiciones.catalogo(c.especialidad)?.takeIf { it.muestraFueraDelPerfil } else null
             // Spec 002 (entrega L): con un backend de solo lectura (HC general) además se leen las marcas, los avisos y los
             // nombres de los médicos de la web; las demás HC no piden nada más.
             val backendSoloLectura = hc.leeDeLaWeb(c.especialidad) // la HC se lee de la web, escriba o no el backend (spec 005, T23)
@@ -331,7 +338,8 @@ class ConsultaViewModel(
                 @Suppress("UNCHECKED_CAST")
                 val preferencias = arr[7] as Map<String, String>
                 @Suppress("UNCHECKED_CAST")
-                val lectura = if (leeLaWeb) extrasDeLectura(arr[9] as List<PacienteExtra>) else ExtrasDeLectura.VACIO
+                val extras = arr[9] as List<PacienteExtra>
+                val lectura = if (leeLaWeb) extrasDeLectura(extras) else ExtrasDeLectura.VACIO
                 @Suppress("UNCHECKED_CAST")
                 val nombresMedicos = arr[10] as Map<Id, String>
                 @Suppress("UNCHECKED_CAST")
@@ -349,6 +357,7 @@ class ConsultaViewModel(
                     envio = arr[11] as EstadoDeLaConsulta?,
                     leeDeLaWeb = backendSoloLectura,
                     escritura = arr[12] as EstadoDeEscrituraHc,
+                    deOrtodoncia = esConsultaAbiertaDeOrtodoncia(c.id, extras),
                 )
             }
         }
@@ -867,6 +876,8 @@ class HistoriaClinicaViewModel(
     /** Spec 104 (RF-10, RF-10b): crea la consulta propia (una sola por toque) y la abre; si ya no escribe ninguna sección, nada. */
     fun nuevaConsultaPropia(onAbierta: (Consulta) -> Unit, onSinCrear: () -> Unit = {}) = viewModelScope.launch {
         val e = escritura ?: return@launch
+        // Spec 107 (RF-32): sin perfil (o sin la configuración la primera vez) no se crea nada, ni la ficha: la vista con el aviso.
+        if (queHaceNuevaConsultaPorPerfil(_definicion.value) != NuevaConsultaPorPerfil.CREAR) return@launch onSinCrear()
         _creandoConsulta.value = true
         try {
             // Spec 104 (RF-72, RF-74): la HC puede decidir no crear nada (DNI que no sirve, más de una ficha): la vista de la 102.
@@ -910,6 +921,10 @@ class HistoriaClinicaViewModel(
     val vistaSinConsulta: VistaSinConsulta? = registry.vistaSinConsulta(especialidad)?.takeIf {
         nuevaConsultaAbreVista(tieneVista = true, leeDeLaWeb = soloLectura, soloLecturaConLaWeb = registry.definicion(especialidad)?.avisoSoloLecturaConLaWeb != null)
     }
+
+    /** Spec 107 (RF-40): las secciones que el médico ocultó para sí en esta HC; las aplica la [vistaSinConsulta]. */
+    val seccionesOcultas: StateFlow<Set<String>> = hc.observarPreferencias(medicoId).map { seccionesOcultasDe(it, especialidad) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     /**
      * Spec 102 (RF-50): la HC se lee de la web y pasó entera a solo lectura (su definición declara `avisoSoloLecturaConLaWeb`; hoy,

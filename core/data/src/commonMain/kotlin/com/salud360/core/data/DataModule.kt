@@ -26,6 +26,7 @@ import com.salud360.core.data.repos.AgendaTurnosOnline
 import com.salud360.core.data.repos.AuthRepository
 import com.salud360.core.data.repos.ConfigHcApiRemota
 import com.salud360.core.data.repos.ConfigHcRepository
+import com.salud360.core.data.repos.ConfigsHc
 import com.salud360.core.data.repos.EnfermedadesRepository
 import com.salud360.core.data.repos.EscrituraDelRepositorio
 import com.salud360.core.data.repos.EstrategiaCartera
@@ -38,6 +39,8 @@ import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.PacientesRepository
 import com.salud360.core.data.repos.PerfilesHcRepository
+import com.salud360.core.data.repos.PerfilesHcRepos
+import com.salud360.core.data.hcgeneral.nombreDeHcEnMensajes
 import com.salud360.core.data.repos.TurnosPorConsulta
 import com.salud360.core.data.repos.RevocaSesion
 import com.salud360.core.data.repos.TurnosRepository
@@ -253,7 +256,33 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // HC general (hclinica): configuración por perfiles, fuera de `HcBackends` (que solo lleva sus consultas, de la spec 002).
     // Sin URL de hclinica en el entorno los dos se comportan como sin conexión.
     single { ConfigHcRepository(get(), get<HcApiClients>().porEspecialidad[CodigosHc.GENERAL]?.let { ConfigHcApiRemota(it) }) }
+    // Spec 107: la configuración del médico por HC. Clínica es la de arriba (con o sin URL, como hoy); odontología, con su
+    // propio cliente y su fila `odontologia` en `hc_config`, solo si el entorno tiene su URL.
+    single {
+        ConfigsHc(
+            get(),
+            listOfNotNull(
+                CodigosHc.GENERAL to get<ConfigHcRepository>(),
+                get<HcApiClients>().porEspecialidad[OdontologiaRepository.ESPECIALIDAD]?.let {
+                    OdontologiaRepository.ESPECIALIDAD to ConfigHcRepository(get(), ConfigHcApiRemota(it), OdontologiaRepository.ESPECIALIDAD)
+                },
+            ).toMap(),
+        )
+    }
     single { PerfilesHcRepository(get<HcApiClients>().porEspecialidad[CodigosHc.GENERAL]) }
+    // Spec 106: los perfiles por historia clínica para el panel, solo de las HC con URL en el entorno. Clínica es el de arriba (mismo aviso
+    // de asignaciones); odontología, con su propio cliente.
+    single {
+        val clientes = get<HcApiClients>().porEspecialidad
+        PerfilesHcRepos(
+            listOfNotNull(
+                clientes[CodigosHc.GENERAL]?.let { CodigosHc.GENERAL to get<PerfilesHcRepository>() },
+                clientes[OdontologiaRepository.ESPECIALIDAD]?.let {
+                    OdontologiaRepository.ESPECIALIDAD to PerfilesHcRepository(it, OdontologiaRepository.ESPECIALIDAD, nombreDeHcEnMensajes(OdontologiaRepository.ESPECIALIDAD))
+                },
+            ).toMap(),
+        )
+    }
     // Enfermedades de la HC general (spec 003): también fuera de `HcBackends`; nunca pasan por `HcApiSync` ni `SyncEngine`.
     // El controlador de cada consulta lo arma su ViewModel con `PacientesHcRepository`.
     single {
