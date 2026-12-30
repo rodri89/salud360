@@ -5,6 +5,10 @@ import com.salud360.core.data.admin.valorDelSelector
 import com.salud360.core.data.admin.opcionesDelSelector
 import com.salud360.core.data.admin.idDeEtiqueta
 import com.salud360.core.data.admin.avisoSinElegibles
+import com.salud360.core.data.admin.AYUDA_CONTRASENA
+import com.salud360.core.data.admin.contrasenaCorta
+import com.salud360.core.data.admin.faltantesDelAlta
+import com.salud360.core.data.admin.textoDeFaltantes
 import com.salud360.core.data.admin.TEXTO_GUARDANDO
 import com.salud360.core.data.admin.estadoDelIcono
 import com.salud360.core.data.consultorio.telefonoDelListado
@@ -212,8 +216,9 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
     val esMedico = rol == Rol.MEDICO
     // RF-12: sin especialidades o consultorios elegibles no se puede dar de alta un médico (sí una secretaria o un administrador).
     val sinElegibles = avisoSinElegibles(rol, opcionesEspecialidad.isNotEmpty(), opcionesConsultorio.isNotEmpty())
-    val completo = nombre.isNotBlank() && apellido.isNotBlank() && email.contains('@') && password.length >= 6 &&
-        (!esMedico || (sinElegibles == null && consultorioId != null && especialidadId != null))
+    // Lo que se exige es lo de siempre; la lista de faltantes lo dice debajo del botón.
+    val faltantes = faltantesDelAlta(nombre, apellido, email, password, esMedico, especialidadId, consultorioId)
+    val completo = faltantes.isEmpty() && (!esMedico || sinElegibles == null)
     SectionCard("Nuevo usuario", collapsible = false) {
         Text("El alta se hace en turnos, que es donde vive la contraseña con la que se entra a la app y a la historia clínica.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -222,7 +227,13 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField("Mail", email, { email = it }, Modifier.weight(1f), keyboardType = KeyboardType.Email)
-            androidx.compose.material3.OutlinedTextField(password, { password = it }, label = { Text("Contraseña") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.weight(1f))
+            // El recordatorio del mínimo, siempre a la vista; en rojo si lo escrito no llega.
+            val corta = contrasenaCorta(password)
+            androidx.compose.material3.OutlinedTextField(
+                password, { password = it }, label = { Text("Contraseña") }, visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                isError = corta, supportingText = { Text(AYUDA_CONTRASENA, color = if (corta) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
+                modifier = Modifier.weight(1f),
+            )
         }
         RadioGroupField("Rol", rol.etiqueta(), Rol.entries.map { it.etiqueta() }, { v -> rol = Rol.entries.first { it.etiqueta() == v } })
         if (esMedico) {
@@ -266,6 +277,7 @@ private fun UsuariosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel) {
                 }
             })
         }
+        if (!completo) textoDeFaltantes(faltantes)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     DataTable(
         columns = listOf(TableColumn("Apellido y nombre", 240.dp), TableColumn("Mail", 260.dp), TableColumn("Rol", 110.dp), TableColumn("Activo", 80.dp)),

@@ -1115,6 +1115,12 @@ registros de personas): el repo es público.
   `afterCommit`/`afterRollback`), usado solo en `DriverFactory.wasmJs.kt`. Test `TransaccionesALaVezTest` (core:data jvmTest):
   reproduce el defecto con JDBC en un solo hilo y comprueba el arreglo. core:data 4203 en verde.
 
+- **Alta de usuario, «qué falta» (2026-12-30, `/feature`, sin commit):** el botón deshabilitado era por la contraseña corta
+  (confirmado por el usuario). `core/data/.../admin/AltaDeUsuario.kt`: `faltantesDelAlta`, `textoDeFaltantes`,
+  `contrasenaCorta`, `AYUDA_CONTRASENA` (mínimo 6, lo mismo que turnos). En `UsuariosTab`, «Mínimo 6 caracteres» bajo la
+  contraseña (rojo si es más corta) y «Falta: …» bajo el botón; lo exigido no cambió. Es el único campo de contraseña del
+  panel. `TransaccionesEnFila` sigue pendiente de decisión del usuario (puede trabarse si se cancela una transacción en la web).
+
 ## Propuestas para AGENTS.md
 (Se proponen, no se imponen: el usuario las pasa a `AGENTS.md` si está de acuerdo.)
 
