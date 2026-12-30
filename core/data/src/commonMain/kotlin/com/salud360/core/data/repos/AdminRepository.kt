@@ -229,7 +229,18 @@ class AdminRepository(
     // `TurnosRepository.crearUsuario`. La que había pegaba contra el servidor propio de Salud 360,
     // que no está desplegado, y el botón del panel respondía 404 sin explicación.
 
-    suspend fun guardarMedico(m: Medico) = q.upsertMedico(m.toRow(ahoraMillis()))
+    /**
+     * Los campos solo locales de la tarjeta del médico. Spec 013 (RF-20b): la foto es de turnos y se guarda con
+     * `guardarFotoMedico`; acá se conserva la de la fila del dispositivo, así una tarjeta abierta antes de un cambio de foto
+     * no vuelve a la versión anterior. Leer y reescribir van en una transacción (también la escritura de la versión en
+     * `FotoDelMedico`): una respuesta de subida que llega en el medio espera y no se pierde.
+     */
+    suspend fun guardarMedico(m: Medico) {
+        db.transaction {
+            val previo = q.medicoPorId(m.id).uno { it.toModel() }
+            q.upsertMedico(m.copy(foto = if (previo != null) previo.foto else m.foto).toRow(ahoraMillis()))
+        }
+    }
     suspend fun guardarSecretaria(s: Secretaria) = q.upsertSecretaria(s.toRow(ahoraMillis()))
 
     // Las historias clínicas habilitadas a un médico tampoco están acá: son de turnos y se cambian con

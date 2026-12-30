@@ -207,18 +207,7 @@ class TurnosOnlineClient(baseUrl: String = "https://turnosonlinebb.com", engine:
     }
 
     /** Fotos ya descargadas (o null si el médico no tiene), por número de médico en turnosonlinebb. */
-    private val fotos = mutableMapOf<Long, ByteArray?>()
-
-    /** Foto del médico (`GET medicos/{id}/foto`, pública) o null si no tiene o falla. Se recuerda en memoria. */
-    suspend fun fotoMedico(numero: Long): ByteArray? {
-        if (numero in fotos) return fotos[numero]
-        val bytes = runCatching {
-            val r = http.get(base + "medicos/$numero/foto")
-            if (r.status.isSuccess() && r.contentType()?.match(ContentType.Image.Any) == true) r.body<ByteArray>() else null
-        }.getOrNull()
-        fotos[numero] = bytes
-        return bytes
-    }
+    // Spec 013: la foto del médico la pide `FotosDeMedicos` (en memoria por versión, con `?v=`), con [publicoBytes].
 
     suspend fun tobbGet(ruta: String, params: Map<String, Any?> = emptyMap()): JsonObject = tobb(HttpMethod.Get, ruta, params)
     suspend fun tobbPost(ruta: String, cuerpo: Any? = null, params: Map<String, Any?> = emptyMap()): JsonObject = tobb(HttpMethod.Post, ruta, params, cuerpo)

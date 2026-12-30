@@ -41,6 +41,8 @@ import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.EleccionDeFicha
 import com.salud360.core.data.repos.EdicionDeConsultorios
 import com.salud360.core.data.repos.EstiloDeConsultorios
+import com.salud360.core.data.repos.FotoDelMedico
+import com.salud360.core.data.repos.FotosDeMedicos
 import com.salud360.core.data.repos.TemaDelConsultorio
 import com.salud360.core.data.repos.PacientesEnUso
 import com.salud360.core.data.repos.PacientesRepository
@@ -92,15 +94,23 @@ data class AppConfig(
  * @param nombresHc código de HC → nombre visible, del registro de especialidades (para los motivos de la cartera).
  */
 /**
- * `alCerrarSesion` del `AuthRepository`: la copia de enfermedades del médico (E12) y los bloques del desarrollo madurativo
- * guardados (spec 012, RF-16). El borrado del desarrollo corre aunque falle lo de enfermedades; la falla sigue igual hacia
- * quien cierra la sesión.
+ * `alCerrarSesion` del `AuthRepository`: la copia de enfermedades del médico (E12), los bloques del desarrollo madurativo
+ * guardados (spec 012, RF-16) y las fotos de los médicos recordadas en memoria (spec 013, RF-13c). Cada paso corre aunque
+ * fallen los anteriores; la falla sigue igual hacia quien cierra la sesión.
  */
-internal suspend fun cerrarSesionDeDatos(cerrarEnfermedades: suspend () -> Unit, borrarDesarrollo: suspend () -> Unit) {
+internal suspend fun cerrarSesionDeDatos(
+    cerrarEnfermedades: suspend () -> Unit,
+    borrarDesarrollo: suspend () -> Unit,
+    vaciarFotos: suspend () -> Unit = {},
+) {
     try {
         cerrarEnfermedades()
     } finally {
-        borrarDesarrollo()
+        try {
+            borrarDesarrollo()
+        } finally {
+            vaciarFotos()
+        }
     }
 }
 
@@ -199,6 +209,10 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // Spec 012 (D17): el último bloque del desarrollo madurativo de cada ficha de pediatría, en `Settings` y con el servidor de pediatría
     // en la clave (al crearse borra lo de otro entorno). Sin URL de pediatría no se usa, pero igual se borra al cerrar sesión.
     single { DesarrolloGuardado(get<Settings>().comoAlmacenDeTexto(), get<HcApiClients>().porEspecialidad["pediatria"]?.servidor.orEmpty()) }
+    // Spec 013 (RF-13, RF-13c): las fotos de los médicos en memoria por versión; se vacían al cerrar sesión (`alCerrarSesion`).
+    single { FotosDeMedicos(get(), get()) }
+    // Spec 013 (RF-6 a RF-11): subir y quitar la foto de un médico en turnos, en su propio scope (salir no corta el pedido).
+    single { FotoDelMedico(get(), get(), get()) }
     // `alCerrarSesion`: al cerrar sesión, los pedidos de enfermedades que ya salieron no reescriben la copia (E12), y se borran los bloques
     // del desarrollo madurativo guardados (spec 012, RF-16).
     // `backendsHc`: los backends con API (pediatría informa la licencia; clínica, de solo lectura, contesta «sin dato») para que el ingreso la consulte al
@@ -207,14 +221,16 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single {
         val enfermedades = get<EnfermedadesRepository>()
         val desarrollo = get<DesarrolloGuardado>()
+        val fotos = get<FotosDeMedicos>()
         val turnos = get<TurnosOnlineClient>()
         val clientes = get<HcApiClients>().porEspecialidad
         AuthRepository(
-            get(), get(), turnos, get(), clientes, { cerrarSesionDeDatos(enfermedades::cerrarSesion, desarrollo::borrarTodo) },
+            get(), get(), turnos, get(), clientes, { cerrarSesionDeDatos(enfermedades::cerrarSesion, desarrollo::borrarTodo, fotos::vaciar) },
             revocar = listOf(RevocaSesion(turnos::cerrarSesion)) + clientes.values.map { RevocaSesion(it::salir) },
             backendsHc = get<HcBackends>().porEspecialidad,
             vigenciaDelCatalogo = get(),
             turnosActual = config.turnosUrl,
+            alLeerFotoDeMedico = fotos::invalidarSiFallo,
         )
     }
     // «Recordar este mail» (en Settings) y «Recordar contraseña» (cifrada): la `CredencialRecordada` la registra cada plataforma con
@@ -302,7 +318,13 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     single { TemaDelConsultorio(get(), get<Settings>().comoAlmacenDeTexto(), get<AuthRepository>().sesion) }
     // Spec 007: con la vigencia de los catálogos del administrador y el turnos actual como origen. Spec 010: los catálogos
     // aplican el estilo y la versión del ícono; sin `ArchivoStore` (tests que no lo registran) quedan como antes.
-    single { AgendaTurnosOnline(get(), get(), get(), config.turnosUrl, estilos = getOrNull<ArchivoStore>()?.let { get<EstiloDeConsultorios>() }) }
+    single {
+        AgendaTurnosOnline(
+            get(), get(), get(), config.turnosUrl, estilos = getOrNull<ArchivoStore>()?.let { get<EstiloDeConsultorios>() },
+            // Spec 013 (RF-13b): una foto que había fallado se reintenta cuando el catálogo vuelve a informar su versión.
+            alLeerFotoDeMedico = get<FotosDeMedicos>()::invalidarSiFallo,
+        )
+    }
     single { TurnosRepository(get(), get()) }
     // Spec 007: especialidades y consultorios contra turnos, con la vigencia de sus catálogos y el turnos actual.
     single { AdminRepository(get(), get(), get<HcBackends>().porEspecialidad, agenda = get(), vigencia = get(), turnosActual = config.turnosUrl) }

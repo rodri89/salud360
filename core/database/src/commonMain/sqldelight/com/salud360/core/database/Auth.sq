@@ -53,6 +53,8 @@ medicosPorConsultorio: SELECT * FROM medico WHERE consultorio_id = ? AND deleted
 upsertMedico: INSERT OR REPLACE INTO medico VALUES ?;
 medicosDirty: SELECT * FROM medico WHERE dirty = 1;
 limpiarMedico: UPDATE medico SET dirty = 0 WHERE id = ?;
+-- Spec 013: la versión de la foto que confirmó turnos (su dueño). No toca `dirty` ni `updated_at` ni nada más del médico.
+guardarFotoMedico: UPDATE medico SET foto = ? WHERE id = ?;
 
 CREATE TABLE secretaria (
     id TEXT NOT NULL PRIMARY KEY,

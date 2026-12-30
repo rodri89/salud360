@@ -39,6 +39,9 @@ class TurnosFalsoDeAgenda : AutoCloseable {
         val consultorioId: Long = 0,
         val historiasClinicas: List<String>? = null,
         val activo: Int = 1,
+        /** Spec 013: con [fotoPresente] el catálogo manda `foto` (también `null`); sin él la omite, como un turnos viejo. */
+        val foto: String? = null,
+        val fotoPresente: Boolean = false,
     )
 
     /** Médicos que informa `GET catalogos` (y con ellos se arman los usuarios de `GET usuarios`). */
@@ -189,6 +192,7 @@ class TurnosFalsoDeAgenda : AutoCloseable {
         m.tieneAgenda?.let { campos += "\"tiene_agenda\":$it" }
         m.visibleEnTurnos?.let { campos += "\"visible_en_turnos\":$it" }
         m.historiasClinicas?.let { campos += "\"historias_clinicas\":[${it.joinToString(",") { c -> "\"$c\"" }}]" }
+        if (m.fotoPresente) campos += "\"foto\":" + (m.foto?.let { "\"$it\"" } ?: "null")
         return "{" + campos.joinToString(",") + "}"
     }
 

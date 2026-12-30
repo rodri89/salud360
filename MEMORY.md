@@ -1121,6 +1121,24 @@ registros de personas): el repo es público.
   contraseña (rojo si es más corta) y «Falta: …» bajo el botón; lo exigido no cambió. Es el único campo de contraseña del
   panel. `TransaccionesEnFila` sigue pendiente de decisión del usuario (puede trabarse si se cancela una transacción en la web).
 
+- **Spec 013 (foto del médico), T1–T3 de turnos hechas (2026-12-30, sin commit por pedido del usuario):** rama de turnos
+  `feature/medico-foto-api` (desde `c66ee3a`). `FotoMedicoReglas` (sin foto, `m<id>_<seg>_<azar>`, `urlPublica` con
+  `?v=` codificado y el mismo nulo que `ReservaPublicaReglas::tieneFoto`), `MedicoFotoController` (`POST`/`DELETE
+  medicos/{id}/foto`, solo admin, activo o no, `fit(300, 300)`, sin borrar el anterior), `foto_url` versionado en la API
+  pública (`app/Services/Publico/`). phpunit Unit 587 en verde. Para probar la API pública local hay que publicar un
+  consultorio que exista: el `.env` local dice `PUBLICO_CONSULTORIOS=18` y el 18 no está en la base local. La página web
+  de médicos filtra por `castigo_automatico = 1`.
+  **T4–T9 de la app hechas (2026-12-30, sin commit):** `medico/FotoDelMedicoReglas.kt` (versión, estado, reintento 5 min,
+  textos); consulta `guardarFotoMedico` en `Auth.sq` (sin migración; no toca `dirty` ni `updated_at`);
+  `AdminRepository.guardarMedico` conserva la foto de la base; catálogo e importador usan `versionDeFoto` (la imagen por
+  defecto y el vacío = «sin foto»; ausente conserva); `repos/FotosDeMedicos.kt` (memoria por versión, `v=`, sin
+  credenciales, `invalidar`, `vaciar` al cerrar sesión por `cerrarSesionDeDatos`); `TurnosOnlineClient.fotoMedico` borrado;
+  `repos/FotoDelMedico.kt` (subir/quitar en su scope, avisos); `admin/PanelFotoDelMedico.kt` y `AdminViewModel.panelFoto`;
+  `core/ui/FotoRedonda`, `FotoMedico` con la versión y `SeccionDeFotoDelMedico` en la tarjeta del médico. core:data 4244,
+  core:ui 40 en verde; compilan web, Android e iOS. **Correcciones vuelta 1 (2026-12-30, sin commit):** el catálogo y el
+  inicio de sesión llaman a `FotosDeMedicos.invalidarSiFallo` con cada versión propia informada (`alLeerFotoDeMedico`);
+  `guardarMedico` y la escritura de la versión van en transacción. core:data 4248 en verde. Pendiente: T10 (prueba manual).
+
 ## Propuestas para AGENTS.md
 (Se proponen, no se imponen: el usuario las pasa a `AGENTS.md` si está de acuerdo.)
 

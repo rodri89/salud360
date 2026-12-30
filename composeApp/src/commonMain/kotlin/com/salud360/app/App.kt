@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.salud360.core.data.consultorio.ColoresDelTema
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.repos.EstiloDeConsultorios
+import com.salud360.core.data.repos.FotoDelMedico
 import com.salud360.core.data.repos.TemaDelConsultorio
 import com.salud360.core.ui.theme.CabeceraDelConsultorio
 import com.salud360.core.ui.theme.LocalCabeceraDelConsultorio
@@ -89,6 +90,7 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val auth = koinInject<AuthRepository>()
             val estilos = koinInject<EstiloDeConsultorios>()
+            val fotoDelMedico = koinInject<FotoDelMedico>()
             val cambiosSinGuardar = koinInject<CambiosSinGuardar>()
             val sync = koinInject<SyncEngine>()
             val envioClinica = koinInject<HcClinicaEnvio>()
@@ -148,6 +150,14 @@ fun App(darkTheme: Boolean? = null, anchoMaximoContenido: Dp? = null, alIniciarN
             LaunchedEffect(estilos) {
                 estilos.avisos.collect { aviso ->
                     if (cambiosSinGuardar.avisoParaLaApp(aviso)) {
+                        launch { avisosDeLaApp.showSnackbar(aviso.texto, withDismissAction = !aviso.ok, duration = if (aviso.ok) SnackbarDuration.Short else SnackbarDuration.Long) }
+                    }
+                }
+            }
+            // Spec 013 (RF-11): lo mismo con el resultado de subir o quitar la foto de un médico.
+            LaunchedEffect(fotoDelMedico) {
+                fotoDelMedico.avisos.collect { aviso ->
+                    if (!cambiosSinGuardar.panelEnPantalla.value) {
                         launch { avisosDeLaApp.showSnackbar(aviso.texto, withDismissAction = !aviso.ok, duration = if (aviso.ok) SnackbarDuration.Short else SnackbarDuration.Long) }
                     }
                 }

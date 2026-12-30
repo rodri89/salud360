@@ -1,5 +1,9 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.medico.hayQuePedir
+import com.salud360.core.data.medico.versionDeFoto
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import com.salud360.core.data.network.tobb.TobbConsultorioRequest
 import com.salud360.core.data.network.tobb.TobbConsultorioDatosRequest
 import com.salud360.core.data.consultorio.DatosNormalizados
@@ -197,6 +201,11 @@ class AgendaTurnosOnline(
      * columnas). Sin él (tests viejos), los catálogos funcionan como antes.
      */
     private val estilos: EstiloDeConsultorios? = null,
+    /**
+     * Spec 013 (RF-13b): cada versión propia de la foto de un médico que informa el catálogo, para que `FotosDeMedicos`
+     * reintente la que había fallado (`invalidarSiFallo`). Sin él, no se avisa nada.
+     */
+    private val alLeerFotoDeMedico: (String) -> Unit = {},
 ) {
     private val log = Logger.withTag("TurnosOnline")
     private val q get() = db.turnosQueries
@@ -530,6 +539,12 @@ class AgendaTurnosOnline(
         return r.usuario.toUsuarioCreado()
     }
 
+    /** Spec 013: los ids de los médicos del catálogo que traen el campo `foto` (aunque sea `null`). */
+    private fun medicosConFotoInformada(crudo: JsonObject): Set<Long> =
+        (crudo["medicos"] as? JsonArray).orEmpty().mapNotNull { e ->
+            (e as? JsonObject)?.takeIf { "foto" in it }?.let { (it["id"] as? JsonPrimitive)?.content?.toLongOrNull() }
+        }.toSet()
+
     suspend fun sincronizarAdministracion() {
         val crudo = turnos.tobbGet("catalogos")
         val catalogo = decodificar(TobbCatalogosResponse.serializer(), crudo)
@@ -546,6 +561,9 @@ class AgendaTurnosOnline(
         // La copia del panel se reescribe entera: para lo que turnos no informa hay que partir del estado que ya tenía
         // el dispositivo (si no, «visible» vuelve a `true` en cada sincronización y el interruptor no se queda).
         val previos = aq.medicos().lista { it.toModel() }.associateBy { it.id }
+        // Spec 013 (RF-17): `foto` ausente (turnos viejo) conserva la versión; vacía o la imagen por defecto es «sin foto».
+        // El DTO no distingue ausente de `null`: se mira el objeto crudo, como el `config` de la 010.
+        val conFoto = medicosConFotoInformada(crudo)
 
         db.transaction {
             // Spec 007 (RF-4): el catálogo común tampoco cambia datos, estado ni vigencia de los consultorios que ya se conocen
@@ -571,7 +589,7 @@ class AgendaTurnosOnline(
                         id = id,
                         usuarioId = usuarioDeMedico[m.id]?.let { TobbIds.usuario(it) }.orEmpty(),
                         nombre = m.nombre, apellido = m.apellido, telefono = m.telefono, mail = m.mail,
-                        sexo = m.sexo.orEmpty(), foto = m.foto,
+                        sexo = m.sexo.orEmpty(), foto = versionDeFoto(m.foto, m.id in conFoto, previos[id]?.foto),
                         consultorioId = TobbIds.consultorio(m.consultorioId),
                         especialidadId = TobbIds.especialidad(m.especialidadId),
                         // Lo que turnos informa es la lista (también vacía: una baja); sin el campo se conserva la copia.
@@ -584,6 +602,8 @@ class AgendaTurnosOnline(
                     ).toRow(ahora, dirty = false),
                 )
             }
+            // Spec 013 (RF-13b): la versión que volvió a informar turnos se reintenta si había fallado (solo fotos propias).
+            catalogo.medicos.filter { it.id in conFoto && hayQuePedir(it.foto) }.forEach { alLeerFotoDeMedico(it.foto!!) }
             // `catalogos` no trae a los médicos desactivados pero `usuarios` sí (con su `medico_id`): se los deja en el
             // dispositivo, inactivos, para que el administrador pueda reactivarlos desde la pestaña Usuarios.
             val enCatalogo = catalogo.medicos.map { it.id }.toSet()

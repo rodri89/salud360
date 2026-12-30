@@ -4,6 +4,8 @@ import com.salud360.core.data.admin.PanelConsultorios
 import com.salud360.core.data.admin.CambiosSinGuardar
 import com.salud360.core.data.admin.FormularioDeAlta
 import com.salud360.core.data.admin.PanelEstiloConsultorio
+import com.salud360.core.data.admin.PanelFotoDelMedico
+import com.salud360.core.data.repos.FotoDelMedico
 import com.salud360.core.data.admin.avisoEsperarElGuardado
 import com.salud360.core.data.network.TobbException
 import com.salud360.core.data.repos.EdicionDeConsultorios
@@ -108,6 +110,8 @@ class AdminViewModel(
     private val cambiosSinGuardar: CambiosSinGuardar? = null,
     /** Spec 010, cambio del 2026-12-28 (T18): guardar los datos de un consultorio; como [estilos], sin él no hay editor. */
     private val edicion: EdicionDeConsultorios? = null,
+    /** Spec 013: subir y quitar la foto de un médico en turnos; sin él, la tarjeta no ofrece cambiar la foto. */
+    private val fotoDelMedico: FotoDelMedico? = null,
 ) : ViewModel() {
     val usuarios: StateFlow<List<Usuario>> = admin.observarUsuarios().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val medicos: StateFlow<List<Medico>> = admin.observarMedicos().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -249,6 +253,27 @@ class AdminViewModel(
         actualizar = ::traerCatalogosDelAdministrador,
         cambiosSinGuardar = cambiosSinGuardar,
     )
+
+    /**
+     * Spec 013 (T8): la foto en la tarjeta de cada médico. Los pedidos van por [fotoDelMedico] (su scope: cerrar la tarjeta o
+     * salir no los corta, RF-11); los avisos salen en el snackbar del panel si está en pantalla y, si no, en `App`. Usa la
+     * misma conexión con turnos que el editor de consultorios (RF-12). Null sin [fotoDelMedico].
+     */
+    val panelFoto: PanelFotoDelMedico? = fotoDelMedico?.let { f ->
+        PanelFotoDelMedico(
+            scope = viewModelScope,
+            medicos = admin.observarMedicos().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList()),
+            conexion = conexionConTurnos,
+            avisos = f.avisos,
+            subir = f::subir,
+            quitar = f::quitar,
+            avisar = { texto, esError ->
+                if (esError && texto.startsWith("Sin conexión")) _conexionConTurnos.value = false
+                if (esError) avisarError(texto) else avisar(texto)
+            },
+            enPantalla = { cambiosSinGuardar?.panelEnPantalla?.value ?: true },
+        )
+    }
 
     /** Spec 010 (RF-15, RF-64c): antes de salir de la solapa «Consultorios», pregunta por el editor y por el alta. */
     fun antesDeSalirDeConsultorios(seguir: () -> Unit) {

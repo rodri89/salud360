@@ -1,5 +1,7 @@
 package com.salud360.core.data.repos
 
+import com.salud360.core.data.medico.hayQuePedir
+import com.salud360.core.data.medico.versionDeFoto
 import com.salud360.core.data.admin.mismoTurnos
 import com.salud360.core.data.admin.fusionarDelInicioDeSesion
 import com.salud360.core.data.admin.VigenciaDelCatalogo
@@ -40,6 +42,8 @@ class TurnosImportador(
     private val vigencia: VigenciaDelCatalogo? = null,
     /** El turnos actual (su URL): lo vigente de otro turnos no cuenta como vigente. */
     private val turnosActual: String? = null,
+    /** Spec 013 (RF-13b): cada versión propia de la foto que informa el perfil, para reintentar la que había fallado. */
+    private val alLeerFotoDeMedico: (String) -> Unit = {},
 ) {
     private fun vigente(catalogo: VigenciaDelCatalogo.Catalogo, id: String): Boolean {
         val v = vigencia?.vigencia(catalogo) ?: return false
@@ -85,7 +89,9 @@ class TurnosImportador(
             usuarioId = usuarioId ?: previo?.usuarioId ?: "tobb-mu${m.id}",
             nombre = m.nombre, apellido = m.apellido,
             telefono = m.telefono ?: "", mail = (m.mail ?: "").lowercase(), sexo = m.sexo ?: "",
-            foto = m.foto?.takeIf { it.isNotBlank() && it != "medico_sin_foto.png" } ?: previo?.foto,
+            // Spec 013 (RF-17, RF-17b): la imagen por defecto y el vacío son «sin foto» (antes se conservaba la vieja). El
+            // perfil no distingue «no vino» de `null`: `null` se toma como ausente y conserva.
+            foto = versionDeFoto(m.foto, campoPresente = m.foto != null, guardada = previo?.foto),
             consultorioId = consultorioId, especialidadId = especialidadId,
             especialidadesHc = historiasClinicasDe(m, previo),
             // Tiene agenda y es visible lo que informa turnos (decisión del administrador); sin esos campos rige
@@ -93,6 +99,7 @@ class TurnosImportador(
             tieneTurnos = tieneAgendaDe(m.tieneAgenda, m.tieneHorarios), visibleEnTurnos = visibleDe(m.visibleEnTurnos, previo?.visibleEnTurnos), activo = m.activo == 1,
         )
         db.authQueries.upsertMedico(medico.toRow(ahoraMillis(), dirty = false))
+        m.foto?.takeIf { hayQuePedir(it) }?.let(alLeerFotoDeMedico)
 
         // Módulos de agenda: se marcan activos los que vienen y se desactivan los demás.
         val activos = m.modulos.toSet()

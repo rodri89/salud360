@@ -1,5 +1,18 @@
 package com.salud360.features.admin
 
+import com.salud360.core.data.admin.PanelFotoDelMedico
+import com.salud360.core.data.admin.avisoDeFoto
+import com.salud360.core.data.medico.EstadoDeFoto
+import com.salud360.core.data.medico.TEXTO_SIN_FOTO
+import com.salud360.core.data.medico.TEXTO_FOTO_NO_SE_CARGO
+import com.salud360.core.data.medico.TEXTO_FOTO_NO_DIBUJABLE
+import com.salud360.core.data.repos.FotosDeMedicos
+import com.salud360.core.ui.components.FotoRedonda
+import com.salud360.core.ui.components.CancelButton
+import com.salud360.core.ui.platform.decodificarImagenUi
+import com.salud360.core.ui.platform.rememberSelectorDeImagen
+import com.salud360.core.ui.theme.colorDeTextoAcento
+import org.koin.compose.koinInject
 import com.salud360.core.data.admin.OpcionDelSelector
 import com.salud360.core.data.admin.valorDelSelector
 import com.salud360.core.data.admin.opcionesDelSelector
@@ -312,6 +325,59 @@ private fun MedicosTab(vm: AdminViewModel, perfilesVm: PerfilesHcViewModel, onCo
     medicos.forEach { m ->
         MedicoCard(m, vm, perfiles, perfilesVm, opcionesConsultorio, opcionesEspecialidad, nombres, onConfig, onHorarios)
     }
+    // Spec 013 (RF-8): la confirmación de «Quitar foto» es una sola para todo el panel.
+    vm.panelFoto?.let { panel ->
+        val pregunta by panel.pregunta.collectAsState()
+        pregunta?.let { p -> ConfirmDialog(p.confirmar, p.texto, onConfirm = panel::confirmar, onDismiss = panel::cancelar, confirmText = p.confirmar, dismissText = p.cancelar, destructive = true) }
+    }
+}
+
+/**
+ * Spec 013 (plan §8; RF-1 a RF-6, RF-8, RF-10, RF-12): la foto del médico en su tarjeta. Muestra la vigente (o «Sin foto», «No
+ * se pudo cargar la foto» o el aviso de formato), la imagen elegida en la vista previa redonda y recortada al centro, como se
+ * va a ver, y las acciones. Las reglas están en `PanelFotoDelMedico` (core/data, con tests).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeccionDeFotoDelMedico(m: Medico, panel: PanelFotoDelMedico) {
+    val fotos = koinInject<FotosDeMedicos>()
+    val vigente by remember(m.id) { fotos.observar(m.id) }.collectAsState(EstadoDeFoto.Cargando)
+    val e by remember(m.id) { panel.estado(m.id) }.collectAsState(null)
+    val estado = e ?: return
+    val nombre = "${m.nombre} ${m.apellido}".trim()
+    // RF-4, RF-5: además de la cabecera, la imagen tiene que poder abrirse (la decodifica la plataforma).
+    val elegir = rememberSelectorDeImagen { archivo, bytes -> panel.elegirImagen(m.id, archivo, bytes, sePudoAbrir = decodificarImagenUi(bytes) != null) }
+    Text("Foto", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FotoRedonda((vigente as? EstadoDeFoto.Lista)?.bytes, nombre, size = 72)
+            when (vigente) {
+                EstadoDeFoto.SinFoto -> Text(TEXTO_SIN_FOTO, style = MaterialTheme.typography.bodySmall)
+                EstadoDeFoto.Cargando -> Text("Cargando…", style = MaterialTheme.typography.bodySmall)
+                EstadoDeFoto.NoSeCargo -> Text(TEXTO_FOTO_NO_SE_CARGO, style = MaterialTheme.typography.bodySmall, color = Salud360Colors.Warning)
+                EstadoDeFoto.NoDibujable -> Text(TEXTO_FOTO_NO_DIBUJABLE, style = MaterialTheme.typography.bodySmall, color = Salud360Colors.Warning)
+                is EstadoDeFoto.Lista -> Unit
+            }
+        }
+        estado.imagen?.let { img ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // La vista previa como en la barra lateral: redonda y recortada al centro (RF-4).
+                if (img.valida) FotoRedonda(img.bytes, nombre, size = 72)
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(img.nombre, fontWeight = FontWeight.SemiBold)
+                    Text(img.avisoDeFoto, style = MaterialTheme.typography.bodySmall, color = if (img.valida) MaterialTheme.colorScheme.onSurfaceVariant else Salud360Colors.Danger)
+                }
+            }
+        }
+    }
+    if (estado.guardando) Text(TEXTO_GUARDANDO, color = colorDeTextoAcento(), fontWeight = FontWeight.SemiBold)
+    estado.avisoSinConexion?.let { Text(it, color = Salud360Colors.Warning) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AcceptButton("Elegir imagen", onClick = elegir, enabled = estado.puedeElegir)
+        PillButton("Subir foto", onClick = { panel.subir(m.id) }, enabled = estado.puedeSubir)
+        if (estado.imagen != null) LinkButton("Descartar imagen", onClick = { panel.descartarImagen(m.id) })
+        if (estado.tieneFoto) CancelButton("Quitar foto", onClick = { panel.pedirQuitar(m.id) }, enabled = estado.puedeQuitar)
+    }
 }
 
 /**
@@ -347,6 +413,11 @@ private fun MedicoCard(
             m.especialidadesHc.forEach { StatusChip(vm.especialidadesHc.firstOrNull { e -> e.first == it }?.second ?: it, Salud360Colors.especialidad(it)) }
         }
     }) {
+        // Spec 013: la foto del médico (se guarda en turnos, como la de la web).
+        vm.panelFoto?.let { panel ->
+            SeccionDeFotoDelMedico(m, panel)
+            HorizontalDivider()
+        }
         Text("Historias clínicas habilitadas", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // Se guardan en turnos (el dueño del dato): la casilla muestra lo guardado y vuelve sola si turnos no confirma.
         // Quietas mientras su pedido está en vuelo, para no mandar dos listas pisadas.

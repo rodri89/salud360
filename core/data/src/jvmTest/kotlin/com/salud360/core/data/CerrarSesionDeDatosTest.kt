@@ -27,4 +27,19 @@ class CerrarSesionDeDatosTest {
         assertEquals("falló enfermedades", error.message)
         assertEquals(listOf("desarrollo"), pasos)
     }
+
+    // ---------- Spec 013 (T6, RF-13c): las fotos de los médicos recordadas en memoria se vacían al cerrar sesión ----------
+
+    @Test
+    fun vacia_las_fotos_tambien_si_falla_lo_anterior() = runBlocking {
+        val pasos = mutableListOf<String>()
+        cerrarSesionDeDatos({ pasos += "enfermedades" }, { pasos += "desarrollo" }, { pasos += "fotos" })
+        assertEquals(listOf("enfermedades", "desarrollo", "fotos"), pasos)
+
+        pasos.clear()
+        assertFailsWith<IllegalStateException> {
+            cerrarSesionDeDatos({ error("falló enfermedades") }, { error("falló desarrollo") }, { pasos += "fotos" })
+        }
+        assertEquals(listOf("fotos"), pasos)
+    }
 }

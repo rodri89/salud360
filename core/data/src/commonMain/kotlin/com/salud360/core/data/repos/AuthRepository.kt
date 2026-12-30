@@ -108,9 +108,11 @@ class AuthRepository(
     /** Reloj y zona horaria de la sesión diaria ([sesionVencida]): la sesión dura hasta que cambia el día. */
     private val reloj: Clock = Clock.System,
     private val zonaHoraria: () -> TimeZone = { TimeZone.currentSystemDefault() },
+    /** Spec 013 (RF-13b): el inicio de sesión avisa las versiones de foto que informó turnos (`FotosDeMedicos.invalidarSiFallo`). */
+    private val alLeerFotoDeMedico: (String) -> Unit = {},
 ) {
     private val log = Logger.withTag("Auth")
-    private val importador = TurnosImportador(db, vigenciaDelCatalogo, turnosActual)
+    private val importador = TurnosImportador(db, vigenciaDelCatalogo, turnosActual, alLeerFotoDeMedico)
     private val _sesion = MutableStateFlow<Sesion?>(null)
     val sesion: StateFlow<Sesion?> = _sesion.asStateFlow()
 
