@@ -307,6 +307,48 @@ fun motivoDeTurnosConsultorio(e: Throwable, accion: AccionDeCatalogo, nombre: St
     }
 }
 
+// ---------- Spec 010, cambio del 2026-12-28: editar nombre, dirección y teléfono (RF-57 a RF-60) ----------
+
+/** RF-60: turnos viejo, sin `PUT consultorios/{id}` (404 sin `codigo`). */
+const val AVISO_TURNOS_SIN_EL_PEDIDO_DATOS = "Este turnos todavía no permite editar el nombre, la dirección o el teléfono desde la app"
+
+/** El motivo de un rechazo al guardar los datos, y el campo que turnos marcó (si lo marcó). */
+data class MotivoAlEditarDatos(val texto: String, val campo: com.salud360.core.data.consultorio.CampoDeDatos? = null)
+
+/**
+ * RF-58 y RF-59: el texto para mostrar cuando turnos no guardó los datos de [nombre] (el consultorio como lo tiene la app).
+ * En `duplicado` nombra el existente que manda turnos (o, sin él, [nombre]); en `datos_invalidos`, el campo y el mensaje de
+ * turnos (que trae el largo real de su columna).
+ */
+fun motivoAlEditarDatos(e: Throwable, nombre: String): MotivoAlEditarDatos {
+    if (esRutaNoEncontrada(e)) return MotivoAlEditarDatos(AVISO_TURNOS_SIN_EL_PEDIDO_DATOS)
+    val t = e as? TobbException ?: return MotivoAlEditarDatos("Turnos no pudo guardar los datos: ${e.message ?: "error"}")
+    val mensaje = t.message?.trim()?.takeIf { it.isNotEmpty() } ?: "error ${t.status}"
+    return when {
+        esSinConexion(t) -> MotivoAlEditarDatos("Sin conexión con turnos: no se cambió nada")
+        t.codigo == "sin_permiso" -> MotivoAlEditarDatos("Solo el administrador puede editar consultorios")
+        t.codigo == "consultorio_no_encontrado" -> MotivoAlEditarDatos("El consultorio «$nombre» ya no existe en turnos")
+        t.codigo == "consultorio_inactivo" -> MotivoAlEditarDatos("«$nombre» está inactivo: activalo para cambiar sus datos, el estilo o el ícono")
+        t.codigo == "duplicado" -> MotivoAlEditarDatos("Ya existe el consultorio «${nombreDelCuerpo(t, "consultorio") ?: nombre.trim()}» en turnos")
+        t.codigo == "datos_invalidos" -> {
+            val campo = when ((t.cuerpo?.get("campo") as? JsonPrimitive)?.content) {
+                "nombre" -> com.salud360.core.data.consultorio.CampoDeDatos.NOMBRE
+                "direccion" -> com.salud360.core.data.consultorio.CampoDeDatos.DIRECCION
+                "telefono" -> com.salud360.core.data.consultorio.CampoDeDatos.TELEFONO
+                else -> null
+            }
+            val que = when (campo) {
+                com.salud360.core.data.consultorio.CampoDeDatos.NOMBRE -> "el nombre"
+                com.salud360.core.data.consultorio.CampoDeDatos.DIRECCION -> "la dirección"
+                com.salud360.core.data.consultorio.CampoDeDatos.TELEFONO -> "el teléfono"
+                null -> "los datos"
+            }
+            MotivoAlEditarDatos("Turnos no aceptó $que: $mensaje", campo)
+        }
+        else -> MotivoAlEditarDatos("Turnos no pudo guardar los datos: $mensaje")
+    }
+}
+
 private fun turnosPorDelante(e: TobbException): Int? =
     (e.cuerpo?.get("turnos_por_delante") as? JsonPrimitive)?.content?.toIntOrNull()
 

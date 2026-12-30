@@ -2,8 +2,11 @@ package com.salud360.features.admin
 
 import com.salud360.core.data.admin.PanelConsultorios
 import com.salud360.core.data.admin.CambiosSinGuardar
+import com.salud360.core.data.admin.FormularioDeAlta
 import com.salud360.core.data.admin.PanelEstiloConsultorio
+import com.salud360.core.data.admin.avisoEsperarElGuardado
 import com.salud360.core.data.network.TobbException
+import com.salud360.core.data.repos.EdicionDeConsultorios
 import com.salud360.core.data.repos.EstiloDeConsultorios
 import com.salud360.core.data.admin.PanelEspecialidades
 import com.salud360.core.data.admin.FilaDelCatalogo
@@ -103,6 +106,8 @@ class AdminViewModel(
     private val estilos: EstiloDeConsultorios? = null,
     /** Spec 010 (RF-15): el guardián que consulta el menú de `MainShell` antes de salir de «Administración». */
     private val cambiosSinGuardar: CambiosSinGuardar? = null,
+    /** Spec 010, cambio del 2026-12-28 (T18): guardar los datos de un consultorio; como [estilos], sin él no hay editor. */
+    private val edicion: EdicionDeConsultorios? = null,
 ) : ViewModel() {
     val usuarios: StateFlow<List<Usuario>> = admin.observarUsuarios().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val medicos: StateFlow<List<Medico>> = admin.observarMedicos().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -204,10 +209,11 @@ class AdminViewModel(
     val conexionConTurnos: StateFlow<Boolean> = _conexionConTurnos
 
     /**
-     * Spec 010 (T9): el editor de estilo e ícono de la pestaña «Consultorios». Los pedidos van por [estilos] (su scope: salir
-     * no los corta) y los resultados se muestran en el snackbar del panel (RF-15b). Null sin [estilos].
+     * Spec 010 (T9; T18): el editor del consultorio (datos, estilo e ícono) de la pestaña «Consultorios». Los pedidos van por
+     * [estilos] y [edicion] (su scope: salir no los corta) y los resultados se muestran en el snackbar del panel (RF-15b).
+     * Null sin [estilos] o sin [edicion].
      */
-    val panelEstilo: PanelEstiloConsultorio? = estilos?.let { e ->
+    val panelEstilo: PanelEstiloConsultorio? = if (estilos == null || edicion == null) null else estilos.let { e ->
         PanelEstiloConsultorio(
             scope = viewModelScope,
             filas = consultoriosDeLaPestania,
@@ -216,16 +222,57 @@ class AdminViewModel(
             guardarEstilo = e::guardarEstilo,
             subirIcono = e::subirIcono,
             quitarIcono = e::quitarIcono,
+            guardarDatos = edicion::guardarDatos,
             avisar = { texto, esError ->
                 if (esError && texto.startsWith("Sin conexión")) _conexionConTurnos.value = false
                 if (esError) avisarError(texto) else avisar(texto)
             },
             cambiosSinGuardar = cambiosSinGuardar,
+            enCursoExterno = edicion.enCurso,
         )
+    }
+
+    /**
+     * Spec 010, cambio del 2026-12-28 (T19): el formulario del alta con ícono y colores, en tres pasos por [edicion]. Si falla el
+     * estilo o el ícono, abre el editor con eso (RF-65). Null sin editor (ahí sigue el alta de la 007, `PanelConsultorios`).
+     */
+    val formularioDeAlta: FormularioDeAlta? = if (panelEstilo == null || edicion == null) null else FormularioDeAlta(
+        scope = viewModelScope,
+        consultorios = consultoriosDeLaPestania,
+        elegibles = { admin.observarConsultoriosElegibles().first() },
+        conexion = conexionConTurnos,
+        agregar = edicion::agregar,
+        agregandoExterno = edicion.agregando,
+        abrirConPendiente = panelEstilo::abrirConPendiente,
+        avisar = { texto, esError -> if (esError) avisarError(texto) else avisar(texto) },
+        // 007 RF-37: tras un duplicado de turnos, la lista se vuelve a traer (lo mismo que hacía `PanelConsultorios`).
+        actualizar = ::traerCatalogosDelAdministrador,
+        cambiosSinGuardar = cambiosSinGuardar,
+    )
+
+    /** Spec 010 (RF-15, RF-64c): antes de salir de la solapa «Consultorios», pregunta por el editor y por el alta. */
+    fun antesDeSalirDeConsultorios(seguir: () -> Unit) {
+        val cambios = cambiosSinGuardar
+        val panel = panelEstilo
+        when {
+            cambios != null -> cambios.antesDeSalir(seguir)
+            panel != null -> panel.antesDe(seguir)
+            else -> seguir()
+        }
+    }
+
+    /**
+     * Spec 010 (RF-56c): «Desactivar»/«Activar» de un consultorio pasa antes por el editor: si es el abierto y tiene cambios sin
+     * guardar, pregunta; con un guardado en curso no deja. Después sigue la confirmación de la 007 (`PanelConsultorios`).
+     */
+    fun pedirCambioConsultorio(c: Consultorio) {
+        val panel = panelEstilo ?: return panelConsultorios.pedirCambio(c)
+        if (!panel.antesDeCambiarActivo(c.id) { panelConsultorios.pedirCambio(c) }) avisarError(avisoEsperarElGuardado(c.nombre))
     }
 
     override fun onCleared() {
         panelEstilo?.soltar()
+        formularioDeAlta?.soltar()
         super.onCleared()
     }
 

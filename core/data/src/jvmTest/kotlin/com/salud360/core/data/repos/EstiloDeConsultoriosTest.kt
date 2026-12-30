@@ -5,7 +5,7 @@ import com.salud360.core.data.consultorio.CampoDelEstilo
 import com.salud360.core.data.consultorio.EstiloInformado
 import com.salud360.core.data.consultorio.MotivoDeIcono
 import com.salud360.core.data.consultorio.TipoDeLetra
-import com.salud360.core.data.consultorio.VALORES_POR_DEFECTO_DEL_FORMULARIO
+import com.salud360.core.data.consultorio.COLORES_INICIALES_DE_LA_APP
 import com.salud360.core.data.consultorio.cuerpoParaGuardar
 import com.salud360.core.data.files.ArchivoStore
 import com.salud360.core.data.lista
@@ -325,7 +325,7 @@ class EstiloDeConsultoriosTest {
             val antes = e.db.consultorio(5)
             // Turnos devuelve lo que guardó (normalizado): eso es lo que queda, no lo que se mandó.
             t.json("PUT", "consultorios/5/estilo", 200, """{"ok":true,"consultorio":${fila(5, foto = "otro_nombre.png", config = estiloCompletoJson)}}""")
-            val valores = VALORES_POR_DEFECTO_DEL_FORMULARIO.copy(primario = "1A1A1A")
+            val valores = COLORES_INICIALES_DE_LA_APP.copy(primario = "1A1A1A")
 
             val aviso = e.estilos.guardarEstilo(TobbIds.consultorio(5), valores).await()
 
@@ -372,17 +372,17 @@ class EstiloDeConsultoriosTest {
             )
             for ((respuesta, texto) in casos) {
                 t.json("PUT", "consultorios/5/estilo", respuesta.first, respuesta.second)
-                val aviso = e.estilos.guardarEstilo(TobbIds.consultorio(5), VALORES_POR_DEFECTO_DEL_FORMULARIO).await()
+                val aviso = e.estilos.guardarEstilo(TobbIds.consultorio(5), COLORES_INICIALES_DE_LA_APP).await()
                 assertFalse(aviso.ok)
                 assertEquals(texto, aviso.texto)
                 assertEquals(antes, e.db.consultorio(5), "no da el estilo por guardado: $texto")
             }
-            val campo = e.estilos.guardarEstilo(TobbIds.consultorio(5), VALORES_POR_DEFECTO_DEL_FORMULARIO).await()
+            val campo = e.estilos.guardarEstilo(TobbIds.consultorio(5), COLORES_INICIALES_DE_LA_APP).await()
             assertEquals(null, campo.campo, "el 500 no trae campo")
         }
         val sinRed = escena(urlSinServidor())
         sinRed.db.sembrar(5)
-        val aviso = sinRed.estilos.guardarEstilo(TobbIds.consultorio(5), VALORES_POR_DEFECTO_DEL_FORMULARIO).await()
+        val aviso = sinRed.estilos.guardarEstilo(TobbIds.consultorio(5), COLORES_INICIALES_DE_LA_APP).await()
         assertEquals("Sin conexión con turnos: no se cambió nada", aviso.texto)
     }
 
@@ -392,7 +392,7 @@ class EstiloDeConsultoriosTest {
             val e = escena(t.url)
             e.db.sembrar(5)
             t.json("PUT", "consultorios/5/estilo", 422, """{"ok":false,"mensaje":"x","codigo":"datos_invalidos","campo":"color_terciario"}""")
-            assertEquals(CampoDelEstilo.COLOR_TERCIARIO, e.estilos.guardarEstilo(TobbIds.consultorio(5), VALORES_POR_DEFECTO_DEL_FORMULARIO).await().campo)
+            assertEquals(CampoDelEstilo.COLOR_TERCIARIO, e.estilos.guardarEstilo(TobbIds.consultorio(5), COLORES_INICIALES_DE_LA_APP).await().campo)
         }
     }
 
@@ -480,7 +480,7 @@ class EstiloDeConsultoriosTest {
             val aviso = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(10_000) { e.estilos.avisos.first() } }
 
             val pantalla = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            pantalla.launch { e.estilos.guardarEstilo(TobbIds.consultorio(5), VALORES_POR_DEFECTO_DEL_FORMULARIO).await() }
+            pantalla.launch { e.estilos.guardarEstilo(TobbIds.consultorio(5), COLORES_INICIALES_DE_LA_APP).await() }
             assertTrue(llego.await(5, TimeUnit.SECONDS))
             pantalla.cancel()
             seguir.countDown()
@@ -526,6 +526,50 @@ class EstiloDeConsultoriosTest {
             e.estilos.refrescarParaElTema(sesion(Rol.SECRETARIA, consultorios = listOf(TobbIds.consultorio(6))))
             assertEquals(1, t.pedidosA("GET", "consultorios/6/icono").size, "secretaria con un solo consultorio")
             e.db.nadaDirty()
+        }
+    }
+
+    // ---------- RF-61f (cambio del 2026-12-28): el refresco del tema también trae nombre, dirección y teléfono ----------
+
+    @Test
+    fun el_refresco_del_tema_actualiza_los_datos_de_los_conocidos_sin_crear_ni_cambiar_el_estado() = runBlocking {
+        TurnosFalso().use { t ->
+            val e = escena(t.url)
+            e.db.sembrar(5) { copy(nombre = "Nombre viejo", direccion = "Dirección vieja", telefono = "999", activo = false) }
+            e.db.sembrar(6) { copy(nombre = "Seis viejo", direccion = "Calle seis", telefono = "66") }
+            // El 5 con datos nuevos; el 6 sin nombre ni dirección ni teléfono (no se pisa con vacíos); el 7 no está en el dispositivo.
+            t.json(
+                "GET", "catalogos", 200,
+                """{"ok":true,"medicos":[],"especialidades":[],"obras_sociales":[],"consultorios":[""" +
+                    """{"id":5,"nombre":"Consultorio Editado","direccion":"Calle Editada 456","telefono":0,"foto":null,"config":null},""" +
+                    """{"id":6,"nombre":"  ","direccion":null,"config":null},""" +
+                    """{"id":7,"nombre":"Desconocido","direccion":"Otra","telefono":"7","config":null}]}""",
+            )
+
+            e.estilos.refrescarParaElTema(sesion(Rol.MEDICO, principal = TobbIds.consultorio(5)))
+
+            val c5 = e.db.consultorio(5)
+            assertEquals(listOf("Consultorio Editado", "Calle Editada 456", "0"), listOf(c5.nombre, c5.direccion, c5.telefono))
+            assertFalse(c5.activo, "el estado no cambia (regla de la 007)")
+            val c6 = e.db.consultorio(6)
+            assertEquals(listOf("Seis viejo", "Calle seis", "66"), listOf(c6.nombre, c6.direccion, c6.telefono), "sin pisar con vacíos")
+            assertNull(e.db.turnosQueries.consultorioPorId(TobbIds.consultorio(7)).uno { it.toModel() }, "no crea desconocidos")
+            e.db.nadaDirty()
+
+            val tema = TemaDelConsultorio(e.db, Almacen()).temaDe(sesion(Rol.MEDICO, principal = TobbIds.consultorio(5))).first()
+            assertEquals("Consultorio Editado", tema?.cabecera?.titulo, "RF-24 con el nombre nuevo")
+        }
+    }
+
+    @Test
+    fun el_administrador_no_trae_los_datos_por_el_refresco_del_tema() = runBlocking {
+        TurnosFalso().use { t ->
+            val e = escena(t.url)
+            e.db.sembrar(5) { copy(nombre = "Nombre viejo") }
+            t.json("GET", "catalogos", 200, catalogos)
+            e.estilos.refrescarParaElTema(sesion(Rol.ADMIN))
+            assertEquals("Nombre viejo", e.db.consultorio(5).nombre)
+            assertEquals(0, t.pedidos.size)
         }
     }
 

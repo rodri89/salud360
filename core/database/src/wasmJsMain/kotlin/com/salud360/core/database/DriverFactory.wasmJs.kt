@@ -13,9 +13,15 @@ import org.w3c.dom.Worker
  * Al arrancar, si la base guardada es de una versión anterior se aplican las migraciones de la carpeta
  * `migrations`, igual que en Android e iOS, para no perder lo cargado en el navegador. Solo si no es posible
  * —base de una versión más nueva, o migración que falla— se descarta y se vuelve a crear el esquema.
+ *
+ * Las transacciones van en fila ([TransaccionesEnFila]): el driver de la web guarda una sola transacción en curso, y dos
+ * a la vez (por ejemplo, refrescar el día y la semana de la agenda después de asignar un turno) dejaban de avisar los
+ * cambios a las listas hasta volver a abrir la pantalla.
  */
 actual class DriverFactory {
-    actual suspend fun createDriver(): SqlDriver {
+    actual suspend fun createDriver(): SqlDriver = TransaccionesEnFila(abrir())
+
+    private suspend fun abrir(): SqlDriver {
         val driver = WebWorkerDriver(Worker("sqljs-persistente.worker.js"))
         val esquema = Salud360Db.Schema
         val version = esquema.version

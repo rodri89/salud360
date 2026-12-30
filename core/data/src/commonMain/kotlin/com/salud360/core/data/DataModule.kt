@@ -39,6 +39,7 @@ import com.salud360.core.data.repos.OdontologiaBackend
 import com.salud360.core.data.repos.OdontologiaRepository
 import com.salud360.core.data.repos.PacientesHcRepository
 import com.salud360.core.data.repos.EleccionDeFicha
+import com.salud360.core.data.repos.EdicionDeConsultorios
 import com.salud360.core.data.repos.EstiloDeConsultorios
 import com.salud360.core.data.repos.TemaDelConsultorio
 import com.salud360.core.data.repos.PacientesEnUso
@@ -292,6 +293,9 @@ fun dataModule(db: Salud360Db, config: AppConfig, nombresHc: Map<String, String>
     // Spec 010: el estilo y el ícono de los consultorios (copia de lo que informa turnos), con los íconos en el `ArchivoStore`
     // que aporta cada plataforma y el turnos actual como origen (si cambia, se borra todo).
     single { EstiloDeConsultorios(get(), get(), get<ArchivoStore>(), get<Settings>().comoAlmacenDeTexto(), config.turnosUrl) }
+    // Spec 010, cambio del 2026-12-28 (T17): guardar los datos de un consultorio y el alta en tres pasos (datos, estilo e
+    // ícono), en su propio scope. Necesita `EstiloDeConsultorios`, así que quien lo pide lo hace solo si hay `ArchivoStore`.
+    single { EdicionDeConsultorios(get(), get(), get()) }
     // Spec 010 (T9, RF-15): el guardián de cambios sin guardar del editor de estilo, que consulta el menú antes de salir.
     single { com.salud360.core.data.admin.CambiosSinGuardar() }
     // Spec 010 (T8): el tema de la sesión (consultorio del tema y último aplicado por usuario, en Settings).

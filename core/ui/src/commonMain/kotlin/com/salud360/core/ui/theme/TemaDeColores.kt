@@ -76,6 +76,36 @@ fun esquemaDeColores(oscuro: Boolean, tema: TemaDeColores?): ColorScheme {
     )
 }
 
+/** El mínimo de WCAG para texto (el mismo de RF-10). */
+private const val CONTRASTE_MINIMO_TEXTO = 4.5f
+
+/**
+ * Spec 010, cambio del 2026-12-30 (decisión del usuario tras probar contra producción; RF-22): el color con que la app escribe
+ * «en secundario» sobre el fondo de la pantalla (links, flechas, «Guardando…»). En modo claro con tema: el secundario del
+ * consultorio si llega a 4,5:1 contra el fondo y la superficie; si no, su primario si llega; si tampoco, el secundario de la
+ * app. En modo oscuro o sin tema, el secundario del esquema, como siempre. Los botones con relleno no cambian (su texto ya va
+ * en blanco o negro). Usa [contraste] (WCAG, `ColoresCelda.kt`).
+ */
+fun acentoDeTextoDe(oscuro: Boolean, tema: TemaDeColores?): Color {
+    val esquema = esquemaDeColores(oscuro, tema)
+    if (temaVisible(oscuro, tema) == null) return esquema.secondary
+    val fondos = listOf(esquema.background, esquema.surface)
+    fun seLee(color: Color) = fondos.all { contraste(color, it) >= CONTRASTE_MINIMO_TEXTO }
+    return when {
+        seLee(esquema.secondary) -> esquema.secondary
+        tema?.primario != null && seLee(tema.primario) -> tema.primario
+        else -> LightColors.secondary
+    }
+}
+
+/** El color de [acentoDeTextoDe] que está a la vista; null fuera de `Salud360Theme` (va el secundario del esquema). */
+val LocalAcentoDeTexto = staticCompositionLocalOf<Color?> { null }
+
+/** El color de texto o ícono «en secundario» sobre el fondo de la pantalla, legible (ver [acentoDeTextoDe]). */
+@Composable
+@ReadOnlyComposable
+fun colorDeTextoAcento(): Color = LocalAcentoDeTexto.current ?: MaterialTheme.colorScheme.secondary
+
 /** El pincel de marca: el primario del consultorio en modo claro; si no, el degradado de siempre. */
 fun marcaDe(oscuro: Boolean, tema: TemaDeColores?): Brush =
     tema?.primario?.takeIf { !oscuro }?.let { SolidColor(it) } ?: Salud360Colors.BrandGradient

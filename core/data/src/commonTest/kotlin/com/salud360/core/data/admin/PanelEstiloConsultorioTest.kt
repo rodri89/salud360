@@ -1,13 +1,18 @@
 package com.salud360.core.data.admin
 
+import com.salud360.core.data.consultorio.CampoDeDatos
 import com.salud360.core.data.consultorio.CampoDelEstilo
+import com.salud360.core.data.consultorio.DatosNormalizados
+import com.salud360.core.data.consultorio.LEYENDA_CAMBIO_DE_NOMBRE_O_DIRECCION
+import com.salud360.core.data.consultorio.LEYENDA_SIN_TELEFONO
 import com.salud360.core.data.consultorio.MotivoDeIcono
 import com.salud360.core.data.consultorio.TEXTO_COLOR_INVALIDO
 import com.salud360.core.data.consultorio.TipoDeLetra
-import com.salud360.core.data.consultorio.VALORES_POR_DEFECTO_DEL_FORMULARIO
+import com.salud360.core.data.consultorio.COLORES_INICIALES_DE_LA_APP
 import com.salud360.core.data.consultorio.ValoresDelEstilo
 import com.salud360.core.data.repos.AccionDeEstilo
 import com.salud360.core.data.repos.AvisoDeEstilo
+import com.salud360.core.data.repos.ImagenDelAlta
 import com.salud360.core.model.Id
 import com.salud360.core.model.TobbIds
 import com.salud360.core.model.turnos.Consultorio
@@ -49,6 +54,9 @@ class PanelEstiloConsultorioTest {
         val estilos = mutableListOf<Pair<Id, ValoresDelEstilo?>>()
         val subidas = mutableListOf<Pair<Id, String>>()
         val quitados = mutableListOf<Id>()
+        val datos = mutableListOf<Pair<Id, DatosNormalizados>>()
+        /** `EdicionDeConsultorios.enCurso`: datos guardándose o los pasos 2 y 3 de un alta (T17). */
+        val externo = MutableStateFlow<Set<Id>>(emptySet())
         var respuesta = CompletableDeferred<AvisoDeEstilo>()
         val mostrados = mutableListOf<Pair<String, Boolean>>()
         /** El panel está en pantalla (T11): sus avisos los muestra él. */
@@ -69,6 +77,8 @@ class PanelEstiloConsultorioTest {
         guardarEstilo = { id, v -> t.estilos += id to v; t.respuesta },
         subirIcono = { id, nombre, _ -> t.subidas += id to nombre; t.respuesta },
         quitarIcono = { id -> t.quitados += id; t.respuesta },
+        guardarDatos = { id, d -> t.datos += id to d; t.respuesta },
+        enCursoExterno = t.externo,
         avisar = { texto, error -> t.mostrados += texto to error },
         cambiosSinGuardar = t.cambios,
     )
@@ -99,8 +109,10 @@ class PanelEstiloConsultorioTest {
     @Test
     fun sin_estilo_propio_y_a_medias() = runTest {
         val (t, p) = abierto(sinEstilo, id = id6)
-        assertEquals(VALORES_POR_DEFECTO_DEL_FORMULARIO, p.estado.value!!.valores)
-        assertEquals("Sin estilo propio (estilo por defecto)", p.estado.value!!.leyenda)
+        // Cambiado a propósito (spec 010, cambio del 2026-12-28, RF-61c): arranca con los colores de la app y la leyenda nueva.
+        assertEquals(COLORES_INICIALES_DE_LA_APP, p.estado.value!!.valores)
+        assertEquals("Sin estilo propio: la web de turnos usa los colores del sitio y la app, los suyos. Estos son los colores de la app como punto de partida.", p.estado.value!!.leyenda)
+        assertFalse(p.estado.value!!.hayCambiosSinGuardar, "RF-61c: abrirlo no cuenta como cambio")
         assertEquals(EstadoDelIcono.SinIcono, p.estado.value!!.icono)
 
         t.filas.value = listOf(sinEstilo.copy(estiloEstado = Consultorio.ESTILO_PROPIO, colorPrimario = "#123456"))
@@ -133,7 +145,8 @@ class PanelEstiloConsultorioTest {
     fun inactivo_no_edita() = runTest {
         val (t, p) = abierto(conEstilo.copy(activo = false))
         val e = p.estado.value!!
-        assertEquals("Inactivo: activalo para cambiar el estilo o el ícono", e.leyendaInactivo)
+        // Cambiado a propósito (spec 010, cambio del 2026-12-28, RF-61): el texto suma los datos.
+        assertEquals("Inactivo: activalo para cambiar sus datos, el estilo o el ícono", e.leyendaInactivo)
         assertEquals(listOf(false, false, false, false, false), listOf(e.puedeEditar, e.puedeGuardar, e.puedeVolverAlDefecto, e.puedeSubir, e.puedeQuitar))
         p.cambiarColor(CampoDelEstilo.COLOR_PRIMARIO, "#000000")
         p.elegirImagen("a.png", png, sePudoAbrir = true)
@@ -285,7 +298,7 @@ class PanelEstiloConsultorioTest {
         assertEquals(id5, p.estado.value!!.consultorio.id)
         p.abrir(id6)
         runCurrent()
-        assertEquals(VALORES_POR_DEFECTO_DEL_FORMULARIO, p.estado.value!!.valores, "lo descartado no vuelve")
+        assertEquals(COLORES_INICIALES_DE_LA_APP, p.estado.value!!.valores, "lo descartado no vuelve")
     }
 
     @Test
@@ -453,5 +466,234 @@ class PanelEstiloConsultorioTest {
         val cambios = CambiosSinGuardar()
         assertFalse(cambios.panelEnPantalla.value)
         assertTrue(cambios.avisoParaLaApp(AvisoDeEstilo(id5, AccionDeEstilo.QUITAR_ICONO, false, "x")))
+    }
+
+    // ---------- T18: el editor del consultorio completo (RF-56 a RF-61e, RF-65) ----------
+
+    private val conDatos = conEstilo.copy(direccion = "Calle Inventada 1", telefono = "2914550000")
+
+    @Test
+    fun el_titulo_dice_editar_o_ver_y_un_inactivo_queda_todo_en_solo_lectura() = runTest {
+        val (t, p) = abierto(conDatos)
+        assertEquals("Editar «Dique Inventado 433»", p.estado.value!!.titulo)
+        assertFalse(p.estado.value!!.soloLectura)
+        assertEquals(listOf("Dique Inventado 433", "Calle Inventada 1", "2914550000"), p.estado.value!!.let { listOf(it.nombre, it.direccion, it.telefono) })
+        assertTrue(p.estado.value!!.puedeEditarDatos)
+
+        // RF-56c: con la respuesta de turnos a «Desactivar», el editor pasa a «Ver».
+        t.filas.value = listOf(conDatos.copy(activo = false))
+        runCurrent()
+        val e = p.estado.value!!
+        assertEquals("Ver «Dique Inventado 433»", e.titulo)
+        assertTrue(e.soloLectura)
+        assertEquals(listOf(false, false, false, false, false, false, false), listOf(e.puedeEditarDatos, e.puedeGuardarDatos, e.puedeEditar, e.puedeGuardar, e.puedeVolverAlDefecto, e.puedeSubir, e.puedeQuitar))
+        p.cambiarDatos(CampoDeDatos.NOMBRE, "Otro Inventado")
+        p.restablecerColores()
+        p.guardarDatos()
+        runCurrent()
+        assertEquals("Dique Inventado 433", p.estado.value!!.nombre)
+        assertEquals("#111111", p.estado.value!!.valores.primario)
+        assertFalse(p.estado.value!!.hayCambiosSinGuardar)
+        assertTrue(t.datos.isEmpty())
+        assertTrue(e.leyendasDeDatos.isEmpty(), "en solo lectura no hay leyendas de edición")
+
+        t.filas.value = listOf(conDatos)
+        runCurrent()
+        assertEquals("Editar «Dique Inventado 433»", p.estado.value!!.titulo, "al activarlo vuelve a «Editar»")
+    }
+
+    @Test
+    fun sin_conexion_los_datos_quedan_en_solo_lectura() = runTest {
+        val (t, p) = abierto(conDatos)
+        t.conexion.value = false
+        runCurrent()
+        p.cambiarDatos(CampoDeDatos.DIRECCION, "Calle Inventada 2")
+        p.guardarDatos()
+        runCurrent()
+        assertFalse(p.estado.value!!.puedeEditarDatos)
+        assertFalse(p.estado.value!!.puedeGuardarDatos)
+        assertEquals("Calle Inventada 1", p.estado.value!!.direccion)
+        assertTrue(t.datos.isEmpty())
+    }
+
+    @Test
+    fun guardar_datos_queda_deshabilitado_sin_cambios_y_con_solo_espacios_de_mas() = runTest {
+        val (_, p) = abierto(conDatos)
+        assertFalse(p.estado.value!!.puedeGuardarDatos, "RF-57b: sin cambios")
+        p.cambiarDatos(CampoDeDatos.NOMBRE, "  Dique   Inventado 433 ")
+        p.cambiarDatos(CampoDeDatos.TELEFONO, "0291 455-0000")
+        runCurrent()
+        assertFalse(p.estado.value!!.puedeGuardarDatos, "recortar espacios o quitar separadores no es un cambio")
+        assertFalse(p.estado.value!!.hayCambiosSinGuardar)
+        assertEquals("  Dique   Inventado 433 ", p.estado.value!!.nombre, "conserva lo escrito")
+        assertTrue(p.estado.value!!.leyendasDeDatos.isEmpty())
+
+        p.cambiarDatos(CampoDeDatos.NOMBRE, "Dique Editado")
+        runCurrent()
+        assertTrue(p.estado.value!!.puedeGuardarDatos)
+        assertEquals(listOf(LEYENDA_CAMBIO_DE_NOMBRE_O_DIRECCION), p.estado.value!!.leyendasDeDatos, "RF-61b")
+    }
+
+    @Test
+    fun el_telefono_vacio_se_permite_y_se_manda_como_cero() = runTest {
+        val (t, p) = abierto(conDatos)
+        p.cambiarDatos(CampoDeDatos.TELEFONO, "")
+        runCurrent()
+        assertTrue(p.estado.value!!.puedeGuardarDatos)
+        assertEquals(listOf(LEYENDA_SIN_TELEFONO), p.estado.value!!.leyendasDeDatos)
+        p.guardarDatos()
+        runCurrent()
+        assertEquals(listOf(id5 to DatosNormalizados("Dique Inventado 433", "Calle Inventada 1", "0")), t.datos)
+    }
+
+    @Test
+    fun un_dato_invalido_se_marca_en_su_campo_y_no_deja_guardar() = runTest {
+        val (t, p) = abierto(conDatos)
+        p.cambiarDatos(CampoDeDatos.NOMBRE, "   ")
+        p.cambiarDatos(CampoDeDatos.TELEFONO, "291-abc")
+        runCurrent()
+        assertEquals(setOf(CampoDeDatos.NOMBRE, CampoDeDatos.TELEFONO), p.estado.value!!.erroresDeDatos.keys)
+        assertEquals("Falta el nombre del consultorio", p.estado.value!!.erroresDeDatos[CampoDeDatos.NOMBRE])
+        assertFalse(p.estado.value!!.puedeGuardarDatos)
+        assertTrue(p.estado.value!!.hayCambiosSinGuardar, "lo escrito cuenta como cambio aunque no sea válido")
+        p.guardarDatos()
+        runCurrent()
+        assertTrue(t.datos.isEmpty())
+    }
+
+    @Test
+    fun los_datos_cuentan_para_cambios_sin_guardar_y_para_guardando() = runTest {
+        val (t, p) = abierto(conDatos)
+        p.cambiarDatos(CampoDeDatos.DIRECCION, "Calle Inventada 2")
+        runCurrent()
+        assertTrue(p.estado.value!!.hayCambiosSinGuardar)
+        var salio = false
+        t.cambios.antesDeSalir { salio = true }
+        assertEquals("Hay cambios sin guardar en «Dique Inventado 433». ¿Descartarlos?", p.pregunta.value?.texto)
+        p.cancelar()
+        assertFalse(salio)
+
+        p.guardarDatos()
+        runCurrent()
+        assertEquals(listOf(id5 to DatosNormalizados("Dique Inventado 433", "Calle Inventada 2", "2914550000")), t.datos)
+        val e = p.estado.value!!
+        assertTrue(e.guardando)
+        assertTrue(e.guardandoDatos)
+        assertFalse(e.puedeEditarDatos)
+        assertEquals(setOf(id5), p.enCurso.value)
+        p.guardarDatos(); p.guardar(); p.pedirQuitarIcono()
+        runCurrent()
+        assertEquals(1, t.datos.size, "RF-14: un guardado por vez")
+        assertTrue(t.estilos.isEmpty())
+        assertNull(p.pregunta.value)
+        assertFalse(p.estado.value!!.hayCambiosSinGuardar, "lo que se está guardando no es un cambio sin guardar")
+
+        t.filas.value = listOf(conDatos.copy(direccion = "Calle Inventada 2"))
+        t.responder(AvisoDeEstilo(id5, AccionDeEstilo.GUARDAR_DATOS, true, "Datos de «Dique Inventado 433» guardados en turnos."))
+        runCurrent()
+        assertEquals("Datos de «Dique Inventado 433» guardados en turnos." to false, t.mostrados.single())
+        assertEquals(emptySet(), p.enCurso.value)
+        assertFalse(p.estado.value!!.guardandoDatos)
+        assertFalse(p.estado.value!!.hayCambiosSinGuardar)
+        assertFalse(p.estado.value!!.puedeGuardarDatos, "muestra lo que devolvió turnos")
+    }
+
+    @Test
+    fun un_rechazo_de_los_datos_conserva_lo_escrito_y_marca_el_campo_de_turnos() = runTest {
+        val (t, p) = abierto(conDatos)
+        p.cambiarDatos(CampoDeDatos.TELEFONO, "29145500001")
+        p.guardarDatos()
+        runCurrent()
+        val texto = "Turnos no aceptó el teléfono: El teléfono tiene que tener solo números (hasta 15)."
+        t.responder(AvisoDeEstilo(id5, AccionDeEstilo.GUARDAR_DATOS, false, texto, campoDeDatos = CampoDeDatos.TELEFONO))
+        runCurrent()
+        assertEquals(texto to true, t.mostrados.single())
+        assertEquals("29145500001", p.estado.value!!.telefono, "RF-59: conserva lo escrito")
+        assertEquals(mapOf(CampoDeDatos.TELEFONO to texto), p.estado.value!!.erroresDeDatos)
+        assertTrue(p.estado.value!!.puedeGuardarDatos, "deja reintentar")
+        assertTrue(p.estado.value!!.hayCambiosSinGuardar)
+
+        p.cambiarDatos(CampoDeDatos.TELEFONO, "2914550002")
+        runCurrent()
+        assertEquals(emptyMap(), p.estado.value!!.erroresDeDatos, "al cambiar el campo se va la marca de turnos")
+    }
+
+    @Test
+    fun restablecer_los_colores_de_la_app_no_pide_nada_a_turnos() = runTest {
+        val (t, p) = abierto(conDatos)
+        p.restablecerColores()
+        runCurrent()
+        assertEquals(COLORES_INICIALES_DE_LA_APP, p.estado.value!!.valores)
+        assertTrue(p.estado.value!!.hayCambiosSinGuardar, "queda para «Guardar estilo»")
+        assertNull(p.pregunta.value, "no pregunta (no es «Volver al estilo por defecto»)")
+        assertTrue(t.estilos.isEmpty() && t.datos.isEmpty())
+
+        val (_, sin) = abierto(sinEstilo, id = id6)
+        sin.restablecerColores()
+        runCurrent()
+        assertFalse(sin.estado.value!!.hayCambiosSinGuardar, "sin estilo propio ya arranca con esos colores (RF-61c)")
+    }
+
+    @Test
+    fun abrir_con_lo_pendiente_del_alta_lo_deja_como_cambio_sin_guardar() = runTest {
+        val (t, p) = abierto(conDatos, sinEstilo)
+        val estilo = COLORES_INICIALES_DE_LA_APP.copy(primario = "#7b1fa2")
+        p.abrirConPendiente(id6, estilo, ImagenDelAlta("logo.png", png))
+        runCurrent()
+        val e = p.estado.value!!
+        assertEquals(id6, e.consultorio.id)
+        assertEquals(estilo, e.valores)
+        assertEquals("logo.png", e.imagen?.nombre)
+        assertTrue(e.imagen!!.valida)
+        assertTrue(e.hayCambiosSinGuardar)
+        assertTrue(e.puedeGuardar && e.puedeSubir, "RF-65: se reintenta con «Guardar estilo» y «Subir ícono»")
+        assertTrue(t.estilos.isEmpty() && t.subidas.isEmpty(), "no se manda solo")
+
+        // Solo la imagen: el estilo queda como lo tiene turnos.
+        p.abrirConPendiente(id5, null, ImagenDelAlta("otro.png", png))
+        assertEquals(PreguntaDelEstilo("Hay cambios sin guardar en «Rincón Inventado 615». ¿Descartarlos?", "Descartar", "Seguir editando"), p.pregunta.value)
+        p.confirmar()
+        runCurrent()
+        assertEquals(id5, p.estado.value!!.consultorio.id)
+        assertEquals("#111111", p.estado.value!!.valores.primario)
+        assertEquals("otro.png", p.estado.value!!.imagen?.nombre)
+    }
+
+    @Test
+    fun cambiar_el_activo_con_cambios_pregunta_primero_y_con_un_guardado_en_curso_no_deja() = runTest {
+        val (t, p) = abierto(conDatos, sinEstilo)
+        var siguio = 0
+        assertTrue(p.antesDeCambiarActivo(id5) { siguio++ })
+        assertEquals(1, siguio, "sin cambios sigue directo")
+
+        p.cambiarDatos(CampoDeDatos.NOMBRE, "Dique Editado")
+        assertTrue(p.antesDeCambiarActivo(id6) { siguio++ })
+        assertEquals(2, siguio, "otro consultorio, no el abierto: sigue")
+        assertTrue(p.antesDeCambiarActivo(id5) { siguio++ })
+        assertEquals(PreguntaDelEstilo("Hay cambios sin guardar en «Dique Inventado 433». ¿Descartarlos?", "Descartar", "Seguir editando"), p.pregunta.value)
+        assertEquals(2, siguio)
+        p.cancelar()
+        assertEquals(2, siguio, "«Seguir editando» no sigue")
+        p.antesDeCambiarActivo(id5) { siguio++ }
+        p.confirmar()
+        runCurrent()
+        assertEquals(3, siguio, "con «Descartar» sigue con la confirmación de la 007")
+        assertEquals("Dique Inventado 433", p.estado.value!!.nombre, "se descartó")
+
+        p.cambiarColor(CampoDelEstilo.COLOR_PRIMARIO, "#222222")
+        p.guardar()
+        runCurrent()
+        assertFalse(p.antesDeCambiarActivo(id5) { siguio++ }, "RF-56c: con un guardado en curso no deja")
+        assertNull(p.pregunta.value)
+        t.responder(AvisoDeEstilo(id5, AccionDeEstilo.GUARDAR_ESTILO, true, "Estilo de «Dique Inventado 433» guardado en turnos."))
+        runCurrent()
+        assertTrue(p.antesDeCambiarActivo(id5) { siguio++ })
+        assertEquals(4, siguio)
+
+        t.externo.value = setOf(id6)
+        runCurrent()
+        assertFalse(p.antesDeCambiarActivo(id6) { siguio++ }, "los pasos 2 y 3 de un alta también son un guardado en curso")
+        assertEquals(setOf(id6), p.enCurso.value, "la fila nueva con «Guardando…»")
+        assertEquals(4, siguio)
     }
 }

@@ -632,8 +632,29 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
 
 ### Turnos (repo aparte, copia local)
 
-- [ ] **T14. [turnos] `PUT consultorios/{id}`: editar nombre, dirección y teléfono.** RF-57 a RF-60 (servidor), RF-61
+- [x] **T14. [turnos] `PUT consultorios/{id}`: editar nombre, dirección y teléfono.** RF-57 a RF-60 (servidor), RF-61
       (inactivo), turnos 7
+  - **Resultado (2026-12-29):** rama `feature/consultorio-editar-api` comprobada (limpia, sobre `0f6518b`).
+    `ConsultoriosReglas::validarEdicion` (teléfono vacío, nulo o ausente → `0`; con valor, solo dígitos y hasta 15, devuelto
+    como lo guarda la columna `bigint`, sin ceros adelante; error con `campo`), `::decidirEdicion` (duplicado solo contra
+    **otro** consultorio **activo**, misma normalización del alta), `::mismosDatos` y `MENSAJE_INACTIVO_AL_EDITAR`;
+    `ConsultoriosController@editar` (permiso → existe → activo → datos → duplicado; tabla bloqueada como el alta; con los
+    mismos datos no escribe) y `Route::put('consultorios/{id}', …)->where('id', '[0-9]+')`; sección nueva en
+    `md/API_SALUD360.md`. Tests primero: 24 casos nuevos en `Salud360ConsultoriosReglasTest` (rojo: 24 errores; verde:
+    `OK (64 tests, 133 assertions)`, los 40 existentes sin cambios). phpunit completo `OK (576 tests, 1213 assertions)`;
+    `php -l` limpio en los 4 archivos; `route:list` muestra `PUT api/salud360/consultorios/{id}`.
+  - curl con tokens de prueba de administrador y de médico, sobre el consultorio inventado 16 (activado un momento) y otro
+    inventado creado con `POST consultorios` (id 17) para el duplicado: 409 `consultorio_inactivo` (16 inactivo), 403
+    `sin_permiso` (médico), 404 `consultorio_no_encontrado` (999999) y 404 sin `codigo` (ruta inexistente); 200 con
+    nombre y dirección recortados y `0291-455 0000` → `2914550000`; 200 sin escribir con los mismos datos (`updated_at`
+    igual); teléfono vacío o ausente → `"0"`; 422 `datos_invalidos` con `campo` `nombre`, `direccion` (200 caracteres) y
+    `telefono` (`291-ABC`); 409 `duplicado` con el 17 activo y 200 con el 17 inactivo; `foto` y `config` del 16 sin
+    cambios.
+  - Limpieza: el 17 borrado y `AUTO_INCREMENT` vuelto a 17; la fila 16 vuelta a sus valores (inactivo, nombre, dirección,
+    teléfono y `updated_at` originales); tokens borrados. `CHECKSUM TABLE consultorios` (3641656497) y `salud360_tokens`
+    (1465342821), los conteos (16 y 31), el `AUTO_INCREMENT` (17) y la fila 16 quedaron idénticos a la foto de antes.
+  - **Desvío:** sin commit en turnos (el usuario pidió no commitear en esta corrida); el «Hecho cuando» pedía un commit
+    local. Los cambios quedan sin commitear en `feature/consultorio-editar-api`.
   - **Precondición:** el usuario ya creó `feature/consultorio-editar-api` desde `origin/main` en
     `/Applications/MAMP/htdocs/TurnosOnlineBB/TurnosImage`. Antes de tocar nada, se comprueba con
     `git branch --show-current` y `git status` (sin cambios ajenos mezclados). Si no está, se para y se avisa.
@@ -662,8 +683,30 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
 
 ### Salud 360 (este repo)
 
-- [ ] **T15. Reglas puras: datos normalizados del consultorio, colores iniciales de la app y estilo tocado.** RF-57b,
+- [x] **T15. Reglas puras: datos normalizados del consultorio, colores iniciales de la app y estilo tocado.** RF-57b,
       RF-61b, RF-61c, RF-61d, RF-63, RF-63b, RF-66b, definiciones nuevas
+  - **Resultado (2026-12-29, sin commit):** `consultorio/DatosDelConsultorio.kt` (nuevo): `DatosNormalizados`,
+    `normalizarDatos`, `telefonoNormalizado`, `mismosDatos(edicion, deTurnos)`, `validarDatosAlEditar` (con `CampoDeDatos` y
+    `DatosAlEditar`), `telefonoParaMostrar` / `telefonoDelListado` («Sin teléfono»), `leyendasDeDatos` (RF-61b) y
+    `avisoDeReactivacionPrevia` (RF-66b), con sus textos. `EstiloReglas.kt`: `COLORES_INICIALES_DE_LA_APP`, `estiloTocado`,
+    `valoresDelFormulario` completa con los colores iniciales y `LEYENDA_SIN_ESTILO_PROPIO` pasa al texto de RF-61c; se borró
+    `VALORES_POR_DEFECTO_DEL_FORMULARIO`. Tests primero (rojo por compilación): `DatosDelConsultorioTest` 8 y
+    `EstiloReglasTest` 30, en verde. `./gradlew :core:data:jvmTest :core:data:compileKotlinWasmJs
+    :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs -Pentorno=dev` → `BUILD SUCCESSFUL`, core:data 4146
+    sin fallas.
+  - **Tests que fijaban el punto de partida de la web, cambiados a propósito:**
+    - `EstiloReglasTest`: `valores_por_defecto_del_formulario_son_los_de_la_web` pasa a `los_colores_iniciales_de_la_app`;
+      `sin_estilo_propio_muestra_los_valores_por_defecto_con_la_leyenda` pasa a
+      `sin_estilo_propio_arranca_con_los_colores_de_la_app_y_la_leyenda_nueva`; `estilo_a_medias_…` completa el terciario
+      con `#009688` (antes `#85c1e9`); `sin_dato_…` arranca con los colores iniciales; `un_color_invalido_no_arma_cuerpo` usa
+      los colores iniciales; `los_valores_por_defecto_de_la_web_no_avisan…` arma los valores de la web en el propio test.
+    - `PanelEstiloConsultorioTest.sin_estilo_propio_y_a_medias`: colores iniciales, la leyenda de RF-61c y abrirlo no es un
+      cambio; `cambiar_de_consultorio_con_cambios_pregunta` espera los colores iniciales al volver.
+    - `EstiloDeConsultoriosTest`: usaba los valores de la web solo como valores válidos; pasa a los colores iniciales.
+  - Decisiones chicas: como `limpiar` de turnos (T14), los datos normalizados también juntan los espacios de más del medio
+    (la definición habla de los extremos); el tope de nombre y dirección es el de la 007 (255) y turnos aplica además el largo
+    real de sus columnas; los textos de los errores de nombre y dirección son de la app (la spec no los fija);
+    `avisoDeReactivacionPrevia` no avisa si además hay un activo con ese nombre (turnos respondería duplicado).
   - `core/data/.../consultorio/DatosDelConsultorio.kt` (nuevo, plan §14.4).
   - En `EstiloReglas.kt`: `COLORES_INICIALES_DE_LA_APP`, `estiloTocado`, `valoresDelFormulario` con los colores
     iniciales y la leyenda de RF-61c. Se borra `VALORES_POR_DEFECTO_DEL_FORMULARIO`.
@@ -675,8 +718,27 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
   - Los tests que fijaban el punto de partida de la web se actualizan a propósito, y se anotan acá cuáles.
   - Hecho cuando `./gradlew :core:data:jvmTest` está en verde y compila `:core:data:compileKotlinWasmJs`.
 
-- [ ] **T16. Datos: `editarConsultorio` en `AgendaTurnosOnline` y nombre, dirección y teléfono en el refresco del tema.**
+- [x] **T16. Datos: `editarConsultorio` en `AgendaTurnosOnline` y nombre, dirección y teléfono en el refresco del tema.**
       RF-57 a RF-60, RF-61f, RF-61g
+  - **Resultado (2026-12-29, sin commit):** `AgendaTurnosOnline.editarConsultorio(id, DatosNormalizados)` (`PUT
+    consultorios/{n}` con el DTO nuevo `TobbConsultorioDatosRequest`; con la respuesta, `guardarDeTurnos` +
+    `aplicarEstiloDe`; los rechazos y la falta de red se lanzan como `TobbException` sin cambiar nada). Consulta nueva
+    `guardarDatosConsultorio` en `Turnos.sq`, sin cambio de esquema. `EstiloDeConsultorios.refrescarParaElTema` suma
+    `aplicarDatosDelCatalogo`: nombre, dirección y teléfono de los consultorios del catálogo común que ya están en el
+    dispositivo, sin crear desconocidos, sin tocar `activo` y sin pisar con vacíos. `admin/CatalogoDeTurnos.kt` suma
+    `motivoAlEditarDatos` (texto y campo de cada rechazo) y `AVISO_TURNOS_SIN_EL_PEDIDO_DATOS` (RF-60).
+  - Tests primero (rojo por compilación): `AgendaTurnosOnlineEditarConsultorioTest` 5 (200 cambia la copia y conserva
+    estilo, ícono y estado; 403, 404, 409 inactivo, 409 duplicado, 422 con `campo`, 404 sin `codigo`, 500 y sin red lanzan
+    sin cambiar nada, cada uno con su texto; un consultorio que no es de turnos no se pide; `dirty = 0`) y
+    `EstiloDeConsultoriosTest` +2 (el refresco del tema de un médico actualiza los conocidos, no crea el desconocido, no
+    cambia `activo`, no pisa con vacíos y `TemaDelConsultorio` da el título nuevo; el administrador no refresca).
+    `./gradlew :core:data:jvmTest :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs
+    :composeApp:compileAndroidMain -Pentorno=dev` → `BUILD SUCCESSFUL`, core:data 4153 sin fallas.
+  - Decisiones chicas: el traductor de textos (`motivoAlEditarDatos`) queda en T16 por pedido del coordinador (el plan lo
+    ubicaba en `EdicionDeConsultorios`, T17, que lo va a reusar). Textos que la spec no fija: «Solo el administrador puede
+    editar consultorios», «Turnos no aceptó el nombre|la dirección|el teléfono|los datos: <mensaje de turnos>» y «Turnos
+    no pudo guardar los datos: <mensaje>»; inactivo usa el texto de RF-61 y duplicado el de RF-58 con el nombre que manda
+    turnos. El refresco no cambia `updated_at` de la fila.
   - `AgendaTurnosOnline.editarConsultorio(id, datos)` (`PUT consultorios/{n}`, DTO nuevo, `guardarDeTurnos` +
     `estilos?.aplicarDelCatalogo`).
   - Consulta `guardarDatosConsultorio` en `Turnos.sq`, **sin cambio de esquema**.
@@ -689,8 +751,32 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
       de los conocidos, no crea desconocidos, no cambia `activo`, y el administrador no refresca. `TemaDelConsultorio` da
       el título nuevo.
 
-- [ ] **T17. `EdicionDeConsultorios`: guardar los datos y el alta en tres pasos, en un scope propio.** RF-57 a RF-60,
+- [x] **T17. `EdicionDeConsultorios`: guardar los datos y el alta en tres pasos, en un scope propio.** RF-57 a RF-60,
       RF-64, RF-64b, RF-65, RF-66, RF-67
+  - **Resultado (2026-12-29, sin commit):** `repos/EdicionDeConsultorios.kt` (nuevo): `guardarDatos(id, DatosNormalizados)`
+    (`editarConsultorio` + `motivoAlEditarDatos`; aviso «Datos de «<nombre>» guardados en turnos.» con el nombre que
+    devolvió turnos, o el motivo con `campoDeDatos`), `agregar(AltaCompleta): Deferred<ResultadoDelAlta>?` (null con un alta
+    en curso), `agregando` y `enCurso`, en un scope propio con `SupervisorJob`. Tipos `AltaCompleta`, `ImagenDelAlta` y
+    `ResultadoDelAlta` (consultorio, reactivado, estilo e imagen pendientes, texto, ok). En `EstiloDeConsultorios`:
+    `publicar(aviso)`, `AccionDeEstilo.GUARDAR_DATOS` y `ALTA`, `AvisoDeEstilo.campoDeDatos` y el parámetro `publicar` en
+    `guardarEstilo` y `subirIcono`. El `when` de `PanelEstiloConsultorio.alRecibir` suma las dos acciones nuevas (sin
+    efecto hasta T18). Registro en `DataModule`.
+  - Tests: `EdicionDeConsultoriosTest` 14 (servidor falso que anota llegadas y respuestas): los tres pasos en orden, cada
+    uno después de la respuesta del anterior, con un solo aviso `ALTA`; sin estilo tocado (también `2C7B90`) no hay `PUT
+    …/estilo` y sin imagen no hay subida; falla del estilo → igual el ícono y el estilo pendiente; falla del ícono → la imagen
+    pendiente; turnos sin el pedido del estilo (no se intenta el ícono) o del ícono → texto de RF-51 sin nada pendiente; falla
+    del paso 1 (duplicado) y sin red → no hay pasos 2 ni 3; reactivado → aviso de RF-66 y reemplazo solo de lo que tenía, y
+    sin tocar nada conserva lo que tenía; el segundo toque no hace nada y el alta termina y avisa aunque se cancele el scope
+    de quien llamó; la fila nueva queda en `enCurso` hasta terminar los pasos 2 y 3; guardar los datos y sus rechazos (campo,
+    RF-60). El rojo se comprobó después de escribir la clase, sacándola un momento: no compila sin ella. `./gradlew
+    :core:data:jvmTest :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs :composeApp:compileAndroidMain
+    -Pentorno=dev` → `BUILD SUCCESSFUL`, core:data 4167 sin fallas; los tests viejos de `EstiloDeConsultoriosTest` (22) y
+    `PanelEstiloConsultorioTest` (21) siguen en verde.
+  - Decisiones chicas: textos armados en una línea con frases separadas por espacio. Con éxito: «Consultorio «X» agregado en
+    turnos.» (o la reactivación de RF-66) más los avisos de estilo e ícono de RF-11/RF-18 (en una reactivación, «Se reemplazó…»
+    si ya tenía). Con fallas: las frases de RF-65 primero (con la de reactivación delante si la hubo) y después lo que sí
+    salió. El RF-51 de un turnos viejo se detecta por el texto del aviso. No hizo falta tiempo virtual: los tests coordinan
+    con el servidor falso (`CountDownLatch`).
   - `repos/EdicionDeConsultorios.kt` (plan §14.5): `guardarDatos` y `agregar(AltaCompleta)` → `ResultadoDelAlta`.
   - `EstiloDeConsultorios.publicar(aviso)`, `AccionDeEstilo.GUARDAR_DATOS` y `ALTA`, y el parámetro `publicar` en
     `guardarEstilo` y `subirIcono`.
@@ -707,8 +793,33 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
     - los textos de los avisos de RF-57, RF-64, RF-65 y RF-66 son exactos.
   - Los tests viejos de `EstiloDeConsultoriosTest` siguen en verde.
 
-- [ ] **T18. Editor del consultorio completo en `PanelEstiloConsultorio`.** RF-56, RF-56b, RF-56c, RF-57b, RF-59, RF-61,
+- [x] **T18. Editor del consultorio completo en `PanelEstiloConsultorio`.** RF-56, RF-56b, RF-56c, RF-57b, RF-59, RF-61,
       RF-61b a RF-61e, RF-65 (reintento)
+  - **Resultado (2026-12-29, sin commit):** `PanelEstiloConsultorio` suma la parte de datos: `EstadoDelEditor` con `titulo`,
+    `soloLectura`, `nombre`/`direccion`/`telefono` (lo escrito o lo de turnos, el `0` vacío), `erroresDeDatos` (los locales y
+    el campo que marcó turnos al rechazar, hasta que se cambia), `leyendasDeDatos`, `puedeEditarDatos`, `puedeGuardarDatos` y
+    `guardandoDatos`; `hayCambiosSinGuardar` incluye los datos. Acciones `cambiarDatos`, `guardarDatos`, `restablecerColores`,
+    `abrirConPendiente(id, estilo?, ImagenDelAlta?)` y `antesDeCambiarActivo(id, seguir): Boolean`. Recibe `guardarDatos` y
+    `enCursoExterno` (`EdicionDeConsultorios.enCurso`: los pasos 2 y 3 del alta también son «Guardando…» y bloquean);
+    `enCurso` pasa a ser la unión. `TEXTO_INACTIVO_ESTILO` con el texto de RF-61. `AdminViewModel` recibe `edicion`
+    (`AdminModule`, solo con `ArchivoStore`), le pasa `guardarDatos` y `enCurso` al panel y suma `pedirCambioConsultorio`
+    (pasa por `antesDeCambiarActivo`; bloqueado → `avisoEsperarElGuardado`). En `ConsultoriosTab` el botón
+    «Desactivar»/«Activar» llama a `pedirCambioConsultorio` y queda deshabilitado con un guardado del editor en curso; el
+    resto de la pantalla es T21.
+  - Tests: `PanelEstiloConsultorioTest` 31 (21 + 10 nuevos, tiempo virtual): «Editar»/«Ver» y el paso a «Ver» con la
+    respuesta de desactivar; inactivo todo en solo lectura; sin conexión datos en solo lectura; «Guardar datos» deshabilitado
+    sin cambios y con solo espacios o separadores de más; teléfono vacío permitido (manda `0`, leyenda «Sin teléfono»); dato
+    inválido marcado en su campo; los datos cuentan para cambios sin guardar y para «guardando» (un guardado por vez); rechazo
+    con el campo de turnos y lo escrito conservado; «Restablecer los colores de la app» no pide nada (sin estilo propio no es
+    cambio); `abrirConPendiente` con estilo e imagen o solo imagen; activar/desactivar pregunta con cambios, sigue solo con
+    «Descartar» y no deja con un guardado en curso (también del alta). Actualizado a propósito: el texto de inactivo. El caso
+    «sin estilo propio abre con los colores iniciales y sin cambios» ya lo cubría `sin_estilo_propio_y_a_medias`. Rojo visto
+    antes de implementar (no compilaba). `./gradlew :core:data:jvmTest :features:admin:compileKotlinJvm
+    :composeApp:compileKotlinWasmJs :composeApp:compileAndroidMain -Pentorno=dev` → `BUILD SUCCESSFUL`, core:data 4177 sin
+    fallas.
+  - Decisiones chicas: los errores locales de los datos se muestran recién cuando se escribe algo (un consultorio de turnos
+    sin dirección no abre marcado); las leyendas de RF-61b solo en un activo con conexión; el texto de «esperá a que termine»
+    (`avisoEsperarElGuardado`) no está en la spec.
   - Datos en `EstadoDelEditor`, `titulo`, `soloLectura`, `puedeGuardarDatos`, `guardarDatos`, `restablecerColores`,
     `abrirConPendiente` y `antesDeCambiarActivo` (plan §14.6).
   - Hecho cuando:
@@ -725,8 +836,32 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
       - desactivar con cambios pregunta primero, y con un guardado en curso no deja;
     - compila `:features:admin:compileKotlinJvm`.
 
-- [ ] **T19. Formulario del alta con ícono y colores, guardia de salida y cableado en `AdminViewModel`.** RF-62, RF-63,
+- [x] **T19. Formulario del alta con ícono y colores, guardia de salida y cableado en `AdminViewModel`.** RF-62, RF-63,
       RF-63b, RF-64b, RF-64c, RF-65, RF-66b
+  - **Resultado (2026-12-29, sin commit):** `admin/FormularioDeAlta.kt` (nuevo): `EstadoDelAlta` (datos, aviso del teléfono,
+    `avisoDeReactivacionPrevia`, valores desde `COLORES_INICIALES_DE_LA_APP`, errores de color, contraste, `estiloTocado`,
+    imagen con su validación, `tieneAlgoCargado`, `agregando` —el propio o el de `EdicionDeConsultorios`— y `puedeAgregar`),
+    `cambiarDato`, `cambiarColor`, `cambiarTipoDeLetra`, `restablecerColores`, `elegirImagen(…, sePudoAbrir)`,
+    `descartarImagen`, `agregar()` (duplicado local de la 007, después `EdicionDeConsultorios.agregar`; vacía con el paso 1
+    hecho y, con estilo o imagen pendiente, llama a `abrirConPendiente`), y la pregunta de RF-64c (`antesDeSalir`,
+    `confirmar`, `cancelar`, `soltar`). `CambiosSinGuardar` pasa a un guardián por tipo (`EDITOR`, `ALTA`; uno nuevo del
+    mismo tipo reemplaza al viejo) y pregunta en ese orden por cada uno que tenga algo. La validación de la imagen pasó a
+    `imagenElegida(nombre, bytes, sePudoAbrir)`, compartida con el editor. `AdminViewModel.formularioDeAlta` (con editor y
+    `edicion`). En `ConsultoriosTab`, «Nuevo consultorio» usa el formulario (nombre, dirección, teléfono, aviso de
+    reactivación, «Agregando…» y la pregunta); los campos de ícono y colores van en T21. Sin editor sigue el alta de la 007.
+  - Tests: `FormularioDeAltaTest` 15 (tiempo virtual): arranca con los colores iniciales y sin contraste; color inválido no
+    deja agregar hasta corregir o restablecer; teléfono obligatorio; sin conexión no agrega; aviso de reactivación previa
+    (y no con un activo del mismo nombre); `tieneAlgoCargado` con un dato, el estilo tocado (no `2C7B90`) o una imagen;
+    imagen inválida o que no se pudo abrir no se manda; «Agregando…», segundo toque sin efecto y alta en curso en otro
+    lado; se vacía solo con el paso 1 hecho; con lo pendiente abre el editor; duplicado local de la 007; «Actualizar» no
+    vacía; salir con el alta cargada pregunta con el texto de RF-64c; editor y alta preguntan cada uno, en orden, y un
+    guardián nuevo reemplaza al viejo. Rojo visto antes de implementar (no compilaba). `./gradlew :core:data:jvmTest
+    :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs :composeApp:compileAndroidMain -Pentorno=dev` →
+    `BUILD SUCCESSFUL`, core:data 4192 sin fallas (`PanelEstiloConsultorioTest` 31 sigue en verde).
+  - Decisiones chicas: con cambios en el editor y en el alta, `antesDeSalir` pregunta por los dos (en orden) en vez de solo
+    por el primero, para no descartar el alta sin preguntar; el «Guardando…» de la fila nueva sale de
+    `PanelEstiloConsultorio.enCurso` (T18), así que el formulario no expone su propio `enCurso`; un duplicado que informa
+    turnos en el paso 1 ya no dispara «Actualizar» (la 007 lo hacía): `ResultadoDelAlta` no distingue el motivo.
   - `core/data/.../admin/FormularioDeAlta.kt` (nuevo).
   - `CambiosSinGuardar` con dos guardias (editor y alta).
   - `AdminViewModel` arma el formulario, conecta `guardarDatos` y `agregar` de `EdicionDeConsultorios`, y pasa
@@ -745,7 +880,25 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
     - los casos de `CambiosSinGuardar` (salir con el alta cargada pregunta con el texto de RF-64c) están en verde;
     - compila `:features:admin:compileKotlinJvm`.
 
-- [ ] **T20. `DataTable` con acciones fijas y modo compacto (`core/ui`).** RF-54, RF-55
+- [x] **T20. `DataTable` con acciones fijas y modo compacto (`core/ui`).** RF-54, RF-55
+  - **Resultado (2026-12-29, sin commit):** en `core/ui/.../components/Tables.kt`, `DataTable` suma `accionesFijas = false`,
+    `anchoCompacto: Dp? = null` y `columnasPrincipales = 1`. Sin ellos llama a `TablaDeSiempre`, que es el cuerpo de antes
+    sin ninguna línea cambiada (el diff no borra nada) y sin `BoxWithConstraints`. Con ellos, `BoxWithConstraints` y la
+    función pura `disposicionDeTabla(anchoDisponible, columnas, anchoAcciones, accionesFijas, anchoCompacto)` →
+    `Tabla` / `TablaConAccionesFijas(desplazaColumnas)` / `Compacta`: con acciones fijas, las columnas se desplazan juntas
+    (un `ScrollState` compartido entre cabecera y filas) y las acciones quedan pegadas a la derecha; en la compacta, arriba
+    las principales y las acciones, abajo «Título: valor · …» (`partirColumnas`, `segundaLinea`). `anchoDeLaTabla` suma
+    columnas, 16 dp de márgenes de la fila y acciones.
+  - Tests: `DisposicionDeTablaTest` 5: sin los parámetros nuevos, `Tabla` para cualquier ancho (0 a 4000 dp); 840 dp con
+    acciones fijas → acciones a la vista y sin desplazar (836 dp con las columnas del plan); poco ancho con acciones fijas →
+    se desplazan solo las columnas; 360 dp con `anchoCompacto = 600` → compacta (y 600 ya no); partir columnas y segunda
+    línea sin celdas vacías. Rojo visto antes de implementar (no compilaba). `./gradlew :core:ui:jvmTest
+    :core:ui:compileKotlinWasmJs :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs
+    :composeApp:compileAndroidMain :composeApp:compileKotlinIosSimulatorArm64 -Pentorno=dev` → `BUILD SUCCESSFUL`, core:ui
+    35 sin fallas.
+  - Decisiones chicas: `disposicionDeTabla` recibe también `accionesFijas` (sin él no se puede decidir el caso «igual que
+    hoy»); la compacta gana a las acciones fijas por debajo de `anchoCompacto`. Que las columnas reales de «Consultorios»
+    entren en 800 dp (RF-55, tablet, con la barra lateral) depende de los anchos que elija T21.
   - Parámetros nuevos `accionesFijas`, `anchoCompacto` y `columnasPrincipales`, con valores por omisión que no cambian
     las demás tablas. Función pura `disposicionDeTabla` (plan §14.7).
   - Hecho cuando:
@@ -755,7 +908,7 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
       - sin los parámetros nuevos → igual que hoy, para cualquier ancho;
     - compilan `:core:ui:compileKotlinJvm` y `:core:ui:compileKotlinWasmJs`.
 
-- [ ] **T21. Interfaz: listado con Id y acciones visibles, editor en diálogo con las tres partes, y alta con ícono y
+- [x] **T21. Interfaz: listado con Id y acciones visibles, editor en diálogo con las tres partes, y alta con ícono y
       colores.** RF-54 a RF-56c, RF-57, RF-61b, RF-61c, RF-61e, RF-62 a RF-64c, RF-66b (pantalla)
   - En `ConsultoriosTab`: las columnas Id, Consultorio, Dirección, Teléfono, Estado e Ícono; acciones fijas
     «Editar»/«Ver» y «Desactivar/Activar»; `anchoCompacto = 600.dp`; «Guardando…» en la fila nueva.
@@ -770,9 +923,128 @@ RF-54 a RF-67 de la spec («Cambio aprobado: editar el consultorio completo»). 
     - en `devWeb` con una ventana de 1024 px: se ven el Id y las acciones sin desplazar; «Editar» abre el diálogo con el
       título a la vista; el selector de color y «Elegir imagen» abren desde el diálogo; la pestaña «Especialidades» se ve
       igual que antes (prueba rápida; la completa es T22).
+  - **Resultado (2026-12-29, sin commit; código y compilación — la prueba en `devWeb` queda para hacer a mano):**
+    - `ConsultoriosTab`: columnas Id (48, `TobbIds.numero`), Consultorio (130), Dirección (120), Teléfono (96,
+      `telefonoDelListado`), Estado (88; «Guardando…» mientras la fila tiene un guardado o los pasos 2 y 3 del alta) e Ícono
+      (72, miniatura de 28 dp o texto corto `textoCortoDelIcono`); acciones fijas «Editar»/«Ver» y «Desactivar/Activar»
+      (184 dp; 112 en la compacta, una debajo de la otra); `anchoCompacto = 600.dp`, dos columnas principales. Total 754 dp:
+      entra sin desplazar en la web con 1024 px (880 útiles con la barra lateral) y en una tablet de 800 dp (768 útiles; la
+      barra lateral aparece recién desde 840). En 360 dp: Id, nombre y acciones arriba (306 de 328 útiles), el resto abajo.
+      «Estilo e ícono» ya no existe.
+    - `EstiloConsultorioScreen.kt`: `EditorDeConsultorioDialog` (`Dialog` con `usePlatformDefaultWidth = false`, título fijo
+      arriba con «Cerrar», partes «Datos», «Estilo» —«Guardar estilo», «Restablecer los colores de la app», «Volver al estilo
+      por defecto», vista previa— e «Ícono» con scroll; cerrar pregunta por RF-15; el snackbar del panel también adentro).
+      Piezas reusables `EditorDeColores`, `VistasPrevias` y `SeccionDeIcono` (la vista previa web pasó de 320 a 280 dp para
+      entrar en un teléfono).
+    - Alta: «Ícono y colores (opcional)» desplegable con `SeccionDeIcono`, `EditorDeColores`, contraste, «Restablecer los
+      colores de la app» y vista previa; aviso de RF-66b.
+    - Guardias: al salir de la solapa «Consultorios», `AdminViewModel.antesDeSalirDeConsultorios` (→
+      `CambiosSinGuardar.antesDeSalir`: editor y alta); `onNavegar` de `MainShell` ya usaba `antesDeSalir`, que desde T19
+      incluye el alta. `SnackbarDelPanel` (interno) se reusa en el diálogo.
+    - `DataTable` (core/ui) suma `celdasPropias` (opcional, solo en los modos de T20) para la miniatura; la tabla de siempre
+      no cambia.
+    - `./gradlew :core:data:jvmTest :core:ui:jvmTest :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs
+      :composeApp:compileAndroidMain :composeApp:compileKotlinIosSimulatorArm64 -Pentorno=dev` → `BUILD SUCCESSFUL`;
+      core:ui 35 sin fallas; core:data `UP-TO-DATE` (4192 en verde desde T19, sin cambios que lo afecten).
 
 - [ ] **T22. Prueba manual del cambio contra la copia local de turnos (rama de T14) y cierre.** Criterios de finalización
       del cambio
+  - **Resultado parcial (2026-12-29). Queda sin marcar: M10 a M16 necesitan navegador, emulador, Xcode o teléfono y no se
+    hicieron. La spec no está validada.**
+    - **Suites:** `./gradlew :core:data:jvmTest :core:crecimiento:jvmTest :core:ui:jvmTest :especialidades:clinica:jvmTest
+      :especialidades:pediatria:jvmTest :especialidades:odontologia:jvmTest :features:admin:compileKotlinJvm
+      :composeApp:compileKotlinWasmJs :composeApp:compileProductionExecutableKotlinWasmJs :composeApp:compileAndroidMain
+      :composeApp:compileKotlinIosSimulatorArm64 -Pentorno=dev --rerun-tasks --continue` → `BUILD SUCCESSFUL in 10m 15s`:
+      core:data 4193, core:crecimiento 6, core:ui 35, clinica 39, pediatria 11, odontologia 247; 0 fallas, 0 errores (las
+      E2E sin propiedades terminan enseguida y cuentan como pasadas). Web de release, solo compilada (no `releaseWeb`):
+      `./gradlew :composeApp:compileKotlinWasmJs :composeApp:compileProductionExecutableKotlinWasmJs -Pentorno=release` →
+      `BUILD SUCCESSFUL in 48s`. Turnos (`feature/consultorio-editar-api`, sin commit): `vendor/bin/phpunit` →
+      `OK (576 tests, 1213 assertions)`. Un Gradle por vez.
+    - **E2E `EstiloConsultorioE2ETest` ampliada** con `editar_datos_y_alta_en_tres_pasos_contra_la_copia_local` (mismas
+      propiedades; exige el consultorio inventado inactivo). Contra la copia local (`http://localhost:8888/…/public/index.php`,
+      consultorio 16, token de prueba del administrador creado con `TokenService::crear`): los dos casos en verde,
+      **corridos por separado y con un minuto entre uno y otro**, porque juntos pasan el límite de 60 pedidos por minuto
+      del grupo `api` de turnos (`Too Many Attempts`). Verificó, sin pantalla:
+      - RF-59: con el 16 inactivo, «Guardar datos» → ««Prueba Spec010 Inventado» está inactivo: activalo para cambiar sus
+        datos, el estilo o el ícono» y nada cambia en turnos;
+      - RF-66 y RF-64: el alta con el mismo nombre en mayúsculas reactiva el 16 con su dirección y su teléfono de antes, le
+        aplica el estilo y el ícono elegidos y avisa «Se reactivó … Se reemplazó el estilo que tenía. Se reemplazó el ícono
+        que tenía.»;
+      - RF-57: nombre, dirección y teléfono vacío (`0`) guardados en turnos y en la copia, con «Datos de «…» guardados en
+        turnos.»; no tocan `foto` ni el estilo (RF-56);
+      - RF-58: el nombre de otro activo (en minúsculas) → «Ya existe el consultorio «…» en turnos», sin cambios; RF-59: un
+        teléfono inválido → el campo `TELEFONO`;
+      - RF-61f: el refresco del tema de un médico trae el nombre y la dirección nuevos del catálogo común; RF-61g: el login
+        con `?consultorio=16` muestra el nombre nuevo;
+      - RF-64: un alta sin tocar los colores (`2C7B90`) ni ícono → solo el paso 1, `config: null`; un alta con colores e
+        ícono → los tres pasos, estilo propio e ícono 300 × 300 en turnos, con el aviso de los tres; nada `dirty` (RF-46);
+      - el caso viejo (M1 a M3, M6, M7 de T13) sigue en verde.
+      Un primer intento falló por la prueba, no por la app: el primer consultorio activo de la base local tiene el nombre
+      vacío y se usó como «duplicado»; ahora se elige un activo con nombre.
+    - **Limpieza hecha:** se borraron los consultorios creados (17 y 18) y se volvió el `AUTO_INCREMENT` a 17; el 16 volvió a
+      su `foto` (`c16_1798034689_dc6a15d2.png`, intacta: mismo SHA-1), `updated_at` y `activo = 0` por SQL (nombre, dirección,
+      teléfono y estilo ya los había vuelto la prueba); se borraron los 12 íconos subidos en las corridas (`c16_17985…`,
+      `c18_17985…`; la carpeta quedó con la misma lista que antes) y el token de prueba (id 40). `CHECKSUM TABLE
+      consultorios` 3641656497 y `salud360_tokens` 1465342821, conteos 16 y 31 y `AUTO_INCREMENT` 17: idénticos a la foto de
+      antes. Los logs de Gradle con el token se borraron.
+    - **Pendiente de prueba manual** (pasos en la respuesta del implementador del 2026-12-29): M10 a M16 de abajo y lo que
+      quedó de T13 (P1, P2, P3 —ahora con «Editar» en lugar de «Estilo e ícono»—, M1 a M9 en pantalla).
+    - **Sigue en la copia local** (de T2, como estaba): el consultorio inventado 16 y su ícono (ver T13).
+
+- [x] **Correcciones del reviewer, vuelta 1 del cambio (2026-12-29, sin commit).** CAMBIOS NECESARIOS por dos problemas del alta:
+  1. **007 RF-37 / RF-64, duplicado de turnos en el paso 1:** `ResultadoDelAlta.duplicado` (nuevo, por omisión false) dice
+     que turnos respondió `duplicado`; `FormularioDeAlta` recibe `actualizar` y, con un duplicado, vuelve a traer el
+     catálogo (`AdminViewModel` le pasa `traerCatalogosDelAdministrador`, lo mismo que usaba `PanelConsultorios`). Otros
+     motivos no actualizan.
+  2. **RF-64, vaciar con el paso 1:** `EdicionDeConsultorios.agregar(alta, alCrear)` llama a `alCrear(consultorio)` en
+     cuanto el paso 1 sale bien, antes de los pasos 2 y 3 (un error de quien llama no corta los pasos); el formulario se
+     vacía ahí. Mientras `agregando`, el formulario no se puede tocar (datos, colores, tipo de letra, restablecer, imagen)
+     y `antesDeSalir` sigue sin preguntar ni descartar. Lo pendiente sigue abriendo el editor al terminar. En pantalla, los
+     campos, el editor de colores, «Elegir imagen» y «Restablecer…» quedan en solo lectura mientras se agrega.
+  - De paso: el comentario de la primera línea de `13.sqm` dice «v13 -> v14» (solo comentario; la suite con las bases
+    viejas sigue en verde) y la spec anota en «Cambios después de la aprobación» que, con el editor en un diálogo,
+    «Desactivar» queda tapado y RF-56c se cumple solo por la lógica.
+  - Tests primero (rojo: no compilaban): `EdicionDeConsultoriosTest` 15 (nuevo: `alCrear` llega antes de que llegue el
+    `PUT …/estilo`; `duplicado` true con el 409 y false sin red, sin `alCrear`), `FormularioDeAltaTest` 17 (nuevos: se vacía
+    con el paso 1 y queda bloqueado sin preguntar al salir, también antes del paso 1; un duplicado de turnos actualiza y
+    otro motivo no). `./gradlew :core:data:jvmTest :features:admin:compileKotlinJvm :composeApp:compileKotlinWasmJs
+    :composeApp:compileAndroidMain -Pentorno=dev --rerun` → `BUILD SUCCESSFUL in 8m 9s`, core:data 4196 sin fallas.
+
+- [x] **Corrección: título y subtítulo legibles sobre el primario (2026-12-30, decisión del usuario tras probar contra
+      producción; sin commit).** RF-22, RF-24, RF-37, D25
+  - Regla pura `colorLegibleSobre(color, fondo)` en `consultorio/EstiloReglas.kt`, con `contraste`, `CONTRASTE_MINIMO` y
+    `textoSobre` de siempre (sin fórmula nueva): con 4,5:1 o más, el color del consultorio; si no (o si es inválido), blanco
+    o negro, el de más contraste con el fondo; sin color, null; sin fondo válido, el color tal cual.
+  - Se aplica en `temaDeLaApp` (`CabeceraDeLaBarraLateral.colorTitulo`/`colorSubtitulo` contra el primario; de ahí salen la
+    cabecera, el nombre del médico elegido, las opciones, el indicador —su ícono va en el primario, legible porque el par ya
+    cumple 4,5:1— y «Cerrar sesión» de `MainShell`, sin tocar `MainShell`), en `LoginTematizado` (`colorTitulo` de la
+    cabecera del login) y en `VistaPreviaApp` del editor. La vista previa web, el aviso de RF-10 y el modo oscuro no cambian.
+  - Tests primero (rojo: no compilaba): `EstiloReglasTest` +3 (el consultorio 10 `#635252` sobre `#635252` → blanco; claro
+    sobre claro → negro; 4,48:1 → se reemplaza; `#ffffff` sobre `#2c7b90` y 4,54:1 se mantienen; sin color o sin fondo),
+    `TemaReglasTest` +1 (cabecera del consultorio 10 en blanco; una legible se mantiene), `LoginTematizadoTest` +1 (título del
+    login del consultorio 10 en blanco). `./gradlew :core:data:jvmTest :core:ui:jvmTest :features:admin:compileKotlinJvm
+    :features:auth:compileKotlinJvm :composeApp:compileKotlinWasmJs :composeApp:compileAndroidMain -Pentorno=release` →
+    `BUILD SUCCESSFUL in 8m 48s`; core:data 4201 y core:ui 35 sin fallas. Con `-Pentorno=release` porque hay un `devWeb`
+    corriendo en el worktree contra producción (no se tocó; el 8080 siguió escuchando).
+  - Para ver: reabrir la web (el `devWeb` en curso no recompila solo) con un médico del consultorio 10: título, opciones e
+    íconos de la barra lateral en blanco sobre `#635252`.
+
+- [x] **Corrección: el secundario como texto, legible sobre el fondo (2026-12-30, decisión del usuario tras probar contra
+      producción; sin commit).** RF-22
+  - `core/ui/.../theme/TemaDeColores.kt`: regla pura `acentoDeTextoDe(oscuro, tema)` con el `contraste` de `ColoresCelda.kt`
+    (sin fórmula nueva): en claro con tema, el secundario si llega a 4,5:1 contra `background` y `surface`; si no, el primario
+    del consultorio si llega; si no, `LightColors.secondary`. En oscuro o sin tema, el secundario del esquema. `Salud360Theme`
+    la provee en `LocalAcentoDeTexto`, y `colorDeTextoAcento()` la lee (fuera del tema, el secundario de Material).
+  - Usos cubiertos (todos los de `secondary`/`tertiary` como texto o ícono en modo claro): `LinkButton` (color por
+    omisión, `Buttons.kt`), el valor con link y su flecha (`Misc.kt`), «Guardando…» del editor (`EstiloConsultorioScreen.kt`).
+    Sin cambio, solo en oscuro (el esquema oscuro es siempre `DarkColors`): `Cards.kt` (dos usos), `AgendaScreens.kt:740`,
+    `HistoriaDeLaWeb.kt:198`. Ningún componente de Material que usa la app toma `secondary`/`tertiary` como color de contenido
+    sobre la superficie (usan `primary` o los `*Container`, que no se tocan).
+  - Tests primero (rojo: no compilaba): `AcentoDeTextoTest` 5 (consultorio 10 → `#635252`; ni secundario ni primario → el
+    índigo de la app; secundario legible se conserva; oscuro y sin tema, como siempre; contraste WCAG). `./gradlew
+    :core:data:jvmTest :core:ui:jvmTest :features:admin:compileKotlinJvm :features:turnos:compileKotlinJvm
+    :features:hc:compileKotlinJvm :composeApp:compileKotlinWasmJs :composeApp:compileAndroidMain -Pentorno=release` →
+    `BUILD SUCCESSFUL in 33s`; core:ui 40 sin fallas; core:data `UP-TO-DATE` (4203 en verde, no depende de core:ui).
   - Con `./gradlew devWeb` (http://localhost:8080) y la rama `feature/consultorio-editar-api` servida en el MAMP, sobre
     consultorios inventados:
     - **M10.** Listado en ventanas de 1024 px y de 1280 px, en una tablet o un emulador de 800 dp y en un teléfono o

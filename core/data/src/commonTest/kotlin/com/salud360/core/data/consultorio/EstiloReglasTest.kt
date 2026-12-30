@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -150,19 +151,31 @@ class EstiloReglasTest {
 
     // ---------- Formulario (RF-2, RF-3) ----------
 
+    // Cambiado a propósito por la spec 010 (cambio del 2026-12-28, RF-61c y RF-61d): el punto de partida ya no son los
+    // valores por defecto del formulario de la web, sino los colores iniciales de la app.
     @Test
-    fun valores_por_defecto_del_formulario_son_los_de_la_web() {
+    fun los_colores_iniciales_de_la_app() {
         assertEquals(
-            ValoresDelEstilo("#1a5276", "#2e86c1", "#85c1e9", "#ffffff", "#d4e6f1", TipoDeLetra.ARIAL),
-            VALORES_POR_DEFECTO_DEL_FORMULARIO,
+            ValoresDelEstilo("#2c7b90", "#303f9f", "#009688", "#ffffff", "#ffffff", TipoDeLetra.ARIAL),
+            COLORES_INICIALES_DE_LA_APP,
         )
     }
 
     @Test
-    fun sin_estilo_propio_muestra_los_valores_por_defecto_con_la_leyenda() {
+    fun con_los_colores_iniciales_ninguno_de_los_cuatro_pares_avisa() {
+        assertEquals(emptyList(), avisosDeContraste(COLORES_INICIALES_DE_LA_APP))
+        assertEquals(4.8, contraste("#ffffff", "#2c7b90")!!, 0.05)
+        assertEquals(9.0, contraste("#ffffff", "#303f9f")!!, 0.05)
+    }
+
+    @Test
+    fun sin_estilo_propio_arranca_con_los_colores_de_la_app_y_la_leyenda_nueva() {
         val formulario = valoresDelFormulario(EstiloInformado.SinEstiloPropio)
-        assertEquals(VALORES_POR_DEFECTO_DEL_FORMULARIO, formulario.valores)
-        assertEquals("Sin estilo propio (estilo por defecto)", formulario.leyenda)
+        assertEquals(COLORES_INICIALES_DE_LA_APP, formulario.valores)
+        assertEquals(
+            "Sin estilo propio: la web de turnos usa los colores del sitio y la app, los suyos. Estos son los colores de la app como punto de partida.",
+            formulario.leyenda,
+        )
         assertNull(formulario.aviso)
     }
 
@@ -176,7 +189,8 @@ class EstiloReglasTest {
         }
         val formulario = valoresDelFormulario(estiloInformadoDe(conConfig(config)))
         assertEquals(
-            ValoresDelEstilo("#111111", "#222222", "#85c1e9", "#333333", "#444444", TipoDeLetra.ARIAL),
+            // RF-61d: el campo faltante con su color inicial de la app (antes, `#85c1e9` de la web).
+            ValoresDelEstilo("#111111", "#222222", "#009688", "#333333", "#444444", TipoDeLetra.ARIAL),
             formulario.valores,
         )
         assertNull(formulario.leyenda)
@@ -195,9 +209,9 @@ class EstiloReglasTest {
     }
 
     @Test
-    fun sin_dato_muestra_los_valores_por_defecto_sin_leyenda() {
+    fun sin_dato_muestra_los_colores_iniciales_sin_leyenda() {
         val formulario = valoresDelFormulario(EstiloInformado.SinDato)
-        assertEquals(VALORES_POR_DEFECTO_DEL_FORMULARIO, formulario.valores)
+        assertEquals(COLORES_INICIALES_DE_LA_APP, formulario.valores)
         assertNull(formulario.leyenda)
         assertNull(formulario.aviso)
     }
@@ -242,7 +256,7 @@ class EstiloReglasTest {
     @Test
     fun un_color_invalido_no_arma_cuerpo() {
         assertFailsWith<IllegalArgumentException> {
-            cuerpoParaGuardar(VALORES_POR_DEFECTO_DEL_FORMULARIO.copy(terciario = "#fff"))
+            cuerpoParaGuardar(COLORES_INICIALES_DE_LA_APP.copy(terciario = "#fff"))
         }
     }
 
@@ -301,8 +315,34 @@ class EstiloReglasTest {
     }
 
     @Test
-    fun los_valores_por_defecto_de_la_web_no_avisan() {
-        assertEquals(emptyList(), avisosDeContraste(VALORES_POR_DEFECTO_DEL_FORMULARIO).filter { "primario" in it })
+    fun los_valores_por_defecto_de_la_web_no_avisan_en_los_pares_del_primario() {
+        val deLaWeb = ValoresDelEstilo("#1a5276", "#2e86c1", "#85c1e9", "#ffffff", "#d4e6f1", TipoDeLetra.ARIAL)
+        assertEquals(emptyList(), avisosDeContraste(deLaWeb).filter { "primario" in it })
+    }
+
+    // ---------- Estilo tocado en el alta (definición; RF-63, RF-64) ----------
+
+    @Test
+    fun los_colores_iniciales_no_cuentan_como_tocados_aunque_se_escriban_distinto() {
+        assertFalse(estiloTocado(COLORES_INICIALES_DE_LA_APP))
+        assertFalse(estiloTocado(COLORES_INICIALES_DE_LA_APP.copy(primario = "#2C7B90")))
+        assertFalse(estiloTocado(COLORES_INICIALES_DE_LA_APP.copy(primario = "2c7b90", titulo = "FFFFFF")))
+    }
+
+    @Test
+    fun cambiar_un_valor_cuenta_y_volverlo_a_dejar_como_estaba_no() {
+        assertTrue(estiloTocado(COLORES_INICIALES_DE_LA_APP.copy(terciario = "#85c1e9")))
+        assertTrue(estiloTocado(COLORES_INICIALES_DE_LA_APP.copy(tipoDeLetra = TipoDeLetra.GEORGIA)))
+        assertTrue(estiloTocado(COLORES_INICIALES_DE_LA_APP.copy(subtitulo = "#fff")), "un color inválido es distinto del inicial")
+        val cambiado = COLORES_INICIALES_DE_LA_APP.copy(primario = "#000000")
+        assertFalse(estiloTocado(cambiado.copy(primario = "#2c7b90")), "cambiado y vuelto")
+    }
+
+    @Test
+    fun un_campo_faltante_se_completa_con_su_color_inicial() {
+        val soloPrimario = buildJsonObject { put("color_primario", "#123456") }
+        val formulario = valoresDelFormulario(estiloInformadoDe(conConfig(soloPrimario)))
+        assertEquals(COLORES_INICIALES_DE_LA_APP.copy(primario = "#123456"), formulario.valores)
     }
 
     @Test
@@ -313,5 +353,32 @@ class EstiloReglasTest {
         assertEquals(BLANCO, textoSobre("000000"))
         assertEquals(NEGRO, textoSobre("#808080"), "gris medio: el negro contrasta más")
         assertNull(textoSobre("rojo"))
+    }
+
+    // ---------- Color legible sobre el primario (cambio del 2026-12-30, decisión del usuario tras probar contra producción) ----------
+
+    @Test
+    fun el_titulo_que_no_se_lee_sobre_el_primario_pasa_a_blanco_o_negro() {
+        // El consultorio 10 de producción: título y subtítulo del mismo color que el primario (contraste 1:1).
+        assertEquals(BLANCO, colorLegibleSobre("#635252", "#635252"), "invisible → el de más contraste con el primario")
+        // Primario claro con un título claro: negro.
+        assertEquals(NEGRO, colorLegibleSobre("#fff59d", "#fad6e1"))
+        // Justo por debajo de 4,5:1 (gris #777777 sobre blanco da 4,48): también se reemplaza.
+        assertEquals(NEGRO, colorLegibleSobre("#777777", "#ffffff"))
+    }
+
+    @Test
+    fun el_titulo_que_se_lee_bien_queda_como_lo_eligio_el_consultorio() {
+        assertEquals("#ffffff", colorLegibleSobre("#ffffff", "#2c7b90"))
+        assertEquals("#fff59d", colorLegibleSobre("#fff59d", "#7b1fa2"), "4,5:1 o más se respeta, aunque no sea blanco ni negro")
+        assertEquals("#767676", colorLegibleSobre("#767676", "#ffffff"), "4,54:1, justo arriba del mínimo")
+    }
+
+    @Test
+    fun sin_color_o_sin_fondo_valido_no_se_inventa_nada() {
+        assertNull(colorLegibleSobre(null, "#635252"), "sin color, el de la app")
+        assertEquals("#635252", colorLegibleSobre("#635252", null), "sin primario no hay contra qué medir")
+        assertEquals("#635252", colorLegibleSobre("#635252", "rojo"))
+        assertEquals(BLANCO, colorLegibleSobre("rojo", "#635252"), "un color inválido no se puede leer: el de más contraste")
     }
 }

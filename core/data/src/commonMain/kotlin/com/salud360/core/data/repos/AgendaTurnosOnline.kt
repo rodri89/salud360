@@ -1,6 +1,8 @@
 package com.salud360.core.data.repos
 
 import com.salud360.core.data.network.tobb.TobbConsultorioRequest
+import com.salud360.core.data.network.tobb.TobbConsultorioDatosRequest
+import com.salud360.core.data.consultorio.DatosNormalizados
 import com.salud360.core.data.network.tobb.TobbConsultoriosDelAdminResponse
 import com.salud360.core.data.network.tobb.TobbConsultorioDelAdmin
 import com.salud360.core.data.network.tobb.TobbConsultorioActivoResponse
@@ -786,6 +788,25 @@ class AgendaTurnosOnline(
         val r = leer("respondió pero no informó en qué quedó el consultorio", TobbConsultorioActivoResponse.serializer(), obj)
         val consultorio = aplicarEstiloDe(obj, guardarDeTurnos(r.consultorio, ahoraMillis()))
         sumarVigente(VigenciaDelCatalogo.Catalogo.CONSULTORIOS, consultorio.id)
+        _cantidadesPorConsultorio.update { it + (consultorio.id to cantidadesDe(r.consultorio)) }
+        return consultorio
+    }
+
+    /**
+     * Spec 010, cambio del 2026-12-28 (RF-57 a RF-60): edita nombre, dirección y teléfono en turnos (`PUT consultorios/{n}`) con
+     * los datos ya normalizados. La copia cambia recién con la respuesta (con el estilo y el ícono que ya tenía, y los que
+     * informe la fila) y nada queda `dirty`. Los rechazos (`sin_permiso`, `consultorio_no_encontrado`, `consultorio_inactivo`,
+     * `duplicado`, `datos_invalidos` con `campo`), el 404 sin `codigo` de un turnos viejo y la falta de red se lanzan como
+     * [TobbException] sin cambiar nada; el texto lo arma `motivoAlEditarDatos`.
+     */
+    suspend fun editarConsultorio(id: Id, datos: DatosNormalizados): Consultorio {
+        val n = TobbIds.numero(id) ?: throw TobbException(400, "consultorio", "El consultorio $id no pertenece a turnosonlinebb")
+        val obj = turnos.tobbPut(
+            "consultorios/$n",
+            cuerpo(TobbConsultorioDatosRequest.serializer(), TobbConsultorioDatosRequest(datos.nombre, datos.direccion, datos.telefono)),
+        )
+        val r = leer("guardó los datos pero no informó el consultorio", TobbConsultorioActivoResponse.serializer(), obj)
+        val consultorio = aplicarEstiloDe(obj, guardarDeTurnos(r.consultorio, ahoraMillis()))
         _cantidadesPorConsultorio.update { it + (consultorio.id to cantidadesDe(r.consultorio)) }
         return consultorio
     }

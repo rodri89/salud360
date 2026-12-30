@@ -7,6 +7,7 @@ import com.salud360.core.data.consultorio.AccionDelLink
 import com.salud360.core.data.consultorio.ColoresDelTema
 import com.salud360.core.data.consultorio.EstiloInformado
 import com.salud360.core.data.consultorio.FormatoDeImagen
+import com.salud360.core.data.consultorio.colorLegibleSobre
 import com.salud360.core.data.consultorio.coloresDelTema
 import com.salud360.core.data.consultorio.estiloInformadoDe
 import com.salud360.core.data.consultorio.formatoPorFirma
@@ -166,7 +167,8 @@ class LoginTematizado(
             consultorioId = id,
             nombre = (c["nombre"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
             colores = coloresDelTema(estilo),
-            colorTitulo = (estilo as? EstiloInformado.ConEstilo)?.valores?.titulo,
+            // Cambio del 2026-12-30: si no se lee sobre el primario de la cabecera, blanco o negro.
+            colorTitulo = (estilo as? EstiloInformado.ConEstilo)?.valores?.let { colorLegibleSobre(it.titulo, it.primario) },
             icono = d.ruta?.takeIf { vigente != null && d.version == vigente && !d.noDibujable },
         )
     }

@@ -1,4 +1,4 @@
--- v11 -> v12: estilo e ícono del consultorio (spec 010, RF-32, plan §4.2). Copia de lo que informa turnos (su dueño): los tres
+-- v13 -> v14: estilo e ícono del consultorio (spec 010, RF-32, plan §4.2). Copia de lo que informa turnos (su dueño): los tres
 -- colores que faltaban (`color_primario` y `color_secundario` ya existían y se reusan), el tipo de letra (el valor CSS de la
 -- web), si el estilo vino nulo o ni vino (`estilo_estado`: 0 sin dato, 1 sin estilo propio, 2 con estilo), la versión del
 -- ícono (el nombre del archivo en turnos), su estado (0 desconocido, 1 sin ícono, 2 guardado, 3 no dibujable, 4 no se pudo

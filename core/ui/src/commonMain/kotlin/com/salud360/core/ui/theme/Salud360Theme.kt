@@ -98,6 +98,8 @@ fun Salud360Theme(
         LocalIsDarkTheme provides darkTheme,
         LocalMarca provides marcaDe(darkTheme, tema),
         LocalTemaDeColores provides temaVisible(darkTheme, tema),
+        // Spec 010 (cambio del 2026-12-30): el «secundario» como texto, legible sobre el fondo.
+        LocalAcentoDeTexto provides acentoDeTextoDe(darkTheme, tema),
     ) {
         MaterialTheme(
             colorScheme = esquemaDeColores(darkTheme, tema),

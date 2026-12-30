@@ -592,6 +592,10 @@ data class TobbConsultoriosDelAdminResponse(val consultorios: List<TobbConsultor
 @Serializable
 data class TobbConsultorioRequest(val nombre: String, val direccion: String, val telefono: String)
 
+/** Spec 010 (cambio del 2026-12-28): cuerpo de `PUT consultorios/{id}`, con los datos normalizados (teléfono `0` = sin teléfono). */
+@Serializable
+data class TobbConsultorioDatosRequest(val nombre: String, val direccion: String, val telefono: String)
+
 /** `POST consultorios`: `resultado` es `creado` o `reactivado`. */
 @Serializable
 data class TobbAltaConsultorioResponse(val resultado: String, val consultorio: TobbConsultorioDelAdmin)

@@ -154,4 +154,26 @@ class TemaReglasTest {
             temaDeLaApp(consultorio(estilo = conArial), "Ana Pérez", Rol.MEDICO),
         )
     }
+
+    // ---------- Cabecera legible (cambio del 2026-12-30, decisión del usuario tras probar contra producción) ----------
+
+    @Test
+    fun con_titulo_y_subtitulo_del_color_del_primario_la_barra_usa_blanco_o_negro() {
+        // El consultorio 10 de producción: primario #635252 con título y subtítulo #635252 (en la web van sobre el secundario).
+        val consultorio10 = EstiloInformado.ConEstilo(
+            EstiloDelConsultorio("#635252", "#fad6e1", "#ffffff", "#635252", "#635252", TipoDeLetra.ARIAL),
+            camposInvalidos = emptyList(),
+        )
+        val cabecera = temaDeLaApp(consultorio(estilo = consultorio10), nombreUsuario = "Ana Pérez", rol = Rol.MEDICO)!!.cabecera
+        assertEquals(BLANCO, cabecera.colorTitulo, "el de más contraste con el primario")
+        assertEquals(BLANCO, cabecera.colorSubtitulo)
+
+        val legible = EstiloInformado.ConEstilo(
+            EstiloDelConsultorio("#2c7b90", "#303f9f", "#009688", "#ffffff", "#ffeeaa", TipoDeLetra.ARIAL),
+            camposInvalidos = emptyList(),
+        )
+        val c = temaDeLaApp(consultorio(estilo = legible), nombreUsuario = "Ana Pérez", rol = Rol.MEDICO)!!.cabecera
+        assertEquals("#ffffff", c.colorTitulo, "legible: el del consultorio")
+        assertEquals(BLANCO, c.colorSubtitulo, "#ffeeaa sobre #2c7b90 da 4,16:1; con ese primario el blanco (4,84) gana al negro (4,34)")
+    }
 }

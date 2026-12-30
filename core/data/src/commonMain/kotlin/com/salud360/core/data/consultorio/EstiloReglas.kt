@@ -13,7 +13,9 @@ import kotlin.math.pow
 // contraste WCAG 2.x (RF-10, RF-22).
 
 const val TEXTO_COLOR_INVALIDO = "Color inválido: usá seis dígitos hexadecimales, por ejemplo #1a5276"
-const val LEYENDA_SIN_ESTILO_PROPIO = "Sin estilo propio (estilo por defecto)"
+/** RF-61c (cambio del 2026-12-28; reemplaza la leyenda de RF-2): un consultorio sin estilo propio arranca con los colores de la app. */
+const val LEYENDA_SIN_ESTILO_PROPIO =
+    "Sin estilo propio: la web de turnos usa los colores del sitio y la app, los suyos. Estos son los colores de la app como punto de partida."
 const val BLANCO = "#ffffff"
 const val NEGRO = "#000000"
 
@@ -121,22 +123,43 @@ data class ValoresDelEstilo(
     val tipoDeLetra: TipoDeLetra,
 )
 
-/** Los que muestra la web de turnos para un consultorio sin estilo propio: el punto de partida del editor. */
-val VALORES_POR_DEFECTO_DEL_FORMULARIO = ValoresDelEstilo(
-    primario = "#1a5276",
-    secundario = "#2e86c1",
-    terciario = "#85c1e9",
+/**
+ * Spec 010, cambio del 2026-12-28 («Colores iniciales de la app»; RF-61c, RF-61d, RF-63): el punto de partida del estilo
+ * cuando no hay uno propio, en el alta y en el editor. Son los de la app en modo claro; con ellos ninguno de los cuatro pares
+ * de RF-10 avisa (blanco sobre `#2c7b90` 4,8:1 y sobre `#303f9f` 9,0:1). Reemplazan a los valores por defecto del formulario
+ * de la web (`#1a5276`, `#2e86c1`, `#85c1e9`, `#ffffff`, `#d4e6f1`).
+ */
+val COLORES_INICIALES_DE_LA_APP = ValoresDelEstilo(
+    primario = "#2c7b90",
+    secundario = "#303f9f",
+    terciario = "#009688",
     titulo = "#ffffff",
-    subtitulo = "#d4e6f1",
+    subtitulo = "#ffffff",
     tipoDeLetra = TipoDeLetra.ARIAL,
 )
+
+/**
+ * «Estilo tocado en el alta»: al menos un valor distinto de su color inicial de la app, comparados normalizados (`#2C7B90` y
+ * `2c7b90` son `#2c7b90`; el tipo de letra, por cuál de los siete es). Cambiar un valor y volverlo a dejar no cuenta; un color
+ * que no tiene el formato válido es distinto.
+ */
+fun estiloTocado(valores: ValoresDelEstilo): Boolean {
+    val i = COLORES_INICIALES_DE_LA_APP
+    fun distinto(a: String, b: String) = normalizarColor(a) != normalizarColor(b)
+    return valores.tipoDeLetra != i.tipoDeLetra ||
+        distinto(valores.primario, i.primario) || distinto(valores.secundario, i.secundario) ||
+        distinto(valores.terciario, i.terciario) || distinto(valores.titulo, i.titulo) || distinto(valores.subtitulo, i.subtitulo)
+}
 
 /** Lo que abre el editor: los valores, la leyenda de RF-2 y el aviso de RF-3 (null si no corresponden). */
 data class FormularioDelEstilo(val valores: ValoresDelEstilo, val leyenda: String?, val aviso: String?)
 
-/** RF-2 y RF-3: cada campo faltante o inválido con el valor por defecto de la web, y el aviso que los nombra. */
+/**
+ * RF-61c y RF-61d (reemplazan el punto de partida de RF-2 y RF-3): sin estilo propio, los colores iniciales de la app con su
+ * leyenda; a medias, cada campo faltante o inválido con su color inicial y el aviso que los nombra (RF-3).
+ */
 fun valoresDelFormulario(informado: EstiloInformado): FormularioDelEstilo {
-    val d = VALORES_POR_DEFECTO_DEL_FORMULARIO
+    val d = COLORES_INICIALES_DE_LA_APP
     return when (informado) {
         EstiloInformado.SinDato -> FormularioDelEstilo(d, leyenda = null, aviso = null)
         EstiloInformado.SinEstiloPropio -> FormularioDelEstilo(d, leyenda = LEYENDA_SIN_ESTILO_PROPIO, aviso = null)
@@ -209,6 +232,19 @@ fun avisosDeContraste(valores: ValoresDelEstilo): List<String> = listOfNotNull(
 
 private fun avisoDelPar(texto: String, fondo: String, aviso: String): String? =
     contraste(texto, fondo)?.takeIf { it < CONTRASTE_MINIMO }?.let { aviso }
+
+/**
+ * RF-22, RF-24, RF-37 (cambio del 2026-12-30, decisión del usuario tras probar contra producción): el color con que la app
+ * escribe sobre el primario. Si [color] llega a 4,5:1 contra [fondo] (la regla de RF-10), queda el del consultorio; si no, o
+ * si no es válido, el de [textoSobre] (blanco o negro). null si no hay [color] (el de la app); sin [fondo] válido, [color] tal
+ * cual (no hay contra qué medir). El aviso de RF-10 no cambia.
+ */
+fun colorLegibleSobre(color: String?, fondo: String?): String? {
+    if (color == null) return null
+    val sobreFondo = fondo?.let(::textoSobre) ?: return color
+    val c = contraste(color, fondo) ?: return sobreFondo
+    return if (c >= CONTRASTE_MINIMO) color else sobreFondo
+}
 
 /** RF-22: el texto sobre un relleno va en [BLANCO] o [NEGRO], el de más contraste (blanco si empatan); null si [fondo] no es válido. */
 fun textoSobre(fondo: String): String? {

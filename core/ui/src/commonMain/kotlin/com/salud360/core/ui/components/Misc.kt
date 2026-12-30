@@ -1,5 +1,6 @@
 package com.salud360.core.ui.components
 
+import com.salud360.core.ui.theme.colorDeTextoAcento
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -206,13 +207,13 @@ fun LabelValue(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 value.ifBlank { "—" }, style = MaterialTheme.typography.bodyLarge,
-                color = if (esLink) MaterialTheme.colorScheme.secondary else valueColor,
+                color = if (esLink) colorDeTextoAcento() else valueColor,
                 textDecoration = if (esLink) TextDecoration.Underline else null,
                 modifier = if (esLink) Modifier.clickable(onClick = onClick!!) else Modifier,
             )
             if (esLink) {
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = colorDeTextoAcento(), modifier = Modifier.size(16.dp))
             }
             if (mostrarCopiar && value.isNotBlank()) {
                 IconButton(onClick = { portapapeles.setText(AnnotatedString(value)); onCopiado?.invoke() }, modifier = Modifier.size(28.dp)) {

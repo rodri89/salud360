@@ -5,7 +5,11 @@ import com.salud360.core.data.admin.valorDelSelector
 import com.salud360.core.data.admin.opcionesDelSelector
 import com.salud360.core.data.admin.idDeEtiqueta
 import com.salud360.core.data.admin.avisoSinElegibles
+import com.salud360.core.data.admin.TEXTO_GUARDANDO
 import com.salud360.core.data.admin.estadoDelIcono
+import com.salud360.core.data.consultorio.telefonoDelListado
+import com.salud360.core.model.TobbIds
+import com.salud360.core.model.turnos.Consultorio
 import com.salud360.core.data.hcgeneral.historiasConPerfilDelMedico
 import com.salud360.core.data.odontologia.TextosLicenciaOdontologia
 import com.salud360.core.data.odontologia.PanelLicenciasOdontologia
@@ -14,6 +18,8 @@ import com.salud360.core.data.odontologia.EstadoLicenciasOdontologia
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -123,12 +129,11 @@ fun AdminScreen(onAbrirConfigMedico: (medicoId: String) -> Unit, onAbrirHorarios
         vm.panelEnPantalla(true)
         onDispose { vm.panelEnPantalla(false) }
     }
-    // Spec 010 (RF-15): cambiar de solapa con cambios sin guardar en el editor de estilo pregunta antes; al salir de
-    // «Consultorios» el editor se cierra.
+    // Spec 010 (RF-15, RF-64c): salir de «Consultorios» con cambios sin guardar en el editor o con el alta a medio cargar
+    // pregunta antes (`CambiosSinGuardar`); al salir, el editor se cierra. Las demás solapas cambian directo.
     val cambiarSolapa: (Int) -> Unit = { i ->
-        val panel = vm.panelEstilo
         if (i != solapa) {
-            if (panel == null) solapa = i else panel.antesDe { panel.cerrar(); solapa = i }
+            if (solapa != SOLAPA_CONSULTORIOS) solapa = i else vm.antesDeSalirDeConsultorios { vm.panelEstilo?.cerrar(); solapa = i }
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -145,7 +150,7 @@ fun AdminScreen(onAbrirConfigMedico: (medicoId: String) -> Unit, onAbrirHorarios
                     0 -> UsuariosTab(vm, perfilesVm)
                     1 -> MedicosTab(vm, perfilesVm, onAbrirConfigMedico, onAbrirHorarios)
                     2 -> SecretariasTab(vm)
-                    3 -> ConsultoriosTab(vm)
+                    SOLAPA_CONSULTORIOS -> ConsultoriosTab(vm, snackbar)
                     4 -> EspecialidadesTab(vm)
                     5 -> FeriadosTab(vm)
                     6 -> LicenciasTab(vm)
@@ -154,15 +159,23 @@ fun AdminScreen(onAbrirConfigMedico: (medicoId: String) -> Unit, onAbrirHorarios
                 Spacer(Modifier.height(24.dp))
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp)) { data ->
-            val esError = (data.visuals as? AvisoVisible)?.esError == true
-            Snackbar(
-                data,
-                containerColor = if (esError) MaterialTheme.colorScheme.error else Salud360Colors.SuccessDark,
-                contentColor = Color.White,
-                dismissActionContentColor = Color.White,
-            )
-        }
+        SnackbarDelPanel(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+    }
+}
+
+private const val SOLAPA_CONSULTORIOS = 3
+
+/** Los avisos del panel (verde o rojo). Spec 010 (T21): también dentro del editor de consultorio, que tapa el de atrás. */
+@Composable
+internal fun SnackbarDelPanel(snackbar: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(snackbar, modifier) { data ->
+        val esError = (data.visuals as? AvisoVisible)?.esError == true
+        Snackbar(
+            data,
+            containerColor = if (esError) MaterialTheme.colorScheme.error else Salud360Colors.SuccessDark,
+            contentColor = Color.White,
+            dismissActionContentColor = Color.White,
+        )
     }
 }
 
@@ -464,11 +477,57 @@ private fun SecretariasTab(vm: AdminViewModel) {
 }
 
 /**
+ * Spec 010 (T21, RF-55): las columnas de «Consultorios». Con las acciones (184 dp) y los márgenes de la fila (16) suman 754 dp:
+ * entran sin desplazar en la web con 1024 px de ventana (880 dp útiles con la barra lateral) y en una tablet de 800 dp (768
+ * útiles; `MainShell` muestra la barra lateral recién desde 840). Por debajo de 600 dp, la compacta.
+ */
+private val COLUMNAS_CONSULTORIOS = listOf(
+    TableColumn("Id", 48.dp), TableColumn("Consultorio", 130.dp), TableColumn("Dirección", 120.dp),
+    TableColumn("Teléfono", 96.dp), TableColumn("Estado", 88.dp), TableColumn("Ícono", 72.dp),
+)
+private val ANCHO_COMPACTO_CONSULTORIOS = 600.dp
+
+/** Spec 010 (T19): «Nuevo consultorio» con `FormularioDeAlta`; se vacía solo si el paso 1 salió bien (RF-64). */
+@Composable
+private fun NuevoConsultorio(formulario: com.salud360.core.data.admin.FormularioDeAlta) {
+    val alta by formulario.estado.collectAsState()
+    val pregunta by formulario.pregunta.collectAsState()
+    SectionCard("Nuevo consultorio", collapsible = false) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextField("Nombre", alta.nombre, { formulario.cambiarDato(com.salud360.core.data.consultorio.CampoDeDatos.NOMBRE, it) }, Modifier.weight(1f), readOnly = alta.agregando)
+            TextField("Dirección", alta.direccion, { formulario.cambiarDato(com.salud360.core.data.consultorio.CampoDeDatos.DIRECCION, it) }, Modifier.weight(1f), readOnly = alta.agregando)
+            TextField("Teléfono", alta.telefono, { formulario.cambiarDato(com.salud360.core.data.consultorio.CampoDeDatos.TELEFONO, it) }, Modifier.weight(0.7f), keyboardType = KeyboardType.Phone, readOnly = alta.agregando)
+        }
+        alta.avisoDelTelefono?.let { Text(it, color = Salud360Colors.Danger) }
+        alta.avisoDeReactivacionPrevia?.let { Text(it, color = Salud360Colors.Warning) }
+        // RF-62, RF-63: el ícono y los colores, opcionales; los colores arrancan en los de la app.
+        SectionCard("Ícono y colores (opcional)", initiallyExpanded = alta.estiloTocado || alta.imagen != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // RF-64b: mientras se agrega, el formulario queda quieto.
+                SeccionDeIcono(alta.imagen, habilitado = !alta.agregando, onElegida = formulario::elegirImagen, onDescartar = formulario::descartarImagen)
+                EditorDeColores(alta.valores, alta.erroresDeColor, soloLectura = alta.agregando, onColor = formulario::cambiarColor, onTipoDeLetra = formulario::cambiarTipoDeLetra)
+                alta.avisosDeContraste.forEach { Text("⚠ $it", color = Salud360Colors.Warning) }
+                ActionRow { LinkButton("Restablecer los colores de la app", onClick = formulario::restablecerColores, enabled = !alta.agregando) }
+                val vista = alta.imagen?.takeIf { it.valida }?.let { remember(it) { com.salud360.core.ui.platform.decodificarImagenUi(it.bytes) } }
+                VistasPrevias(alta.valores, alta.nombre.ifBlank { "Consultorio nuevo" }, vista)
+            }
+        }
+        ActionRow {
+            AcceptButton(if (alta.agregando) "Agregando…" else "Agregar en turnos", enabled = alta.puedeAgregar, onClick = formulario::agregar)
+        }
+    }
+    pregunta?.let { p ->
+        ConfirmDialog("Consultorio sin agregar", p.texto, onConfirm = formulario::confirmar, onDismiss = formulario::cancelar, confirmText = p.confirmar, dismissText = p.cancelar, destructive = true)
+    }
+}
+
+/**
  * Spec 007 (T9b): los consultorios **de turnos**. Todo se pide a turnos y la lista cambia con su respuesta (nada local, RF-44);
  * las reglas están en `PanelConsultorios` (core/data, con tests). La foto y el estilo no se piden ni se cambian.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConsultoriosTab(vm: AdminViewModel) {
+private fun ConsultoriosTab(vm: AdminViewModel, snackbar: SnackbarHostState) {
     val panel = vm.panelConsultorios
     val consultorios by vm.consultoriosDeLaPestania.collectAsState()
     val agregando by panel.agregando.collectAsState()
@@ -481,7 +540,9 @@ private fun ConsultoriosTab(vm: AdminViewModel) {
     var telefono by remember { mutableStateOf("") }
     avisoDeOtroTurnos?.let { Text(it, color = Salud360Colors.Danger) }
     ActionRow { AcceptButton(if (actualizando) "Actualizando…" else "Actualizar", enabled = !actualizando, onClick = vm::actualizarCatalogos) }
-    SectionCard("Nuevo consultorio", collapsible = false) {
+    val formulario = vm.formularioDeAlta
+    // Spec 010 (T19, T21): con el editor, el alta va por `FormularioDeAlta` (tres pasos, con ícono y colores).
+    if (formulario != null) NuevoConsultorio(formulario) else SectionCard("Nuevo consultorio", collapsible = false) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField("Nombre", nombre, { nombre = it }, Modifier.weight(1f))
             TextField("Dirección", direccion, { direccion = it }, Modifier.weight(1f))
@@ -498,27 +559,40 @@ private fun ConsultoriosTab(vm: AdminViewModel) {
         }
     }
     if (consultorios.isEmpty()) EmptyState("No hay consultorios de este turnos. Tocá Actualizar.")
-    // Spec 010: la columna «Ícono» (estado en texto; la miniatura va con las acciones, porque las celdas son texto) y la acción
-    // «Estilo e ícono», que abre el editor debajo de la tabla. Al abrir la solapa se bajan los íconos que cambiaron (RF-4c).
+    // Spec 010 (T21; RF-54, RF-55, RF-56): Id, Consultorio, Dirección, Teléfono, Estado e Ícono (miniatura); las acciones
+    // «Editar»/«Ver» y «Desactivar/Activar» quedan fijas a la derecha, y en un teléfono la fila va en dos líneas (Id y nombre
+    // arriba con las acciones). «Editar» abre el editor en un diálogo. Al abrir la solapa se bajan los íconos que cambiaron (RF-4c).
     val panelEstilo = vm.panelEstilo
-    val editor by (panelEstilo?.estado ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val enCursoDelEditor by (panelEstilo?.enCurso ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet())).collectAsState()
     LaunchedEffect(Unit) { vm.refrescarIconosDelPanel() }
-    DataTable(
-        columns = listOf(TableColumn("Consultorio", 220.dp), TableColumn("Dirección", 220.dp), TableColumn("Teléfono", 130.dp), TableColumn("Estado", 100.dp), TableColumn("Ícono", 150.dp)),
-        rows = consultorios, cells = { c -> listOf(c.nombre, c.direccion, c.telefono, if (c.activo) "Activo" else "Inactivo", estadoDelIcono(c).texto ?: "Ícono guardado") },
-        highlight = { c -> editor?.consultorio?.id == c.id },
-        trailingWidth = if (panelEstilo != null) 360.dp else 120.dp,
-        trailing = { c ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (panelEstilo != null) {
-                    MiniaturaDelIcono(c, vm, estadoDelIcono(c))
-                    LinkButton("Estilo e ícono", onClick = { panelEstilo.abrir(c.id) })
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // En la compacta las dos acciones van una debajo de la otra.
+        val compacta = maxWidth < ANCHO_COMPACTO_CONSULTORIOS
+        DataTable(
+            columns = COLUMNAS_CONSULTORIOS,
+            rows = consultorios,
+            cells = { c ->
+                val guardando = c.id in enCurso || c.id in enCursoDelEditor
+                listOf(
+                    TobbIds.numero(c.id)?.toString().orEmpty(), c.nombre, c.direccion, telefonoDelListado(c.telefono),
+                    if (guardando) TEXTO_GUARDANDO else if (c.activo) "Activo" else "Inactivo", textoCortoDelIcono(estadoDelIcono(c)),
+                )
+            },
+            trailingWidth = if (compacta) 112.dp else 184.dp,
+            accionesFijas = true,
+            anchoCompacto = ANCHO_COMPACTO_CONSULTORIOS,
+            columnasPrincipales = 2,
+            celdasPropias = if (panelEstilo != null) mapOf(5 to { c: Consultorio -> MiniaturaDelIcono(c, vm, estadoDelIcono(c)) }) else emptyMap(),
+            trailing = { c ->
+                FlowRow(verticalArrangement = Arrangement.Center) {
+                    if (panelEstilo != null) LinkButton(if (c.activo) "Editar" else "Ver", onClick = { panelEstilo.abrir(c.id) })
+                    // RF-56c: pasa antes por el editor (cambios sin guardar, guardado en curso).
+                    LinkButton(if (c.activo) "Desactivar" else "Activar", onClick = { vm.pedirCambioConsultorio(c) }, enabled = c.id !in enCurso && c.id !in enCursoDelEditor)
                 }
-                LinkButton(if (c.activo) "Desactivar" else "Activar", onClick = { panel.pedirCambio(c) }, enabled = c.id !in enCurso)
-            }
-        },
-    )
-    if (panelEstilo != null) EstiloConsultorioScreen(panelEstilo, vm)
+            },
+        )
+    }
+    if (panelEstilo != null) EditorDeConsultorioDialog(panelEstilo, vm, snackbar)
     confirmacion?.let { c ->
         ConfirmDialog("Desactivar «${c.nombre}»", c.texto, onConfirm = panel::confirmar, onDismiss = panel::cancelar, confirmText = "Desactivar", destructive = true)
     }

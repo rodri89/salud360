@@ -139,6 +139,17 @@ class LoginTematizadoTest {
     }
 
     @Test
+    fun el_titulo_que_no_se_lee_sobre_el_primario_va_en_blanco_o_negro() = runBlocking {
+        // Cambio del 2026-12-30 (decisión del usuario tras probar contra producción): el consultorio 10, título = primario.
+        TurnosFalso().use { t ->
+            t.json("publico/consultorios/18", 200, consulta(version = null, estilo = """{"color_primario":"#635252","color_secundario":"#fad6e1","titulo_color":"#635252"}"""))
+            val (l, _) = recordado18(t)
+            l.cargar()
+            assertEquals(BLANCO, l.tema.value!!.colorTitulo)
+        }
+    }
+
+    @Test
     fun la_misma_version_del_icono_no_se_vuelve_a_pedir() = runBlocking {
         TurnosFalso().use { t ->
             t.json("publico/consultorios/18", 200, consulta())

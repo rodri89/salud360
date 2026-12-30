@@ -247,15 +247,20 @@ forma de pedir el ícono del consultorio (la del médico sí existe), ni una pú
 - RF-22: MIENTRAS hay una sesión de médico o de secretaria, el consultorio del tema tiene estilo propio y el dispositivo
   está en modo claro, EL SISTEMA dibuja la app con ese estilo, con los roles de color de Material:
   - color primario: el fondo de la barra de navegación lateral (pantallas anchas) y los botones principales;
-  - color secundario: los acentos y los botones secundarios;
+  - color secundario: los acentos y los botones secundarios. Cuando el secundario se usa como color de texto o de ícono
+    sobre el fondo de la pantalla (links, flechas, «Guardando…») y no llega a 4,5:1 contra ese fondo, va el primario del
+    consultorio si llega; si tampoco, el secundario de la app. Los botones con relleno en secundario no cambian;
   - color terciario: el tercer acento (el rol «terciario» de Material);
   - el texto sobre botones con relleno y sobre acentos (botones principales y secundarios, chips, el botón «Iniciar
     sesión» del login) va en blanco o negro, el que tenga más contraste con su fondo;
   - los botones de ícono y los textos de las opciones de la barra lateral, que no tienen relleno propio, van en el color
-    del título (RF-24). Son las únicas dos reglas de color de texto;
+    del título (RF-24); si ese color no llega a 4,5:1 contra el primario (la regla de RF-10), en blanco o negro, el de más contraste con el
+    primario. Son las únicas dos reglas de color de texto;
   - en teléfonos, la barra de navegación inferior solo toma los colores del tema (los roles de arriba), sin ícono ni
     textos del consultorio.
   [Ajustado el 2026-12-23: la app no tiene barra superior; ver «Cambios después de la aprobación».]
+  [Ajustado el 2026-12-30: color del título legible sobre el primario; ver «Cambios después de la aprobación».]
+  [Ajustado el 2026-12-30: el secundario como texto, legible sobre el fondo; ver «Cambios después de la aprobación».]
 - RF-23: MIENTRAS el dispositivo está en modo oscuro, EL SISTEMA usa los colores del modo oscuro de siempre, pero
   mantiene en la cabecera de la barra lateral el ícono, el nombre del consultorio y el subtítulo de RF-24.
 - RF-24: MIENTRAS hay consultorio del tema y la app muestra la barra de navegación lateral (pantallas anchas), EL SISTEMA
@@ -264,13 +269,17 @@ forma de pedir el ícono del consultorio (la del médico sí existe), ni una pú
   - como título, el nombre del consultorio, en el color del título;
   - como subtítulo, el nombre y el rol del usuario («<Nombre Apellido> · Médico» o «… · Secretaria»), en el color del
     subtítulo;
-  - las opciones y los botones de la barra, en el color del título.
+  - las opciones y los botones de la barra, en el color del título;
+  - el título, el subtítulo (y el nombre del médico elegido) y las opciones: si ese color no llega a 4,5:1 contra el primario (la regla de RF-10), en blanco o negro, el de más contraste con el
+    primario. El indicador de la opción elegida va en ese mismo color, con su ícono en el
+    primario.
   En modo oscuro o sin estilo propio, título, subtítulo y botones van con los colores del estilo por defecto de la app.
   SI el dispositivo todavía no conoce el nombre del consultorio del tema (por ejemplo, primer arranque sin conexión),
   ENTONCES EL SISTEMA muestra como título el de hoy de la app y mantiene el ícono si lo tiene.
   MIENTRAS la app muestra la barra de navegación inferior (teléfonos), EL SISTEMA no muestra ícono, título ni subtítulo
   del consultorio: solo aplica los colores (RF-22).
   [Ajustado el 2026-12-23: antes decía «barra superior»; ver «Cambios después de la aprobación».]
+  [Ajustado el 2026-12-30: colores legibles sobre el primario; ver «Cambios después de la aprobación».]
 - RF-25: SI el consultorio del tema no tiene estilo propio, ENTONCES EL SISTEMA usa los colores del estilo por defecto de
   la app y mantiene la cabecera de RF-24.
 - RF-26: SI el estilo del consultorio del tema está a medias o tiene valores inválidos, ENTONCES EL SISTEMA usa para cada
@@ -308,12 +317,14 @@ forma de pedir el ícono del consultorio (la del médico sí existe), ni una pú
   sesión abierta, la sesión sigue con la regla por rol y el consultorio recordado recién se usa en el próximo login.
 - RF-37: El login tematizado muestra:
   - el ícono del consultorio y su nombre arriba del formulario (sin nombre si turnos no lo informa);
-  - el fondo de la cabecera en el color primario, con el nombre en el color del título;
+  - el fondo de la cabecera en el color primario, con el nombre en el color del título (si no llega a 4,5:1 contra el
+    primario, en blanco o negro, el de más contraste con el primario);
   - el botón «Iniciar sesión» (el texto no cambia) en el color primario, con texto en blanco o negro según RF-22;
   - el fondo de toda la pantalla del login en el color primario.
   En modo oscuro, colores oscuros de siempre con el ícono y el nombre. En modo oscuro y sin tema, el fondo de la pantalla
   queda con el degradado de siempre.
   [Ajustado después de la aprobación: fondo de la pantalla; ver «Cambios después de la aprobación».]
+  [Ajustado el 2026-12-30: nombre legible sobre el primario; ver «Cambios después de la aprobación».]
 - RF-38: SI el parámetro no trae un id válido (letras, signos, decimales, espacios, ceros a la izquierda, un número
   mayor que 2147483647 o el parámetro repetido), ENTONCES EL SISTEMA lo ignora, conserva el consultorio recordado que
   hubiera y no muestra ningún aviso.
@@ -557,7 +568,8 @@ Las tomó el planificador al corregir la QA (2026-12-23):
 - **D25 (M-1 a M-6)**:
   - «arranque con sesión guardada» incluye recargar la web y no incluye volver al frente;
   - dos reglas de color de texto: botones con relleno en blanco o negro, botones de ícono y opciones de la barra lateral
-    en el color del título;
+    en el color del título; [ajustado el 2026-12-30: si el color del título o del subtítulo no llega a 4,5:1 contra el
+    primario, la app usa blanco o negro, el de más contraste con el primario; ver «Cambios después de la aprobación»]
   - sin nombre conocido del consultorio, el título de hoy de la app;
   - id válido estricto, y el parámetro repetido se ignora;
   - HU-5 reescrita: el tema no es señal de seguridad;
@@ -589,6 +601,28 @@ Las tomó el planificador al corregir la QA (2026-12-23):
   contenido. Motivo: `main` publicó la `12.sqm` de la spec 011 (esquema v13), y una base v13 nunca correría una `11.sqm`
   (SQLDelight corre solo las migraciones con número mayor o igual que la versión guardada). Lo de RNF «Cambio de esquema de
   la base local» no cambia; el número y el detalle siguen en el plan (D18).
+- **2026-12-30 (decisión del usuario tras probar contra producción): título y subtítulo legibles sobre el primario.** El
+  consultorio 10 de producción tiene primario `#635252` y título y subtítulo `#635252` (en la web de turnos el título va
+  sobre el secundario, `#fad6e1`, y se lee); en la app, la barra lateral pinta el fondo en el primario y las opciones, los
+  íconos, «Cerrar sesión» y los textos en el color del título, así que quedaban invisibles. Regla nueva: si el color del
+  título (o del subtítulo) no llega a 4,5:1 contra el primario (la misma de RF-10), la app usa blanco o negro, el de más
+  contraste con el primario; si se lee bien, el del consultorio. Aplica a la cabecera de la barra lateral (título,
+  subtítulo y nombre del médico elegido), a las opciones del menú (íconos, textos e indicador de la elegida), a «Cerrar
+  sesión», a la cabecera del login tematizado y a la vista previa de la app en el editor (que muestra lo que se va a ver).
+  El aviso de contraste de RF-10 no cambia, el modo oscuro tampoco, y la web de turnos sigue usando los colores tal cual.
+  Cambian RF-22, RF-24, RF-37 y D25, con su nota.
+- **2026-12-30 (decisión del usuario tras probar contra producción): el secundario como texto, legible sobre el fondo.**
+  El consultorio 10 de producción tiene secundario `#fad6e1` (rosa claro) y primario `#635252`. La app usa el secundario
+  como color de texto en los links («LinkButton»), en los valores con link y su flecha, y en «Guardando…» del editor; rosa
+  sobre blanco no se lee. Regla nueva: cuando el secundario del consultorio se usa como texto o ícono sobre el fondo de la
+  pantalla y no llega a 4,5:1 contra el fondo y la superficie claros (la regla de RF-10), va el primario del consultorio si
+  llega; si tampoco, el secundario de la app (el índigo de siempre). Si el secundario se lee, se usa. Los botones con
+  relleno en secundario no cambian (su texto ya va en blanco o negro), y el modo oscuro tampoco. Cambia RF-22, con su nota.
+- **2026-12-29 (anotación tras la revisión de T21; sin cambio de requisitos): RF-56c con el editor en un diálogo.** Como
+  el editor del consultorio se abre en un diálogo de pantalla completa (plan §14.7), mientras está abierto la fila queda
+  tapada y no se puede tocar «Desactivar» ni «Activar». RF-56c se cumple por la lógica (`antesDeCambiarActivo`, con tests):
+  pregunta por los cambios sin guardar y no deja cambiar el estado con un guardado en curso; en pantalla, ese caso hoy no
+  se puede provocar.
 
 ## Cambio aprobado: editar el consultorio completo (2026-12-28)
 

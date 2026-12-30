@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.salud360.core.data.admin.AlmacenDeTexto
 import com.salud360.core.data.admin.esRutaNoEncontrada
 import com.salud360.core.data.admin.mismoTurnos
+import com.salud360.core.data.consultorio.CampoDeDatos
 import com.salud360.core.data.consultorio.CampoDelEstilo
 import com.salud360.core.data.consultorio.EstiloDelConsultorio
 import com.salud360.core.data.consultorio.EstiloInformado
@@ -88,7 +89,15 @@ fun Consultorio.estiloGuardado(): EstiloInformado = when (estiloEstado) {
     else -> EstiloInformado.SinDato
 }
 
-enum class AccionDeEstilo { GUARDAR_ESTILO, VOLVER_AL_DEFECTO, SUBIR_ICONO, QUITAR_ICONO }
+enum class AccionDeEstilo {
+    GUARDAR_ESTILO, VOLVER_AL_DEFECTO, SUBIR_ICONO, QUITAR_ICONO,
+
+    /** Spec 010, cambio del 2026-12-28: guardar nombre, dirección y teléfono (`EdicionDeConsultorios`). */
+    GUARDAR_DATOS,
+
+    /** Spec 010, cambio del 2026-12-28: el alta en tres pasos, con un solo aviso (`EdicionDeConsultorios`). */
+    ALTA,
+}
 
 /**
  * El resultado de un cambio pedido desde el panel (RF-11, RF-12, RF-18, RF-19, RF-20), también si ya nadie lo espera
@@ -101,6 +110,8 @@ data class AvisoDeEstilo(
     val texto: String,
     val motivoDeIcono: MotivoDeIcono? = null,
     val campo: CampoDelEstilo? = null,
+    /** El dato que turnos marcó al rechazar `GUARDAR_DATOS` (RF-59). */
+    val campoDeDatos: CampoDeDatos? = null,
 )
 
 /**
@@ -269,10 +280,13 @@ class EstiloDeConsultorios(
     // Cambios del administrador (RF-11 a RF-13, RF-17 a RF-21, RF-51)
     // ------------------------------------------------------------------
 
-    /** RF-11 y RF-13: los seis valores, o `null` para volver al estilo por defecto. Cambia la copia con lo que devuelve turnos. */
-    fun guardarEstilo(id: Id, valores: ValoresDelEstilo?): Deferred<AvisoDeEstilo> {
+    /**
+     * RF-11 y RF-13: los seis valores, o `null` para volver al estilo por defecto. Cambia la copia con lo que devuelve turnos.
+     * Con [publicar] en false el resultado no sale por [avisos] (el alta de `EdicionDeConsultorios` junta un solo aviso).
+     */
+    fun guardarEstilo(id: Id, valores: ValoresDelEstilo?, publicar: Boolean = true): Deferred<AvisoDeEstilo> {
         val accion = if (valores == null) AccionDeEstilo.VOLVER_AL_DEFECTO else AccionDeEstilo.GUARDAR_ESTILO
-        return lanzar(id, accion) { n ->
+        return lanzar(id, accion, publicar) { n ->
             val cuerpo = try {
                 cuerpoParaGuardar(valores)
             } catch (e: IllegalArgumentException) {
@@ -285,7 +299,7 @@ class EstiloDeConsultorios(
     }
 
     /** RF-16 a RF-19: valida, sube y después baja el ícono procesado por turnos (300 × 300). Una imagen inválida no se manda. */
-    fun subirIcono(id: Id, nombre: String, bytes: ByteArray): Deferred<AvisoDeEstilo> = lanzar(id, AccionDeEstilo.SUBIR_ICONO) { n ->
+    fun subirIcono(id: Id, nombre: String, bytes: ByteArray, publicar: Boolean = true): Deferred<AvisoDeEstilo> = lanzar(id, AccionDeEstilo.SUBIR_ICONO, publicar) { n ->
         val validado = validarIcono(bytes)
         if (validado is IconoValidado.Invalido) {
             return@lanzar AvisoDeEstilo(id, AccionDeEstilo.SUBIR_ICONO, ok = false, texto = validado.motivo.texto, motivoDeIcono = validado.motivo)
@@ -303,7 +317,12 @@ class EstiloDeConsultorios(
         AvisoDeEstilo(id, AccionDeEstilo.QUITAR_ICONO, ok = true, texto = "Ícono de «${nombreDe(id)}» quitado en turnos.")
     }
 
-    private fun lanzar(id: Id, accion: AccionDeEstilo, pedido: suspend (Long) -> AvisoDeEstilo): Deferred<AvisoDeEstilo> = scope.async {
+    /** Publica un aviso que arma otro repositorio (`EdicionDeConsultorios`): lo muestran el panel o `App` (RF-15b). */
+    suspend fun publicar(aviso: AvisoDeEstilo) {
+        _avisos.emit(aviso)
+    }
+
+    private fun lanzar(id: Id, accion: AccionDeEstilo, publicar: Boolean = true, pedido: suspend (Long) -> AvisoDeEstilo): Deferred<AvisoDeEstilo> = scope.async {
         val aviso = try {
             val n = TobbIds.numero(id) ?: throw TobbException(400, "consultorio", "El consultorio $id no pertenece a turnosonlinebb")
             pedido(n)
@@ -312,7 +331,7 @@ class EstiloDeConsultorios(
         } catch (e: Throwable) {
             avisoDeRechazo(id, accion, e)
         }
-        _avisos.emit(aviso)
+        if (publicar) _avisos.emit(aviso)
         aviso
     }
 
@@ -367,6 +386,7 @@ class EstiloDeConsultorios(
             return
         }
         aplicarCatalogo(catalogo)
+        aplicarDatosDelCatalogo(catalogo)
         val id = consultorioDelTema(
             sesion.usuario.rol,
             principal = sesion.medico?.consultorioId,
@@ -374,6 +394,27 @@ class EstiloDeConsultorios(
             ultimoAplicado = ultimoAplicado,
         ) ?: return
         consultorio(id)?.takeIf { necesitaDescargar(it) }?.let { traerIcono(id) }
+    }
+
+    /**
+     * RF-61f (cambio del 2026-12-28): nombre, dirección y teléfono de cada consultorio del catálogo común **que ya está en el
+     * dispositivo**, para que médico y secretaria vean el nombre nuevo (RF-24). Excepción, solo para esos tres datos, a la
+     * regla de la 007: no toca el estado ni la vigencia, no crea desconocidos y no pisa con vacíos (un nombre o una dirección
+     * en blanco o ausentes, o un teléfono ausente, conservan lo guardado; el teléfono `0` es «sin teléfono» y sí se guarda).
+     */
+    private suspend fun aplicarDatosDelCatalogo(respuesta: JsonObject) {
+        (respuesta["consultorios"] as? JsonArray)?.forEach { elemento ->
+            val fila = elemento as? JsonObject ?: return@forEach
+            val n = (fila["id"] as? JsonPrimitive)?.longOrNull ?: return@forEach
+            val c = consultorio(TobbIds.consultorio(n)) ?: return@forEach
+            fun texto(clave: String) = (fila[clave] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()
+            val nombre = texto("nombre")?.takeIf { it.isNotEmpty() } ?: c.nombre
+            val direccion = texto("direccion")?.takeIf { it.isNotEmpty() } ?: c.direccion
+            val telefono = texto("telefono")?.takeIf { it.isNotEmpty() } ?: c.telefono
+            if (nombre != c.nombre || direccion != c.direccion || telefono != c.telefono) {
+                q.guardarDatosConsultorio(nombre, direccion, telefono, c.id)
+            }
+        }
     }
 
     /**

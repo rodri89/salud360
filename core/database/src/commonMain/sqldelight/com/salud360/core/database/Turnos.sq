@@ -33,6 +33,9 @@ limpiarConsultoriosDirty: UPDATE consultorio SET dirty = 0 WHERE dirty = 1;
 guardarEstiloConsultorio: UPDATE consultorio SET color_primario = ?, color_secundario = ?, color_terciario = ?, color_titulo = ?,
     color_subtitulo = ?, tipo_letra = ?, estilo_estado = ? WHERE id = ?;
 guardarIconoConsultorio: UPDATE consultorio SET icono_version = ?, icono_estado = ?, icono_ruta = ? WHERE id = ?;
+-- Spec 010 (cambio del 2026-12-28, RF-61f): nombre, dirección y teléfono que informa el catálogo común en el refresco del tema;
+-- solo esas columnas (no el estado ni la vigencia, regla de la 007), sin `dirty`.
+guardarDatosConsultorio: UPDATE consultorio SET nombre = ?, direccion = ?, telefono = ? WHERE id = ?;
 -- También las de consultorios borrados: al cambiar de turnos hay que borrar todos los archivos.
 rutasDeIconos: SELECT icono_ruta FROM consultorio WHERE icono_ruta IS NOT NULL;
 borrarEstilosEIconos: UPDATE consultorio SET color_primario = NULL, color_secundario = NULL, color_terciario = NULL,

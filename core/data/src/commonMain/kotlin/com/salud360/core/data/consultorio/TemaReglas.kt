@@ -55,7 +55,8 @@ data class ColoresDelTema(
 
 /**
  * La cabecera de la barra lateral (RF-24); la barra inferior no la usa. [titulo] null = el de la app. [colorTitulo] (también
- * el de las opciones y botones de la barra) y [colorSubtitulo] null = los de la app.
+ * el de las opciones y botones de la barra) y [colorSubtitulo] null = los de la app; si el del consultorio no se lee sobre el
+ * primario, ya vienen en blanco o negro (`colorLegibleSobre`, cambio del 2026-12-30).
  */
 data class CabeceraDeLaBarraLateral(
     val icono: String?,
@@ -88,8 +89,9 @@ fun temaDeLaApp(consultorio: ConsultorioParaElTema?, nombreUsuario: String, rol:
             icono = consultorio.icono,
             titulo = consultorio.nombre?.trim()?.takeIf { it.isNotEmpty() },
             subtitulo = if (nombre.isEmpty()) rolVisible else "$nombre · $rolVisible",
-            colorTitulo = estilo?.titulo,
-            colorSubtitulo = estilo?.subtitulo,
+            // Cambio del 2026-12-30: si no se leen sobre el primario, blanco o negro (`colorLegibleSobre`).
+            colorTitulo = colorLegibleSobre(estilo?.titulo, estilo?.primario),
+            colorSubtitulo = colorLegibleSobre(estilo?.subtitulo, estilo?.primario),
         ),
     )
 }

@@ -13,7 +13,43 @@ registros de personas): el repo es público.
   (el usuario pidió no cambiar el contenido). Suite después del merge: core:data 4134, crecimiento 6, ui 30, clinica 39,
   pediatria 11, odontologia 247, en verde; compilan wasm, Android e iOS (simulador). Ojo: un comentario con coma dentro de un
   `CREATE TABLE` del `.sq` rompe el `DROP COLUMN` de SQLite de los tests de base vieja. Sigue T14 (editar el consultorio
-  completo) cuando lo pida el usuario.
+  completo) cuando lo pida el usuario. **T14 hecha (2026-12-29, sin commit)**: en turnos, rama `feature/consultorio-editar-api`,
+  `PUT consultorios/{id}` (`ConsultoriosController@editar` + `ConsultoriosReglas::validarEdicion`/`decidirEdicion`/`mismosDatos`;
+  teléfono opcional, vacío = `0`; duplicado solo contra otro activo; inactivo `409 consultorio_inactivo`); phpunit 576 en verde;
+  curl sobre los inventados 16 y 17 (17 borrado); base igual a la foto de antes. **T15 hecha (2026-12-29, sin commit)**:
+  `consultorio/DatosDelConsultorio.kt` (datos normalizados iguales a turnos, «Sin teléfono», leyendas de RF-61b, aviso de
+  RF-66b) y en `EstiloReglas` los colores iniciales de la app (`#2c7b90`, `#303f9f`, `#009688`, `#ffffff`, `#ffffff`, Arial)
+  como punto de partida (RF-61c/RF-61d; se borró `VALORES_POR_DEFECTO_DEL_FORMULARIO`) y `estiloTocado`. core:data 4146 en
+  verde. **T16 hecha (2026-12-29, sin commit)**: `AgendaTurnosOnline.editarConsultorio` (`PUT consultorios/{n}`; la copia
+  cambia con la respuesta y conserva estilo e ícono), `motivoAlEditarDatos` en `admin/CatalogoDeTurnos.kt` y, en el refresco
+  del tema, nombre, dirección y teléfono de los conocidos (`guardarDatosConsultorio`, sin cambio de esquema). core:data 4153
+  en verde. **T17 hecha (2026-12-29, sin commit)**: `repos/EdicionDeConsultorios.kt` (guardar datos y alta en tres pasos en
+  su scope, `agregando`/`enCurso`, un solo aviso por `EstiloDeConsultorios.publicar`; `ResultadoDelAlta` con lo pendiente
+  para el editor) y `AccionDeEstilo.GUARDAR_DATOS`/`ALTA`; core:data 4167 en verde. **T18 hecha (2026-12-29, sin commit)**: `PanelEstiloConsultorio` edita el consultorio completo (datos con
+  `cambiarDatos`/`guardarDatos`, `titulo` «Editar»/«Ver», `restablecerColores`, `abrirConPendiente`, `antesDeCambiarActivo`;
+  `enCursoExterno` de `EdicionDeConsultorios`); `AdminViewModel.pedirCambioConsultorio` lo usa. core:data 4177 en verde.
+  **T19 hecha (2026-12-29, sin commit)**: `admin/FormularioDeAlta.kt` (alta con colores e imagen en tres pasos, pregunta de
+  RF-64c, abre el editor con lo pendiente); `CambiosSinGuardar` con un guardián por tipo (`EDITOR`, `ALTA`); el alta de la
+  pestaña ya usa el formulario (ícono y colores en pantalla: T21). core:data 4192 en verde. **T20 hecha (2026-12-29, sin commit)**: `DataTable` con
+  `accionesFijas`/`anchoCompacto`/`columnasPrincipales` opcionales y `disposicionDeTabla` pura (sin ellos, el cuerpo de siempre
+  en `TablaDeSiempre`); core:ui 35 en verde. **T21 hecha en código (2026-12-29, sin commit)**: listado con Id y acciones fijas
+  (754 dp, compacta < 600), editor en `EditorDeConsultorioDialog` (pantalla completa, título fijo), alta con «Ícono y colores
+  (opcional)», guardia de solapa con `antesDeSalirDeConsultorios`; `DataTable.celdasPropias`. Falta la prueba en `devWeb` (a
+  mano). **T22 parcial (2026-12-29, sin commit)**: suites en verde (core:data 4193,
+  crecimiento 6, ui 35, clinica 39, pediatria 11, odontologia 247; phpunit 576), web dev y release (solo compilar), Android e
+  iOS compilan; `EstiloConsultorioE2ETest` ampliada (editar datos, reactivación y altas en tres pasos) en verde contra la copia
+  local. Cada caso de la E2E se corre por separado, con un minuto entre uno y otro (turnos limita a 60 pedidos por minuto); la
+  limpieza (consultorios nuevos, `AUTO_INCREMENT`, `foto`/`updated_at` del 16, íconos, token) dejó los CHECKSUM iguales.
+  Falta la prueba manual M10 a M16 y la de T13. La spec **no** está validada; nada commiteado ni pusheado.
+  **Correcciones del reviewer, vuelta 1 del cambio (2026-12-29, sin commit)**: `ResultadoDelAlta.duplicado` → el formulario
+  vuelve a traer el catálogo (007 RF-37); `agregar(alta, alCrear)` vacía el formulario con el paso 1 y lo bloquea mientras se
+  agrega; comentario de `13.sqm` «v13 -> v14»; nota de RF-56c en la spec. core:data 4196 en verde.
+  **Título/subtítulo legibles (2026-12-30, decisión del usuario tras probar contra producción, sin commit)**:
+  `colorLegibleSobre(color, fondo)` (EstiloReglas, 4,5:1 o blanco/negro) en `temaDeLaApp`, `LoginTematizado` y la vista
+  previa de la app; spec con nota en RF-22/RF-24/RF-37/D25. core:data 4201 en verde.
+  **Secundario como texto legible (2026-12-30, decisión del usuario, sin commit)**: `acentoDeTextoDe`/`LocalAcentoDeTexto`/
+  `colorDeTextoAcento()` en `core/ui/theme` (secundario → primario → índigo de la app según 4,5:1 sobre el fondo claro); lo usan
+  `LinkButton`, el valor con link de `Misc.kt` y «Guardando…» del editor. core:ui 40 en verde.
 - **Spec 012 (desarrollo madurativo de pediatría como en la web; worktree `salud360-desarrollo`, rama `fix/desarrollo-madurativo`;
   API en pediatría, rama `salud360-desarrollo`, sin upstream):** la app mostraba menos hitos que la web porque solo veía las
   consultas abiertas en el dispositivo (la web junta los de todas). **T1 hecha** (2026-12-29, sin commit): en
@@ -1070,6 +1106,15 @@ registros de personas): el repo es público.
   OAuth venció, ~8 h de vida del refresh), el error es "Could not resolve authentication method" y no es de red:
   se arregla con `claude auth login` (abre el navegador y la página muestra un código que hay que pegar).
   Diagnóstico rápido: `claude auth status` → `loggedIn: false`.
+- **Arreglo (2026-12-30, `/feature`, sin spec, sin commit): la tarjeta del turno recién asignado no aparecía hasta salir y
+  volver (web).** Causa: los drivers de SQLDelight guardan una sola transacción en curso (el de la web, uno por driver); dos
+  `db.transaction {}` a la vez (tras asignar, `AgendaViewModel` lanza `refrescar` del día y `cargarSemana`, que escriben en
+  transacciones) se anidaban por error y dejaban anotada una transacción cerrada: desde ahí ningún cambio avisaba a las
+  listas (`asFlow`). Pasa igual en `main`. Arreglo: `core/database/.../TransaccionesEnFila.kt` (envoltorio del driver que pone
+  en fila las transacciones de nivel superior; las anidadas de la misma corrutina o de sus hijas pasan; libera con
+  `afterCommit`/`afterRollback`), usado solo en `DriverFactory.wasmJs.kt`. Test `TransaccionesALaVezTest` (core:data jvmTest):
+  reproduce el defecto con JDBC en un solo hilo y comprueba el arreglo. core:data 4203 en verde.
+
 ## Propuestas para AGENTS.md
 (Se proponen, no se imponen: el usuario las pasa a `AGENTS.md` si está de acuerdo.)
 
