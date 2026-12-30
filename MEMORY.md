@@ -1139,6 +1139,18 @@ registros de personas): el repo es público.
   inicio de sesión llaman a `FotosDeMedicos.invalidarSiFallo` con cada versión propia informada (`alLeerFotoDeMedico`);
   `guardarMedico` y la escritura de la versión van en transacción. core:data 4248 en verde. Pendiente: T10 (prueba manual).
 
+- **Base web: `TransaccionesEnFila` rehecha y conectada de nuevo (2026-12-30, `/feature`, decisión del usuario «rehacerlo
+  bien», sin commit).** El envoltorio maneja él mismo la transacción (manda `BEGIN/END/ROLLBACK TRANSACTION` como SQL, nunca
+  usa la del `WebWorkerDriver`, que guarda una sola); una transacción de nivel superior por vez (`Mutex`), las anidadas de
+  la corrutina dueña o sus hijas pasan; las sentencias sueltas de otras corrutinas esperan a que termine la abierta; el
+  cierre va en `NonCancellable` y la fila se suelta en `finally` (cancelación durante el `BEGIN`: rollback y suelta). El
+  worker reconoce ese SQL (no guarda en IndexedDB con una transacción abierta, guarda al confirmar, no guarda lo deshecho;
+  arregla además que el worker viejo podía exportar en medio de una transacción). Tests: `TransaccionesEnFilaTest` 10 con un
+  driver que imita al de la web (cancelar en la fila, el `BEGIN`, el cuerpo y el cierre; listas que siguen avisando;
+  anidadas; rollback; sentencia suelta que espera). Arnés de Node del worker en `/tmp` (no va al repo). Test intermitente
+  conocido: `OdontologiaEnvioTest` a veces falla con «uncaught exceptions before the test started» por un observador de
+  `HcRepository.observarEstadoDeEnvio` (Unconfined) de otro test que lee una base sin `paciente_extra`; no es de esto.
+
 ## Propuestas para AGENTS.md
 (Se proponen, no se imponen: el usuario las pasa a `AGENTS.md` si está de acuerdo.)
 
